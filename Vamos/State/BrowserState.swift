@@ -1,0 +1,226 @@
+import Foundation
+
+// 要件定義書 7.1。保存されるのはこの木だけ（6.3）。
+// 親への参照は持たず、行き先のない参照が生じない形にする（P-3）。
+// WKWebView などの実行時のオブジェクトはここに入れない（TabRuntime がタブ ID をキーに持つ）。
+
+struct BrowserState: Codable, Equatable, Sendable {
+    static let currentFormatVersion = 1
+
+    var formatVersion: Int
+    var profiles: [Profile]
+    var spaces: [Space]
+    var activeSpaceID: UUID
+    var archive: [ArchivedTab]
+    var permissions: [SitePermission]
+    /// 広告ブロックを切るホスト
+    var blockerExceptions: [String]
+    /// 削除待ちのデータストア（9.2）
+    var pendingStoreRemovals: [UUID]
+    var settings: Settings
+}
+
+struct Profile: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var name: String
+    /// `WKWebsiteDataStore(forIdentifier:)` に渡す ID
+    var dataStoreID: UUID
+    var favorites: [Tab]
+}
+
+struct Space: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var name: String
+    /// `#RRGGBB`
+    var color: String
+    var profileID: UUID
+    var pinned: [Node]
+    var tabs: [Tab]
+    /// その Space で最後に選んでいたタブ。お気に入りを指してもよい
+    var selectedTabID: UUID?
+    var split: Split?
+}
+
+struct Tab: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var url: URL
+    /// ページの題名に追従する
+    var title: String
+    /// あればサイドバーではこちらを出す
+    var customTitle: String?
+    /// お気に入りとピン留めだけが持つ。登録時の URL で、ページを移動しても変わらない
+    var savedURL: URL?
+    var lastActiveAt: Date
+}
+
+struct Folder: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var name: String
+    var isOpen: Bool
+    var children: [Node]
+}
+
+/// ピン留めの中の項目。フォルダはピン留めの中にだけ置け、入れ子にできる
+enum Node: Equatable, Identifiable, Sendable {
+    case tab(Tab)
+    case folder(Folder)
+
+    var id: UUID {
+        switch self {
+        case .tab(let tab): tab.id
+        case .folder(let folder): folder.id
+        }
+    }
+}
+
+struct Split: Codable, Equatable, Sendable {
+    enum Side: String, Codable, Sendable { case left, right }
+
+    var leftTabID: UUID
+    var rightTabID: UUID
+    var ratio: Double
+    /// 操作の対象の側（9.13）。フォーカスの位置からは求めない
+    var activeSide: Side
+}
+
+struct ArchivedTab: Codable, Equatable, Sendable {
+    var url: URL
+    var title: String
+    var spaceID: UUID
+    var archivedAt: Date
+    var closedByUser: Bool
+}
+
+struct SitePermission: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable { case camera, microphone, notifications, geolocation }
+    enum Decision: String, Codable, Sendable { case allow, deny }
+
+    var profileID: UUID
+    var origin: String
+    var kind: Kind
+    var decision: Decision
+}
+
+struct Settings: Codable, Equatable, Sendable {
+    var searchEngine: SearchEngine
+    var suggestions: Bool
+    /// nil は「しない」
+    var archiveAfterHours: Int?
+    var sidebarWidth: Double
+    var sidebarPinned: Bool
+
+    static let `default` = Settings(
+        searchEngine: .google,
+        suggestions: true,
+        archiveAfterHours: 12,
+        sidebarWidth: 240,
+        sidebarPinned: true
+    )
+}
+
+/// 付録 A
+enum SearchEngine: String, Codable, CaseIterable, Sendable {
+    case google, duckDuckGo, bing, perplexity, kagi, claude
+}
+
+// MARK: - Node の保存形式
+
+// `{"tab": {...}}` か `{"folder": {...}}` の形で書く
+extension Node: Codable {
+    private enum CodingKeys: String, CodingKey { case tab, folder }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let tab = try container.decodeIfPresent(Tab.self, forKey: .tab) {
+            self = .tab(tab)
+        } else if let folder = try container.decodeIfPresent(Folder.self, forKey: .folder) {
+            self = .folder(folder)
+        } else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Node は tab か folder のどちらかを持つ"))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .tab(let tab): try container.encode(tab, forKey: .tab)
+        case .folder(let folder): try container.encode(folder, forKey: .folder)
+        }
+    }
+}
+
+// MARK: - 初期状態と修復
+
+extension BrowserState {
+    /// 初回起動時の状態：プロファイル「既定」と Space 1 つ（9.2）
+    static func initial() -> BrowserState {
+        let profile = Profile(id: UUID(), name: "既定", dataStoreID: UUID(), favorites: [])
+        let space = Space(id: UUID(), name: "ホーム", color: SpaceColor.swatches[0], profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil, split: nil)
+        return BrowserState(
+            formatVersion: currentFormatVersion,
+            profiles: [profile],
+            spaces: [space],
+            activeSpaceID: space.id,
+            archive: [],
+            permissions: [],
+            blockerExceptions: [],
+            pendingStoreRemovals: [],
+            settings: .default
+        )
+    }
+
+    /// 読み込み時に 1 回行う修復（7.1）
+    func repaired() -> BrowserState {
+        var state = self
+        if state.profiles.isEmpty {
+            state.profiles = [Profile(id: UUID(), name: "既定", dataStoreID: UUID(), favorites: [])]
+        }
+        let firstProfileID = state.profiles[0].id
+        if state.spaces.isEmpty {
+            state.spaces = [Space(id: UUID(), name: "ホーム", color: SpaceColor.swatches[0], profileID: firstProfileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)]
+        }
+        let profileIDs = Set(state.profiles.map(\.id))
+        for index in state.spaces.indices {
+            if !profileIDs.contains(state.spaces[index].profileID) {
+                state.spaces[index].profileID = firstProfileID
+            }
+            let reachable = state.reachableTabIDs(in: state.spaces[index])
+            if let selected = state.spaces[index].selectedTabID, !reachable.contains(selected) {
+                state.spaces[index].selectedTabID = nil
+            }
+            if let split = state.spaces[index].split,
+               split.leftTabID == split.rightTabID || !reachable.contains(split.leftTabID) || !reachable.contains(split.rightTabID) {
+                state.spaces[index].split = nil
+            }
+        }
+        if !state.spaces.contains(where: { $0.id == state.activeSpaceID }) {
+            state.activeSpaceID = state.spaces[0].id
+        }
+        return state
+    }
+
+    /// その Space から選べるタブ：ピン留め（フォルダの中を含む）、タブ、その Space のプロファイルのお気に入り
+    func reachableTabIDs(in space: Space) -> Set<UUID> {
+        var ids = Set(space.tabs.map(\.id))
+        ids.formUnion(space.pinned.flatMap(\.allTabs).map(\.id))
+        if let profile = profiles.first(where: { $0.id == space.profileID }) {
+            ids.formUnion(profile.favorites.map(\.id))
+        }
+        return ids
+    }
+}
+
+extension Node {
+    /// この項目とフォルダの中にあるタブ（入れ子を含む、並び順）
+    var allTabs: [Tab] {
+        switch self {
+        case .tab(let tab): [tab]
+        case .folder(let folder): folder.children.flatMap(\.allTabs)
+        }
+    }
+}
+
+/// Space の色の見本（9.2 の 8 色）。配色は未決（16 章）のため仮の値
+enum SpaceColor {
+    static let swatches = ["#7A8AA6", "#C26B6B", "#C9935A", "#B8A94E", "#6E9E6E", "#5A9BA8", "#8A74B8", "#B5739A"]
+}

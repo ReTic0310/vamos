@@ -1,0 +1,483 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		0E0000000000000000000050 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0E0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E0000000000000000000030;
+			remoteInfo = Vamos;
+		};
+		0E0000000000000000000052 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0E0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0E0000000000000000000030;
+			remoteInfo = Vamos;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0E0000000000000000000010 /* Vamos.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vamos.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E0000000000000000000011 /* VamosTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VamosTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E0000000000000000000012 /* VamosUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VamosUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E0000000000000000000023 /* Vamos.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vamos.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		0E0000000000000000000020 /* Vamos */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Vamos;
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000021 /* VamosTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = VamosTests;
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000022 /* VamosUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = VamosUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0E0000000000000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000044 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000047 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0E0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000020 /* Vamos */,
+				0E0000000000000000000021 /* VamosTests */,
+				0E0000000000000000000022 /* VamosUITests */,
+				0E0000000000000000000004 /* Config */,
+				0E0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000010 /* Vamos.app */,
+				0E0000000000000000000011 /* VamosTests.xctest */,
+				0E0000000000000000000012 /* VamosUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000004 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000023 /* Vamos.entitlements */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0E0000000000000000000030 /* Vamos */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E0000000000000000000063 /* Build configuration list for PBXNativeTarget "Vamos" */;
+			buildPhases = (
+				0E0000000000000000000040 /* Sources */,
+				0E0000000000000000000041 /* Frameworks */,
+				0E0000000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000020 /* Vamos */,
+			);
+			name = Vamos;
+			packageProductDependencies = (
+			);
+			productName = Vamos;
+			productReference = 0E0000000000000000000010 /* Vamos.app */;
+			productType = "com.apple.product-type.application";
+		};
+		0E0000000000000000000031 /* VamosTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E0000000000000000000066 /* Build configuration list for PBXNativeTarget "VamosTests" */;
+			buildPhases = (
+				0E0000000000000000000043 /* Sources */,
+				0E0000000000000000000044 /* Frameworks */,
+				0E0000000000000000000045 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0E0000000000000000000051 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000021 /* VamosTests */,
+			);
+			name = VamosTests;
+			packageProductDependencies = (
+			);
+			productName = VamosTests;
+			productReference = 0E0000000000000000000011 /* VamosTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		0E0000000000000000000032 /* VamosUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E0000000000000000000069 /* Build configuration list for PBXNativeTarget "VamosUITests" */;
+			buildPhases = (
+				0E0000000000000000000046 /* Sources */,
+				0E0000000000000000000047 /* Frameworks */,
+				0E0000000000000000000048 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0E0000000000000000000053 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000022 /* VamosUITests */,
+			);
+			name = VamosUITests;
+			packageProductDependencies = (
+			);
+			productName = VamosUITests;
+			productReference = 0E0000000000000000000012 /* VamosUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0E0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2640;
+				LastUpgradeCheck = 2640;
+				TargetAttributes = {
+					0E0000000000000000000030 = {
+						CreatedOnToolsVersion = 26.4;
+					};
+					0E0000000000000000000031 = {
+						CreatedOnToolsVersion = 26.4;
+						TestTargetID = 0E0000000000000000000030;
+					};
+					0E0000000000000000000032 = {
+						CreatedOnToolsVersion = 26.4;
+						TestTargetID = 0E0000000000000000000030;
+					};
+				};
+			};
+			buildConfigurationList = 0E0000000000000000000060 /* Build configuration list for PBXProject "Vamos" */;
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ja,
+				Base,
+			);
+			mainGroup = 0E0000000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 0E0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0E0000000000000000000030 /* Vamos */,
+				0E0000000000000000000031 /* VamosTests */,
+				0E0000000000000000000032 /* VamosUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0E0000000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000045 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000048 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0E0000000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000043 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000046 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0E0000000000000000000051 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0E0000000000000000000030 /* Vamos */;
+			targetProxy = 0E0000000000000000000050 /* PBXContainerItemProxy */;
+		};
+		0E0000000000000000000053 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0E0000000000000000000030 /* Vamos */;
+			targetProxy = 0E0000000000000000000052 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0E0000000000000000000061 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = X4WAF2D956;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		0E0000000000000000000062 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = X4WAF2D956;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		0E0000000000000000000064 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/Vamos.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Vamos;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "ページがカメラを使うときに必要です。";
+				INFOPLIST_KEY_NSLocationUsageDescription = "ページが位置情報を使うときに必要です。";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "ページが位置情報を使うときに必要です。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "ページがマイクを使うときに必要です。";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		0E0000000000000000000065 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/Vamos.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Vamos;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "ページがカメラを使うときに必要です。";
+				INFOPLIST_KEY_NSLocationUsageDescription = "ページが位置情報を使うときに必要です。";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "ページが位置情報を使うときに必要です。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "ページがマイクを使うときに必要です。";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		0E0000000000000000000067 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vamos.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Vamos";
+			};
+			name = Debug;
+		};
+		0E0000000000000000000068 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vamos.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Vamos";
+			};
+			name = Release;
+		};
+		0E000000000000000000006A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Vamos;
+			};
+			name = Debug;
+		};
+		0E000000000000000000006B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.reticlab.vamos.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = Vamos;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0E0000000000000000000060 /* Build configuration list for PBXProject "Vamos" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000061 /* Debug */,
+				0E0000000000000000000062 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0000000000000000000063 /* Build configuration list for PBXNativeTarget "Vamos" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000064 /* Debug */,
+				0E0000000000000000000065 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0000000000000000000066 /* Build configuration list for PBXNativeTarget "VamosTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000067 /* Debug */,
+				0E0000000000000000000068 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E0000000000000000000069 /* Build configuration list for PBXNativeTarget "VamosUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E000000000000000000006A /* Debug */,
+				0E000000000000000000006B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 0E0000000000000000000001 /* Project object */;
+}
