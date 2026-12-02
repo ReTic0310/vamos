@@ -134,4 +134,56 @@ struct BrowserTests {
         #expect(browser.selectedTab?.title == "Org")
         #expect(box.events.last == .changed)
     }
+
+    @Test func 閉じたタブは新しい順に元のSpaceのタブの先頭へ戻る() {
+        let (browser, _) = makeBrowser()
+        let home = browser.activeSpace.id
+        let a = browser.openTab(url: URL(string: "https://a.example/")!, origin: .user, select: true)
+        browser.closeTab(a)
+        let work = browser.createSpace(name: "仕事", color: "#E8C25E", profileID: browser.state.profiles[0].id)
+        let b = browser.openTab(url: URL(string: "https://b.example/")!, origin: .user, select: true)
+        browser.closeTab(b)
+        #expect(browser.canReopenClosedTab)
+        browser.reopenClosedTab()
+        #expect(browser.activeSpace.id == work)
+        #expect(browser.selectedTab?.url.host() == "b.example")
+        browser.reopenClosedTab()
+        #expect(browser.activeSpace.id == home)
+        #expect(browser.activeSpace.tabs.first?.url.host() == "a.example")
+        #expect(browser.selectedTab?.url.host() == "a.example")
+        #expect(!browser.canReopenClosedTab)
+    }
+
+    @Test func 使っていないタブは時間を過ぎるとアーカイブへ移る() {
+        let browser = Browser(state: .initial())
+        var t = Date(timeIntervalSince1970: 1_800_000_000)
+        browser.now = { t }
+        let old = browser.openTab(url: URL(string: "https://old.example/")!, origin: .user, select: false)
+        let busy = browser.openTab(url: URL(string: "https://busy.example/")!, origin: .user, select: false)
+        let shown = browser.openTab(url: url, origin: .user, select: true)
+        t += 13 * 3600
+        let fresh = browser.openTab(url: URL(string: "https://fresh.example/")!, origin: .user, select: false)
+        let moved = browser.archiveStaleTabs(busy: [busy])
+        #expect(moved == [old])
+        #expect(Set(browser.activeSpace.tabs.map(\.id)) == [busy, shown, fresh])
+        #expect(browser.state.archive.first?.url.host() == "old.example")
+        #expect(browser.state.archive.first?.closedByUser == false)
+        // 自動で移したものは ⌘⇧T の対象にしない
+        #expect(!browser.canReopenClosedTab)
+        browser.updateSettings { $0.archiveAfterHours = nil }
+        t += 100 * 3600
+        #expect(browser.archiveStaleTabs().isEmpty)
+    }
+
+    @Test func アーカイブは30日で消える() {
+        let browser = Browser(state: .initial())
+        var t = Date(timeIntervalSince1970: 1_800_000_000)
+        browser.now = { t }
+        let a = browser.openTab(url: URL(string: "https://a.example/")!, origin: .user, select: true)
+        browser.closeTab(a)
+        t += 31 * 24 * 3600
+        let b = browser.openTab(url: URL(string: "https://b.example/")!, origin: .user, select: true)
+        browser.closeTab(b)
+        #expect(browser.state.archive.map { $0.url.host() } == ["b.example"])
+    }
 }

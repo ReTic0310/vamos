@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 小さな別ウィンドウ 1 つ。上にアイコンつきのタブを並べて切り替える（10.4）
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let model: SettingsModel
 
     init(model: SettingsModel) {
@@ -30,9 +30,16 @@ final class SettingsWindowController: NSWindowController {
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         super.init(window: window)
+        // ウィンドウの委任先はメニューの動作の受け手にもなる（⌘W）
+        window.delegate = self
         window.center()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// ⌘W は「タブを閉じる」に割り当てているので、設定ウィンドウではウィンドウを閉じる
+    @objc func closeTab(_ sender: Any?) {
+        window?.performClose(sender)
+    }
 }

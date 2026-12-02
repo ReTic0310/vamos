@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var favicons: FaviconStore?
     private var windowController: MainWindowController?
     private var settings: SettingsWindowController?
+    private var archiveTask: Task<Void, Never>?
 
     static func main() {
         let app = NSApplication.shared
@@ -58,6 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.windowController = windowController
         // ピン留めとお気に入りで、まだアイコンのないものを先に取っておく
         prefetchIcons()
+        // 自動アーカイブの判定は、起動時と 10 分ごと（9.5）
+        archiveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.archiveStaleTabs()
+                try? await Task.sleep(for: .seconds(600))
+            }
+        }
         windowController.showWindow(nil)
         NSApp.activate()
 
@@ -145,6 +153,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             browser.importArc(result)
             self.prefetchIcons()
         }
+    }
+
+    private func archiveStaleTabs() async {
+        guard let browser, let runtime else { return }
+        let busy = await runtime.busyTabIDs()
+        browser.archiveStaleTabs(busy: busy)
     }
 
     private func prefetchIcons() {

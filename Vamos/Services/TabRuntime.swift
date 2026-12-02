@@ -62,6 +62,23 @@ final class TabRuntime: NSObject {
         views[id]?.webView
     }
 
+    /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）
+    func busyTabIDs() async -> Set<UUID> {
+        var busy = Set<UUID>()
+        for (id, view) in views {
+            let webView = view.webView
+            if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
+                busy.insert(id)
+                continue
+            }
+            let playback = await withCheckedContinuation { continuation in
+                webView.requestMediaPlaybackState { continuation.resume(returning: $0) }
+            }
+            if playback == .playing { busy.insert(id) }
+        }
+        return busy
+    }
+
     func isFullscreen(_ id: UUID?) -> Bool {
         id.flatMap { views[$0]?.webView.fullscreenState } == .inFullscreen
     }

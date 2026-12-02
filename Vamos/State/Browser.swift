@@ -139,7 +139,7 @@ final class Browser {
             }
         } else if case .tab(let spaceID) = place, let s = state.spaces.firstIndex(where: { $0.id == spaceID }) {
             state.spaces[s].tabs.removeAll { $0.id == id }
-            state.archive.insert(ArchivedTab(url: tab.url, title: tab.title, spaceID: spaceID, archivedAt: now(), closedByUser: true), at: 0)
+            archive(tab, spaceID: spaceID, closedByUser: true)
             if state.spaces[s].selectedTabID == id { state.spaces[s].selectedTabID = nil }
             if let split = state.spaces[s].split, split.leftTabID == id || split.rightTabID == id {
                 state.spaces[s].split = nil
@@ -282,6 +282,63 @@ extension Browser {
         let to = max(0, min(from < index ? index - 1 : index, state.spaces.count))
         state.spaces.insert(space, at: to)
         commit()
+    }
+}
+
+// MARK: - アーカイブ（F-12、9.5）
+
+extension Browser {
+    /// アーカイブを残す日数
+    static let archiveDays: Double = 30
+
+    func archive(_ tab: Tab, spaceID: UUID, closedByUser: Bool) {
+        let date = now()
+        state.archive.insert(ArchivedTab(url: tab.url, title: tab.customTitle ?? tab.title, spaceID: spaceID, archivedAt: date, closedByUser: closedByUser), at: 0)
+        let limit = date.addingTimeInterval(-Self.archiveDays * 24 * 3600)
+        state.archive.removeAll { $0.archivedAt < limit }
+        if state.archive.count > 1000 { state.archive.removeLast(state.archive.count - 1000) }
+    }
+
+    /// ⌘⇧T。閉じたものを新しい順に、元の Space の「タブ」の先頭へ戻す。元の Space がなければ今の Space へ
+    @discardableResult
+    func reopenClosedTab() -> UUID? {
+        guard let index = state.archive.firstIndex(where: \.closedByUser) else { return nil }
+        let entry = state.archive.remove(at: index)
+        if entry.spaceID != state.activeSpaceID, state.space(entry.spaceID) != nil {
+            state.activeSpaceID = entry.spaceID
+        }
+        let tab = Tab(id: UUID(), url: entry.url, title: entry.title, customTitle: nil, savedURL: nil, lastActiveAt: now())
+        state.spaces[activeSpaceIndex].tabs.insert(tab, at: 0)
+        selectTab(tab.id, notify: false)
+        commit()
+        return tab.id
+    }
+
+    var canReopenClosedTab: Bool { state.archive.contains(where: \.closedByUser) }
+
+    /// 最後に表示してから設定の時間を過ぎた「タブ」をアーカイブへ移す。
+    /// 表示中のタブ、分割の相手、`busy`（音や動画の再生中、カメラ・マイクの使用中）は移さない
+    @discardableResult
+    func archiveStaleTabs(busy: Set<UUID> = []) -> [UUID] {
+        guard let hours = state.settings.archiveAfterHours, hours > 0 else { return [] }
+        let limit = now().addingTimeInterval(-Double(hours) * 3600)
+        var moved: [UUID] = []
+        for s in state.spaces.indices {
+            let space = state.spaces[s]
+            let keep: Set<UUID> = [space.selectedTabID, space.split?.leftTabID, space.split?.rightTabID].compactMap { $0 }.reduce(into: busy) { $0.insert($1) }
+            let stale = space.tabs.filter { $0.lastActiveAt < limit && !keep.contains($0.id) }
+            guard !stale.isEmpty else { continue }
+            for tab in stale { archive(tab, spaceID: space.id, closedByUser: false) }
+            let ids = Set(stale.map(\.id))
+            state.spaces[s].tabs.removeAll { ids.contains($0.id) }
+            moved += stale.map(\.id)
+        }
+        guard !moved.isEmpty else { return [] }
+        for id in moved { openers[id] = nil }
+        visited.removeAll { moved.contains($0) }
+        onEvent?(.discard(moved, removeSavedState: true))
+        commit()
+        return moved
     }
 }
 

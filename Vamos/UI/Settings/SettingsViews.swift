@@ -23,10 +23,22 @@ struct GeneralSettingsView: View {
                     Text("常に表示").tag(URLBarMode.toolbar)
                 } label: {
                     Text("URL バー")
-                    Text("隠すと、ポインタをページの上端に寄せたときに出します。常に表示すると、ページの上に薄いバーを置きます。⌘⇧S でも切り替えられます")
+                    Text("隠すと、ポインタをページの上端に寄せたときだけ出します。⌘⇧S でも切り替えられます")
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
+            }
+            Section {
+                Picker(selection: $model.archiveAfterHours) {
+                    Text("12 時間").tag(12)
+                    Text("24 時間").tag(24)
+                    Text("7 日").tag(24 * 7)
+                    Text("30 日").tag(24 * 30)
+                    Text("しない").tag(0)
+                } label: {
+                    Text("タブを自動でアーカイブ")
+                    Text("最後に見てから時間の過ぎたタブを閉じます。ピン留めとお気に入りは対象外です。閉じたタブはコマンドバーで探せます")
+                }
             }
             Section {
                 LabeledContent {

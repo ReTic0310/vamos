@@ -153,7 +153,11 @@ enum CommandBarModel {
         rows += saved.filter { matches($0.customTitle ?? $0.title, $0.savedURL ?? $0.url) }.prefix(3).map {
             Suggestion(kind: .showItem($0.id), title: $0.customTitle ?? $0.title, detail: shortURL($0.savedURL ?? $0.url), url: $0.savedURL ?? $0.url)
         }
-        // 6. 操作
+        // 6. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
+        rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
+            Suggestion(kind: .open($0.url), title: $0.title, detail: "アーカイブ・" + shortURL($0.url), url: $0.url)
+        }
+        // 7. 操作
         rows += context.actions.filter { matches($0.title, nil) }.prefix(3).map {
             Suggestion(kind: .action($0.id), title: $0.title, detail: nil, url: nil)
         }

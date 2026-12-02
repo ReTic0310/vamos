@@ -397,6 +397,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         browser.closeSelectedTab()
     }
 
+    @objc func reopenClosedTab(_ sender: Any?) { browser.reopenClosedTab() }
+
     @objc func selectNextTab(_ sender: Any?) { browser.selectAdjacentTab(offset: 1) }
     @objc func selectPreviousTab(_ sender: Any?) { browser.selectAdjacentTab(offset: -1) }
 
@@ -550,6 +552,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if case .favorite? = browser.selectedTabID.flatMap(browser.state.place(of:)) { return false }
             return browser.selectedTabID != nil
         case #selector(deleteSpace(_:)): return browser.state.spaces.count > 1
+        case #selector(reopenClosedTab(_:)): return browser.canReopenClosedTab
         case #selector(toggleSidebarPinned(_:)):
             item.state = browser.state.settings.sidebarPinned ? .on : .off
             return true

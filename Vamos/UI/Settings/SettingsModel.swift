@@ -42,6 +42,12 @@ final class SettingsModel {
         set { browser.setURLBarMode(newValue) }
     }
 
+    /// 0 は「しない」
+    var archiveAfterHours: Int {
+        get { state.settings.archiveAfterHours ?? 0 }
+        set { browser.updateSettings { $0.archiveAfterHours = newValue == 0 ? nil : newValue } }
+    }
+
     /// メニューの「Arc から取り込む…」と同じ処理（AppDelegate）へ送る
     func importFromArc() {
         NSApp.sendAction(Selector(("importFromArc:")), to: nil, from: nil)
