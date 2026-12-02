@@ -87,7 +87,7 @@ class CardView: NSView {
     func renderCard() {
         let colors = Theme.colors
         appearance = colors.appearance
-        layer?.backgroundColor = colors.solid.cgColor
+        layer?.backgroundColor = colors.surface.cgColor
         layer?.cornerRadius = pill ? bounds.height / 2 : radius
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 0.5
@@ -172,6 +172,50 @@ enum FullscreenNotice {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
+        }
+    }
+}
+
+/// 吹き出し（Space の編集、ダウンロードの一覧）。Arc のように、透ける素材ではなく今の Space の色の無地にする。
+/// 中身は矢印を避けた範囲（safe area）に置き、地は矢印まで塗る
+@MainActor
+enum SolidPopover {
+    static func make(_ content: NSViewController, behavior: NSPopover.Behavior) -> NSPopover {
+        let popover = NSPopover()
+        popover.behavior = behavior
+        popover.hasFullSizeContent = true
+        popover.appearance = Theme.colors.appearance
+        popover.contentViewController = Host(content)
+        return popover
+    }
+
+    private final class Host: NSViewController {
+        private let content: NSViewController
+
+        init(_ content: NSViewController) {
+            self.content = content
+            super.init(nibName: nil, bundle: nil)
+            addChild(content)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func loadView() {
+            let root = NSView()
+            root.wantsLayer = true
+            root.layer?.backgroundColor = Theme.colors.surface.cgColor
+            let inner = content.view
+            inner.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(inner)
+            let safe = root.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                inner.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+                inner.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+                inner.topAnchor.constraint(equalTo: safe.topAnchor),
+                inner.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            ])
+            view = root
         }
     }
 }

@@ -197,13 +197,27 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         guard index >= 0, let cell = outline.view(atColumn: 0, row: index, makeIfNecessary: true) as? Cell else { return }
         renaming = id
         cell.title.isEditable = true
+        cell.title.drawsBackground = false
         cell.title.delegate = self
         window?.makeFirstResponder(cell.title)
-        cell.title.currentEditor()?.selectAll(nil)
+        // 編集中も行の見た目のまま（黒い欄を出さない）。選択の色と挿入点は Space の色に合わせる
+        if let editor = cell.title.currentEditor() as? NSTextView {
+            let colors = Theme.colors
+            editor.drawsBackground = false
+            editor.backgroundColor = .clear
+            editor.insertionPointColor = colors.fg
+            editor.selectedTextAttributes = [.backgroundColor: colors.fg.withAlphaComponent(0.2), .foregroundColor: colors.fg]
+            editor.selectAll(nil)
+        }
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField, let id = renaming else { return }
+        // 入力の部品（フィールドエディタ）はウィンドウで共有するので、ほかの欄のために元へ戻す
+        if let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView {
+            editor.insertionPointColor = .textInsertionPointColor
+            editor.selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor, .foregroundColor: NSColor.selectedTextColor]
+        }
         field.isEditable = false
         renaming = nil
         browser.rename(id, to: field.stringValue)

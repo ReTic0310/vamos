@@ -73,6 +73,8 @@ struct ThemeColors {
     let divider: NSColor
     let accent: NSColor
     let solid: NSColor
+    /// 浮かせる板（コマンドバー、確認、吹き出し）の地。明るい地では白に寄せ、Arc のように軽くする
+    let surface: NSColor
     /// 地の上の部品（メニューや入力欄）に使う外観
     let appearance: NSAppearance
 
@@ -92,6 +94,7 @@ struct ThemeColors {
         divider = fg.withAlphaComponent(light ? 0.11 : 0.14)
         accent = NSColor(hex: palette.accent) ?? .controlAccentColor
         solid = NSColor(hex: palette.solid) ?? .windowBackgroundColor
+        surface = light ? (solid.blended(withFraction: 0.72, of: .white) ?? solid) : solid
         appearance = NSAppearance(named: light ? .aqua : .darkAqua) ?? NSAppearance.currentDrawing()
     }
 }

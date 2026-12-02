@@ -69,9 +69,7 @@ final class DownloadsButton: HoverView {
     private func showList() {
         guard let downloads else { return }
         if let popover, popover.isShown { popover.close(); return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = DownloadsListController(downloads: downloads)
+        let popover = SolidPopover.make(DownloadsListController(downloads: downloads), behavior: .transient)
         popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
         self.popover = popover
     }

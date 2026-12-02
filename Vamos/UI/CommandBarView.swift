@@ -16,7 +16,8 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private let suggester = SearchSuggestions()
     /// 影を落とす外枠と、すりガラスの中身
     private let panel = NSView()
-    private let glass = NSVisualEffectView()
+    /// 板。透ける素材は WebKit の表示をぼかせず濁った灰色になるので、今の Space の色の無地にする
+    private let glass = NSView()
     private let backdrop = NSView()
     private let line = NSView()
     private var panelTop: NSLayoutConstraint!
@@ -80,9 +81,6 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         panel.layer?.shadowOpacity = 0.32
         panel.layer?.shadowRadius = 40
         panel.layer?.shadowOffset = CGSize(width: 0, height: -24)
-        glass.material = .popover
-        glass.blendingMode = .withinWindow
-        glass.state = .active
         glass.wantsLayer = true
         glass.layer?.cornerRadius = Theme.panelRadius
         glass.layer?.cornerCurve = .continuous
@@ -259,7 +257,10 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         list.edgeInsets.bottom = rows.isEmpty ? 0 : 8
         list.edgeInsets.top = rows.isEmpty ? 0 : 6
         line.isHidden = rows.isEmpty
-        let dark = Theme.isDark(effectiveAppearance)
+        let colors = Theme.colors
+        if appearance?.name != colors.appearance.name { appearance = colors.appearance }
+        glass.layer?.backgroundColor = colors.surface.cgColor
+        let dark = Theme.isDark(colors.appearance)
         line.layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.08)).cgColor
         glass.layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.18)).cgColor
         // 入力欄の左のアイコン：空のときと検索の行では虫眼鏡、それ以外では選択中の候補のファビコン

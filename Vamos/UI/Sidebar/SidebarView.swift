@@ -292,10 +292,8 @@ final class SidebarView: NSView {
     /// nil なら新しい Space を作る
     func showSpaceEditor(_ id: UUID?) {
         let editor = SpaceEditor(browser: browser, spaceID: id)
-        let popover = NSPopover()
-        popover.contentViewController = editor
         // カラーパネルを使っても閉じないように、外の窓の操作では閉じない
-        popover.behavior = .semitransient
+        let popover = SolidPopover.make(editor, behavior: .semitransient)
         editor.onDone = { [weak popover] in popover?.close() }
         let anchor = switcher.anchor(for: id)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)

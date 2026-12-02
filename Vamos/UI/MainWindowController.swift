@@ -538,7 +538,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     @objc func newFolder(_ sender: Any?) {
         if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
-        browser.createFolder()
+        // 作ったらすぐ名前を入力できるようにする（サイドバーの右クリックと同じ）
+        let id = browser.createFolder()
+        sidebar.rename(id)
     }
 
     // MARK: - メニューの有効・無効

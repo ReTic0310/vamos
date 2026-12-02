@@ -122,13 +122,20 @@ final class PromptView: CardView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
-        if let first = fields.first { window?.makeFirstResponder(first) }
+        // 入力欄がなければ確認そのものが受けて、Esc を「キャンセル」にする
+        window?.makeFirstResponder(fields.first ?? self)
         // タブを切り替えて戻ったときも、出たばかりのときと同じく少し待つ（N-07）
         buttons.forEach { $0.isEnabled = false }
         Task { [weak self] in
             try? await Task.sleep(for: Self.inputDelay)
             self?.buttons.forEach { $0.isEnabled = true }
         }
+    }
+
+    override var acceptsFirstResponder: Bool { fields.isEmpty }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { cancelOperation(nil) } else { super.keyDown(with: event) }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -149,7 +156,11 @@ final class PromptView: CardView {
         guard let completion else { return }
         self.completion = nil
         let values = fields.map(\.stringValue)
+        // 確認がフォーカスを持っていたら、閉じたあとはページへ戻す
+        let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false
+        let host = superview as? TabView
         removeFromSuperview()
+        if hadFocus, let host { host.window?.makeFirstResponder(host.webView) }
         completion(Answer(button: button, values: values))
     }
 }

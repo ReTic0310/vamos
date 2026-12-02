@@ -63,7 +63,8 @@ final class WebContainerView: NSView {
     /// 新しいビューを載せてから古いものを外す。順序を逆にしない（白い画面が 1 フレーム見える）。
     /// フォーカスは、外す側がフォーカスを持っていたときだけ載せる側へ移す。
     func show(_ view: NSView?) {
-        guard view !== content else { return }
+        // 中身が同じでも（タブのない Space どうしの切り替え、起動直後など）、案内と色は描き直す
+        guard view !== content else { return render() }
         let old = content
         if let view {
             view.frame = clip.bounds
