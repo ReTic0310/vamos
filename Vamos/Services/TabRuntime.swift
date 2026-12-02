@@ -253,6 +253,11 @@ final class TabRuntime: NSObject {
     }
 
     /// 表示用のオリジン。一番上のページと違うときは両方を示す（9.9、N-04）
+    /// ⌘ クリックか中ボタンのクリック。WebKit の `buttonNumber` はボタンのビットで、中ボタンは 4
+    static func opensInNewTab(_ action: WKNavigationAction) -> Bool {
+        action.modifierFlags.contains(.command) || action.buttonNumber == 4
+    }
+
     fileprivate func originText(_ frame: WKFrameInfo, in webView: WKWebView) -> String {
         let origin = Self.text(frame.securityOrigin)
         guard !frame.isMainFrame, let top = webView.url, let topOrigin = Self.text(top), topOrigin != origin else { return origin }
@@ -292,9 +297,9 @@ extension TabRuntime: WKNavigationDelegate {
             return .cancel
         }
 
-        // リンクの ⌘ クリックは新しいタブを裏で開く（9.0）
-        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command) {
-            browser.openTab(url: url, origin: .page(opener: id), select: false)
+        // リンクの ⌘ クリックと中ボタンのクリックは新しいタブを裏で開く。⇧ も押していれば表で開く（9.0。Arc・Chrome と同じ）
+        if action.navigationType == .linkActivated, Self.opensInNewTab(action) {
+            browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
             return .cancel
         }
         // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
@@ -427,7 +432,7 @@ extension TabRuntime: WKUIDelegate {
         guard let opener = tabID(of: webView) else { return nil }
         let id = UUID()
         let newView = register(VamosWebView(tabID: id, configuration: configuration))
-        let background = action.modifierFlags.contains(.command)
+        let background = Self.opensInNewTab(action) && !action.modifierFlags.contains(.shift)
         browser.openTab(id: id, url: action.request.url ?? URL(string: "about:blank")!, origin: .page(opener: opener), select: !background)
         return newView.webView
     }
