@@ -47,5 +47,10 @@ struct WebKitDelegateTests {
         ]).isEmpty)
         #expect(missing(LinkHoverHandler.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
         #expect(missing(PasskeyService.self, ["userContentController:didReceiveScriptMessage:replyHandler:"]).isEmpty)
+        #expect(missing(NotificationService.self, [
+            "userContentController:didReceiveScriptMessage:replyHandler:",
+            "userNotificationCenter:willPresentNotification:withCompletionHandler:",
+            "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:",
+        ]).isEmpty)
     }
 }

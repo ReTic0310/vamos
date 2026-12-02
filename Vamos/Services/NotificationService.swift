@@ -1,0 +1,181 @@
+import AppKit
+import UserNotifications
+import WebKit
+import os
+
+/// 通知（F-14、9.8）。ページの差し替えた `Notification` から `vamosNotify` で依頼を受け、macOS の通知として出す。
+/// サイトの許可はプロファイルとオリジンの組ごとに、タブの中で聞いて保存する（9.9。カメラ・マイクと同じ）。
+/// macOS の許可は、利用者が最初にサイトの通知を許したときに求める（起動時には求めない）
+@MainActor
+final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
+    /// 出した通知の持ち主（押されたときに戻る先）
+    struct Delivered: Equatable {
+        var tabID: UUID
+        var pageID: String
+    }
+
+    private let browser: Browser
+    /// 確認の画面を出す相手（表示中のタブ）と、押された通知のタブを出して `onclick` を呼ぶ処理
+    var promptHost: ((UUID) -> TabView?)?
+    var webViewForTab: ((UUID) -> WKWebView?)?
+    var onActivateTab: ((UUID) -> Void)?
+    private var delivered: [String: Delivered] = [:]
+    private let center: UNUserNotificationCenter?
+    private let logger = Logger(subsystem: "Vamos", category: "Notifications")
+
+    init(browser: Browser, center: UNUserNotificationCenter? = StateStore.isUITest ? nil : .current()) {
+        self.browser = browser
+        self.center = center
+        super.init()
+        center?.delegate = self
+    }
+
+    // MARK: ページからの依頼
+
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                                           replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        MainActor.assumeIsolated {
+            let frame = message.frameInfo
+            let tabID = (message.webView as? VamosWebView)?.tabID
+            let origin = Self.originText(frame.securityOrigin)
+            let body = message.body as? [String: Any] ?? [:]
+            Task { @MainActor in
+                let reply = await self.handle(body, isMainFrame: frame.isMainFrame, tabID: tabID, origin: origin, host: frame.securityOrigin.host)
+                replyHandler(reply, nil)
+            }
+        }
+    }
+
+    private func handle(_ body: [String: Any], isMainFrame: Bool, tabID: UUID?, origin: String?, host: String) async -> Any {
+        guard isMainFrame, let tabID, let origin, let profileID = browser.state.profileID(ofTab: tabID) else {
+            return body["type"] as? String == "show" ? false : "denied"
+        }
+        switch body["type"] as? String {
+        case "state":
+            return Self.pageValue(browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]))
+        case "request":
+            return await request(tabID: tabID, profileID: profileID, origin: origin)
+        case "show":
+            guard browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow,
+                  let id = body["id"] as? String, let title = body["title"] as? String else { return false }
+            return await show(tabID: tabID, pageID: id, origin: origin, host: host, title: title,
+                              body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "", silent: body["silent"] as? Bool ?? false)
+        case "close":
+            if let id = body["id"] as? String {
+                let keys = delivered.filter { $0.value == Delivered(tabID: tabID, pageID: id) }.map(\.key)
+                center?.removeDeliveredNotifications(withIdentifiers: keys)
+                keys.forEach { delivered[$0] = nil }
+            }
+            return true
+        default:
+            return "denied"
+        }
+    }
+
+    /// ページの `Notification.permission` の値
+    static func pageValue(_ answer: Browser.PermissionAnswer) -> String {
+        switch answer {
+        case .allow: "granted"
+        case .deny: "denied"
+        case .ask: "default"
+        }
+    }
+
+    /// 保存した決定があればそれを返す。なければ表示中のタブで聞く（裏のタブからは聞かずに default を返す）
+    private func request(tabID: UUID, profileID: UUID, origin: String) async -> String {
+        let stored = browser.permission(profileID: profileID, origin: origin, kinds: [.notifications])
+        guard stored == .ask else { return Self.pageValue(stored) }
+        guard browser.selectedTabID == tabID, let view = promptHost?(tabID) else { return "default" }
+        let answer = await view.ask(.init(
+            origin: origin,
+            message: "通知を出す許可を求めています。\n許可すると、タブが裏にあっても macOS の通知として届きます。",
+            buttons: ["許可しない", "許可"],
+            cancelIndex: 0
+        ))
+        guard let button = answer.button else { return "default" }
+        let allowed = button == 1
+        browser.setPermission(profileID: profileID, origin: origin, kinds: [.notifications], decision: allowed ? .allow : .deny)
+        guard allowed else { return "denied" }
+        // macOS の許可（初回だけ macOS が聞く）。得られなければ、サイトの決定は保存したまま、ページには default を返す
+        return await authorizeSystem() ? "granted" : "default"
+    }
+
+    private func authorizeSystem() async -> Bool {
+        guard let center else { return false }
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional: return true
+        case .denied: return false
+        default:
+            do {
+                return try await center.requestAuthorization(options: [.alert, .sound])
+            } catch {
+                logger.error("macOS の通知の許可を得られない：\(String(describing: error), privacy: .public)")
+                return false
+            }
+        }
+    }
+
+    private func show(tabID: UUID, pageID: String, origin: String, host: String, title: String, body: String, tag: String, silent: Bool) async -> Bool {
+        guard let center, await authorizeSystem() else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = String(title.prefix(200))
+        // 副題にサイトのホスト名（どのサイトからか分かるように。N-04）
+        content.subtitle = host
+        content.body = String(body.prefix(1000))
+        if !silent { content.sound = .default }
+        content.threadIdentifier = origin
+        // 同じ tag は置き換える
+        let identifier = Self.identifier(tabID: tabID, origin: origin, tag: tag, pageID: pageID)
+        content.userInfo = ["tabID": tabID.uuidString, "pageID": pageID]
+        delivered[identifier] = Delivered(tabID: tabID, pageID: pageID)
+        do {
+            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+            return true
+        } catch {
+            delivered[identifier] = nil
+            logger.error("通知を出せない：\(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    /// 同じタブ・オリジン・tag の通知は同じ識別子にして置き換える。tag がなければ毎回別にする
+    nonisolated static func identifier(tabID: UUID, origin: String, tag: String, pageID: String) -> String {
+        tag.isEmpty ? "\(tabID.uuidString)|\(pageID)" : "\(tabID.uuidString)|\(origin)|tag:\(tag)"
+    }
+
+    static func originText(_ origin: WKSecurityOrigin) -> String? {
+        let scheme = origin.protocol.lowercased()
+        guard scheme == "https" || scheme == "http", !origin.host.isEmpty else { return nil }
+        return "\(scheme)://\(origin.host)\(origin.port == 0 ? "" : ":\(origin.port)")"
+    }
+
+    // MARK: 押されたとき
+
+    private func activate(tabID: UUID, pageID: String) {
+        guard browser.state.tab(tabID) != nil else { return }
+        onActivateTab?(tabID)
+        // 読み込み済みのままなら、ページの onclick を呼ぶ（アンロードされていたら、開き直すだけ）
+        let script = "window.__vamosNotificationClicked && window.__vamosNotificationClicked(\(Self.jsString(pageID)))"
+        webViewForTab?(tabID)?.evaluateJavaScript(script, in: nil, in: .page) { _ in }
+    }
+
+    nonisolated static func jsString(_ value: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [value])) ?? Data("[\"\"]".utf8)
+        return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+    }
+}
+
+extension NotificationService: UNUserNotificationCenterDelegate {
+    /// アプリが前面にあっても出す（Chrome・Safari と同じ）
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let tab = (info["tabID"] as? String).flatMap(UUID.init(uuidString:)), let pageID = info["pageID"] as? String else { return }
+        await MainActor.run { self.activate(tabID: tab, pageID: pageID) }
+    }
+}

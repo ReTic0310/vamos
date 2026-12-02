@@ -49,6 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
         runtime.onNavigationStateChange = { [weak windowController] in windowController?.navigationStateChanged($0) }
         runtime.onAudioChange = { [weak windowController] _ in windowController?.render() }
+        // 通知を押したら、窓を前に出してそのタブを表示する（9.8）
+        runtime.notifications.onActivateTab = { [weak browser, weak windowController] id in
+            NSApp.activate()
+            windowController?.showWindow(nil)
+            browser?.selectTab(id)
+        }
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
 
         browser.persist = { [weak store] in store?.scheduleSave($0) }

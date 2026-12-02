@@ -20,6 +20,7 @@ final class TabRuntime: NSObject {
     let downloads = DownloadManager()
     /// パスキー（9.6）
     let passkeys: PasskeyService
+    let notifications: NotificationService
     /// 広告ブロック（F-18）。`load()` は起動時に AppDelegate が呼ぶ
     let blocker = ContentBlocker()
     private var memoryPressure: DispatchSourceMemoryPressure?
@@ -51,8 +52,11 @@ final class TabRuntime: NSObject {
         self.browser = browser
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
+        self.notifications = NotificationService(browser: browser)
         super.init()
         passkeys.promptHost = { [weak self] id in self?.views[id] }
+        notifications.promptHost = { [weak self] id in self?.views[id] }
+        notifications.webViewForTab = { [weak self] id in self?.views[id]?.webView }
         // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
         blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
@@ -72,7 +76,7 @@ final class TabRuntime: NSObject {
     func view(for id: UUID) -> TabView? {
         if let view = views[id] { return view }
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
-        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, linkHover: linkHover)
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, notifications: notifications, linkHover: linkHover)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
@@ -190,7 +194,7 @@ final class TabRuntime: NSObject {
             }
             if critical { continue }
             if webView.isLoading || webView.fullscreenState != .notInFullscreen || downloading.contains(ObjectIdentifier(webView))
-                || now.timeIntervalSince(view.lastUsed) < UnloadPolicy.grace {
+                || now.timeIntervalSince(view.lastUsed) < UnloadPolicy.grace || notifies(id, url: webView.url) {
                 keep.insert(id)
                 continue
             }
@@ -200,6 +204,14 @@ final class TabRuntime: NSObject {
             if playback == .playing { keep.insert(id) }
         }
         return keep
+    }
+
+    /// 通知を許可したサイトのお気に入りとピン留め（通知は読み込み済みのあいだだけ届くので、アンロードしない。9.8）
+    private func notifies(_ id: UUID, url: URL?) -> Bool {
+        guard browser.state.place(of: id)?.isSaved == true, let url, let scheme = url.scheme, let host = url.host(percentEncoded: true),
+              let profileID = browser.state.profileID(ofTab: id) else { return false }
+        let origin = "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+        return browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow
     }
 
     /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）
