@@ -294,9 +294,11 @@ final class SidebarView: NSView {
         let editor = SpaceEditor(browser: browser, spaceID: id)
         let popover = NSPopover()
         popover.contentViewController = editor
-        popover.behavior = .transient
+        // カラーパネルを使っても閉じないように、外の窓の操作では閉じない
+        popover.behavior = .semitransient
         editor.onDone = { [weak popover] in popover?.close() }
-        popover.show(relativeTo: switcher.bounds, of: switcher, preferredEdge: .maxY)
+        let anchor = switcher.anchor(for: id)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
 
     func confirmDeleteSpace(_ id: UUID) {

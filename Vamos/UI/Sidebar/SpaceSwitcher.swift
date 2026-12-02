@@ -63,6 +63,12 @@ final class SpaceSwitcher: NSView {
         downloadsButton.render()
     }
 
+    /// ポップオーバーを出す位置：新しい Space は「＋」、既存の Space はその印
+    func anchor(for id: UUID?) -> NSView {
+        guard let id else { return addButton }
+        return stack.arrangedSubviews.compactMap { $0 as? Dot }.first { $0.id == id } ?? self
+    }
+
     fileprivate func clicked(_ dot: Dot) {
         guard let id = dot.id else { return }
         browser.switchSpace(id)
