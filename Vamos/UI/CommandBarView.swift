@@ -96,6 +96,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 19)
         field.placeholderString = "検索するか URL を入力"
+        field.setAccessibilityIdentifier("commandBar.field")
         field.delegate = self
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false

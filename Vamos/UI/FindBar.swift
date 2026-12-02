@@ -26,6 +26,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
         field.placeholderString = "ページ内を検索"
+        field.setAccessibilityIdentifier("findBar.field")
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false

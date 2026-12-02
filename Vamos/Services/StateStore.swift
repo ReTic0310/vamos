@@ -32,7 +32,13 @@ final class StateStore {
 
     /// `~/Library/Application Support/Vamos/`（サンドボックス下ではコンテナの中）
     static func defaultDirectory() -> URL {
-        URL.applicationSupportDirectory.appending(path: "Vamos", directoryHint: .isDirectory)
+        // UI テストでは、利用者の状態に触れないよう、起動のたびに空の一時フォルダを使う
+        if ProcessInfo.processInfo.arguments.contains("-VamosUITest") {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "VamosUITest", directoryHint: .isDirectory)
+            try? FileManager.default.removeItem(at: directory)
+            return directory
+        }
+        return URL.applicationSupportDirectory.appending(path: "Vamos", directoryHint: .isDirectory)
     }
 
     var stateURL: URL { directory.appending(path: "state.json") }
