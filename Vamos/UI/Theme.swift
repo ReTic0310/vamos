@@ -248,13 +248,15 @@ final class IconButton: HoverView {
 
 extension NSImage {
     /// テンプレート画像を 1 色で塗ったもの
+    /// 画像の不透明な所を型として使うので、外観（ライト／ダーク）で記号の色が変わっても同じ色になる
     func tinted(_ color: NSColor) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in
-            self.draw(in: rect)
             color.set()
-            rect.fill(using: .sourceAtop)
+            rect.fill()
+            self.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
             return true
         }
+        image.cacheMode = .never
         return image
     }
 }

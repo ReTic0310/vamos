@@ -220,6 +220,7 @@ extension BrowserState {
             if !profileIDs.contains(state.spaces[index].profileID) {
                 state.spaces[index].profileID = firstProfileID
             }
+            state.spaces[index].color = SpaceColor.migrated(state.spaces[index].color)
             let reachable = state.reachableTabIDs(in: state.spaces[index])
             if let selected = state.spaces[index].selectedTabID, !reachable.contains(selected) {
                 state.spaces[index].selectedTabID = nil
@@ -259,4 +260,11 @@ extension Node {
 /// Space の色の見本（9.2 の 8 色）。配色は未決（16 章）のため仮の値
 enum SpaceColor {
     static let swatches = ["#a493e0", "#9db4f0", "#8ecfd0", "#a3d39c", "#f0d27a", "#f2b183", "#eea6c2", "#c9c9cc"]
+    /// 最初の版の仮の色。読み込むときに、同じ位置の今の色へ置き換える
+    static let legacy = ["#7A8AA6", "#C26B6B", "#C9935A", "#B8A94E", "#6E9E6E", "#5A9BA8", "#8A74B8", "#B5739A"]
+
+    static func migrated(_ hex: String) -> String {
+        guard let i = legacy.firstIndex(where: { $0.caseInsensitiveCompare(hex) == .orderedSame }) else { return hex }
+        return swatches[i]
+    }
 }

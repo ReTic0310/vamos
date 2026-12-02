@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Vamos
 
@@ -42,5 +43,25 @@ struct SpacePaletteTests {
     @Test func normalizesInput() {
         #expect(ColorMath.normalize("#ABC") == "#aabbcc")
         #expect(ColorMath.normalize("zzz") == "#808080")
+    }
+}
+
+struct SpaceColorMigrationTests {
+    @Test func legacyColorsAreReplaced() {
+        #expect(SpaceColor.migrated("#7A8AA6") == SpaceColor.swatches[0])
+        #expect(SpaceColor.migrated("#7a8aa6") == SpaceColor.swatches[0])
+        #expect(SpaceColor.migrated("#123456") == "#123456")
+        var state = BrowserState.initial()
+        state.spaces[0].color = "#C26B6B"
+        #expect(state.repaired().spaces[0].color == SpaceColor.swatches[1])
+    }
+
+    @Test func oldSettingsWithoutURLBarDecode() throws {
+        let json = #"{"searchEngine":"google","suggestions":true,"sidebarWidth":250,"sidebarPinned":false}"#
+        let settings = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+        #expect(settings.urlBar == .hover)
+        #expect(settings.sidebarWidth == 250)
+        #expect(settings.sidebarPinned == false)
+        #expect(settings.archiveAfterHours == nil)
     }
 }
