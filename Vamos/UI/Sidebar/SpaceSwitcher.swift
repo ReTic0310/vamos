@@ -7,6 +7,8 @@ final class SpaceSwitcher: NSView {
     private let browser: Browser
     private let stack = NSStackView()
     private let addButton = IconButton("plus", "新しい Space", size: 30)
+    /// 左端：ダウンロードがあったときだけ出す
+    let downloadsButton = DownloadsButton()
     var onAdd: (() -> Void)?
     var menuProvider: ((UUID) -> NSMenu?)?
 
@@ -20,6 +22,8 @@ final class SpaceSwitcher: NSView {
         addButton.onClick = { [weak self] in self?.onAdd?() }
         addSubview(stack)
         addSubview(addButton)
+        addSubview(downloadsButton)
+        downloadsButton.isHidden = true
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 46),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
@@ -28,6 +32,8 @@ final class SpaceSwitcher: NSView {
             stack.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -4),
             addButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             addButton.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
+            downloadsButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            downloadsButton.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
         ])
     }
 
@@ -54,6 +60,7 @@ final class SpaceSwitcher: NSView {
             dot.needsDisplay = true
         }
         addButton.needsDisplay = true
+        downloadsButton.render()
     }
 
     fileprivate func clicked(_ dot: Dot) {

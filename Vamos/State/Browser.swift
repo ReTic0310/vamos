@@ -129,7 +129,8 @@ final class Browser {
     }
 
     /// タブは閉じてアーカイブへ。お気に入りとピン留めはアンロードして `savedURL` に戻す（9.1）
-    func closeTab(_ id: UUID, returnTo: UUID? = nil) {
+    /// `remember`：アーカイブに残すか（⌘⇧T で戻せるか）
+    func closeTab(_ id: UUID, returnTo: UUID? = nil, remember: Bool = true) {
         guard let place = state.place(of: id), let tab = state.tab(id) else { return }
         let wasSelected = selectedTabID == id
         let orderBefore = state.sidebarOrder(spaceID: state.activeSpaceID)
@@ -139,7 +140,7 @@ final class Browser {
             }
         } else if case .tab(let spaceID) = place, let s = state.spaces.firstIndex(where: { $0.id == spaceID }) {
             state.spaces[s].tabs.removeAll { $0.id == id }
-            archive(tab, spaceID: spaceID, closedByUser: true)
+            if remember { archive(tab, spaceID: spaceID, closedByUser: true) }
             if state.spaces[s].selectedTabID == id { state.spaces[s].selectedTabID = nil }
             if let split = state.spaces[s].split, split.leftTabID == id || split.rightTabID == id {
                 state.spaces[s].split = nil

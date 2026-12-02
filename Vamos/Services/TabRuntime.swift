@@ -14,6 +14,8 @@ final class TabRuntime: NSObject {
     /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
     private var lastCrash: [UUID: Date] = [:]
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
+    /// ダウンロード（9.11）
+    let downloads = DownloadManager()
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
     var onPageFinish: ((WKWebView) -> Void)?
     /// ページが全画面に入った・出た
@@ -237,7 +239,8 @@ final class TabRuntime: NSObject {
 extension TabRuntime: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let id = tabID(of: webView), let url = action.request.url else { return .cancel }
-        if action.shouldPerformDownload { return .cancel } // ダウンロードは v0.2（9.11）
+        // download 属性つきのリンクなど（9.11）
+        if action.shouldPerformDownload { return .download }
 
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         switch url.scheme?.lowercased() {
@@ -262,8 +265,23 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        // 表示できない種類の応答はダウンロードにする。v0.1 では何もしない（9.0）
-        response.canShowMIMEType ? .allow : .cancel
+        // 表示できない種類の応答と、添付ファイルとして送られた応答はダウンロードにする（9.11）
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if disposition.hasPrefix("attachment") || !response.canShowMIMEType { return .download }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        downloads.add(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        downloads.add(download)
+        // ダウンロードの URL を開いただけの空のタブは閉じる（Arc と同じ）。アーカイブには残さない
+        if navigationResponse.isForMainFrame, webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
+           case .tab? = browser.state.place(of: id) {
+            browser.closeTab(id, remember: false)
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -292,7 +310,8 @@ extension TabRuntime: WKNavigationDelegate {
         let error = error as NSError
         // 中止と、ポリシーによる中断（ダウンロードへの切り替えなど）はエラーとして出さない
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        if error.domain == WKError.errorDomain && error.code == 102 { return }
+        // WebKitErrorDomain の 102 は「フレームの読み込みが中断」（ダウンロードへの切り替えなど）
+        if (error.domain == WKError.errorDomain || error.domain == "WebKitErrorDomain") && error.code == 102 { return }
         let failingURL = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
         tabView(of: webView)?.showError(error.localizedDescription) { [weak webView] in
             guard let webView else { return }

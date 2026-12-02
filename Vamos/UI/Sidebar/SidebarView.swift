@@ -13,6 +13,8 @@ final class SidebarView: NSView {
     private let favorites: FavoritesGrid
     private let outline: SidebarOutline
     private let switcher: SpaceSwitcher
+    /// ダウンロードの印（最下部の左端）
+    var downloadsButton: DownloadsButton { switcher.downloadsButton }
     private let resizeHandle = ResizeHandle()
     private var outlineTop: NSLayoutConstraint!
     private var swipe: CGFloat = 0

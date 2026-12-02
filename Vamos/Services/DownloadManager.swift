@@ -1,0 +1,186 @@
+import AppKit
+import WebKit
+import os
+
+/// ダウンロード（F-16、9.11）。保存先は「ダウンロード」フォルダ。自動では開かない。
+/// 一覧は今回の起動中のものだけで、保存しない
+@MainActor
+final class DownloadManager: NSObject {
+    enum Status: Equatable {
+        case running
+        case finished
+        case failed(String)
+        case cancelled
+    }
+
+    final class Item {
+        let id = UUID()
+        let download: WKDownload
+        var filename: String
+        var destination: URL?
+        var status: Status = .running
+        var completed: Int64 = 0
+        var total: Int64 = -1
+        fileprivate var observation: NSKeyValueObservation?
+
+        init(download: WKDownload, filename: String) {
+            self.download = download
+            self.filename = filename
+        }
+
+        var fraction: Double? {
+            guard total > 0 else { return nil }
+            return min(1, Double(completed) / Double(total))
+        }
+    }
+
+    private(set) var items: [Item] = []
+    /// 一覧か進捗が変わった（UI を描き直す）
+    var onChange: (() -> Void)?
+    /// 始まった・終わったときに知らせる文言
+    var onNotice: ((String) -> Void)?
+    private let logger = Logger(subsystem: "Vamos", category: "Download")
+    private var pendingRefresh = false
+
+    var running: [Item] { items.filter { $0.status == .running } }
+
+    /// 進行中の全体の進み具合（大きさのわからないものは除く）
+    var overallFraction: Double? {
+        let known = running.filter { $0.total > 0 }
+        guard !known.isEmpty else { return nil }
+        let total = known.reduce(Int64(0)) { $0 + $1.total }
+        let done = known.reduce(Int64(0)) { $0 + $1.completed }
+        return total > 0 ? Double(done) / Double(total) : nil
+    }
+
+    func add(_ download: WKDownload) {
+        download.delegate = self
+        let name = download.originalRequest?.url?.lastPathComponent ?? "ダウンロード"
+        let item = Item(download: download, filename: name.isEmpty ? "ダウンロード" : name)
+        let id = item.id
+        item.observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
+            let completed = progress.completedUnitCount
+            let total = progress.totalUnitCount
+            Task { @MainActor in
+                guard let self, let item = self.items.first(where: { $0.id == id }) else { return }
+                item.completed = completed
+                if total > 0 { item.total = total }
+                self.scheduleRefresh()
+            }
+        }
+        items.insert(item, at: 0)
+        onChange?()
+    }
+
+    func cancel(_ id: UUID) {
+        guard let item = items.first(where: { $0.id == id }), item.status == .running else { return }
+        item.download.cancel { _ in }
+        item.status = .cancelled
+        if let destination = item.destination { try? FileManager.default.removeItem(at: destination) }
+        onChange?()
+    }
+
+    func reveal(_ id: UUID) {
+        guard let destination = items.first(where: { $0.id == id })?.destination else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([destination.resolvingSymlinksInPath()])
+    }
+
+    /// 終わったものを一覧から外す
+    func clearFinished() {
+        items.removeAll { $0.status != .running }
+        onChange?()
+    }
+
+    /// 進捗の描き直しは 0.2 秒に 1 回まで
+    private func scheduleRefresh() {
+        guard !pendingRefresh else { return }
+        pendingRefresh = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            self?.pendingRefresh = false
+            self?.onChange?()
+        }
+    }
+
+    private func item(for download: WKDownload) -> Item? {
+        items.first { $0.download === download }
+    }
+
+    // MARK: ファイル名
+
+    /// サイトの提案から、パスの区切りと制御文字を除く。空なら「ダウンロード」
+    nonisolated static func sanitize(_ suggested: String) -> String {
+        let cleaned = suggested.unicodeScalars.filter { scalar in
+            !CharacterSet.controlCharacters.contains(scalar) && scalar != "/" && scalar != ":" && scalar != "\\"
+        }
+        var name = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") { name.removeFirst() }
+        if name.count > 200 { name = String(name.prefix(200)) }
+        return name.isEmpty ? "ダウンロード" : name
+    }
+
+    /// 同じ名前があれば「名前 (2).拡張子」のように連番を付ける
+    nonisolated static func uniqueURL(for name: String, in directory: URL, exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> URL {
+        let first = directory.appending(path: name)
+        guard exists(first) else { return first }
+        let ext = (name as NSString).pathExtension
+        let base = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+        var n = 2
+        while true {
+            let candidate = directory.appending(path: ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)")
+            if !exists(candidate) { return candidate }
+            n += 1
+        }
+    }
+}
+
+extension DownloadManager: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        let name = Self.sanitize(suggestedFilename)
+        let destination = Self.uniqueURL(for: name, in: URL.downloadsDirectory)
+        if let item = item(for: download) {
+            item.filename = destination.lastPathComponent
+            item.destination = destination
+            if response.expectedContentLength > 0 { item.total = response.expectedContentLength }
+            onNotice?("ダウンロード中：\(item.filename)")
+            onChange?()
+        }
+        return destination
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let item = item(for: download) else { return }
+        item.status = .finished
+        if item.total > 0 { item.completed = item.total }
+        if let destination = item.destination,
+           let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? Int64 {
+            item.completed = size
+        }
+        if let destination = item.destination { Self.ensureQuarantine(destination, source: download.originalRequest?.url) }
+        onNotice?("ダウンロードしました：\(item.filename)")
+        onChange?()
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        guard let item = item(for: download), item.status == .running else { return }
+        item.status = .failed(error.localizedDescription)
+        logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .public)")
+        onNotice?("ダウンロードできませんでした：\(item.filename)")
+        onChange?()
+    }
+
+    /// 保存したファイルに隔離の属性が付いていなければ付ける（9.11）
+    private static func ensureQuarantine(_ url: URL, source: URL?) {
+        let current = try? url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+        guard current == nil else { return }
+        var values = URLResourceValues()
+        var properties: [String: Any] = [
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+            kLSQuarantineAgentNameKey as String: "Vamos",
+        ]
+        if let source { properties[kLSQuarantineDataURLKey as String] = source }
+        values.quarantineProperties = properties
+        var target = url
+        try? target.setResourceValues(values)
+    }
+}

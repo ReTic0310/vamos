@@ -145,6 +145,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.onEditURL = { [weak self] in self?.editURL(nil) }
         urlBar.onCopy = { [weak self] in self?.copyURL(nil) }
         findBar.isHidden = true
+        sidebar.downloadsButton.downloads = runtime.downloads
+        runtime.downloads.onChange = { [weak self] in self?.sidebar.downloadsButton.render() }
+        runtime.downloads.onNotice = { [weak self] text in
+            self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
+        }
         findBar.onClose = { [weak self] in self?.closeFindBar(focusPage: true) }
 
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
