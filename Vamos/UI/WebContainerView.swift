@@ -7,6 +7,8 @@ final class WebContainerView: NSView {
     private(set) var content: NSView?
     /// 角で切り抜く内側の面。外側（自分）は影を落とす
     private let clip = NSView()
+    /// 何も載せていないときの案内（真ん中に小さく）
+    private let hint = NSTextField(labelWithString: "")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -22,6 +24,13 @@ final class WebContainerView: NSView {
         clip.frame = bounds
         clip.autoresizingMask = [.width, .height]
         addSubview(clip)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        hint.alignment = .center
+        addSubview(hint)
+        NSLayoutConstraint.activate([
+            hint.centerXAnchor.constraint(equalTo: centerXAnchor),
+            hint.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20),
+        ])
     }
 
     @available(*, unavailable)
@@ -38,6 +47,17 @@ final class WebContainerView: NSView {
         clip.layer?.borderWidth = content == nil ? 0 : 0.5
         clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.1) : NSColor.white.withAlphaComponent(0.08)).cgColor
         layer?.shadowOpacity = light ? 0.1 : 0.3
+        hint.isHidden = content != nil
+        if content == nil {
+            let colors = Theme.colors
+            let text = NSMutableAttributedString(string: "⌘T", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: colors.fg2,
+            ])
+            text.append(NSAttributedString(string: "  で新しいタブを開く", attributes: [
+                .font: NSFont.systemFont(ofSize: 13), .foregroundColor: colors.fg3,
+            ]))
+            hint.attributedStringValue = text
+        }
     }
 
     /// 新しいビューを載せてから古いものを外す。順序を逆にしない（白い画面が 1 フレーム見える）。
