@@ -94,10 +94,8 @@ enum MainMenu {
         menu.addItem(item("縮小", "zoomOut:", "-"))
         menu.addItem(item("実寸", "actualSize:", "0"))
         menu.addItem(.separator())
-        menu.addItem(item("分割する", "splitTabs:", "=", [.control, .shift]))               // F-20
-        menu.addItem(item("分割を解く", "unsplitTabs:", "-", [.control, .shift]))
-        menu.addItem(.separator())
-        menu.addItem(item("このページを翻訳", "translatePage:"))                              // F-21
+        // 分割（F-20、⌃⇧= / ⌃⇧-）と翻訳（F-21）は v0.3。使えない項目は置かない
+        menu.addItem(item("このサイトで広告ブロックを切る", "toggleContentBlocker:"))            // F-18
         menu.addItem(.separator())
         menu.addItem(standard("フルスクリーンにする", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
         return menu

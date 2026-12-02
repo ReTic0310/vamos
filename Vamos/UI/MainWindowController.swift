@@ -450,6 +450,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         toast.show(NSAttributedString(string: "リンクをコピーしました", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
+    // MARK: - 広告ブロック（F-18）
+
+    /// 今のサイトで広告ブロックを切る・入れる。表示中のタブは読み込み直す（9.10）
+    @objc func toggleContentBlocker(_ sender: Any?) {
+        guard let host = blockableHost else { return }
+        let disabled = browser.toggleBlockerException(host: host)
+        let name = ContentBlocker.exceptionHost(host) ?? host
+        toast.show(NSAttributedString(string: disabled ? "\(name) で広告ブロックを切りました" : "\(name) で広告ブロックを入れました",
+                                      attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
+    }
+
+    /// http・https のページのホスト
+    private var blockableHost: String? {
+        guard let url = currentWebView?.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return url.host()
+    }
+
     // MARK: - ページ内検索（F-17）
 
     @objc func findInPage(_ sender: Any?) {
@@ -566,6 +583,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(toggleSidebarPinned(_:)):
             item.state = browser.state.settings.sidebarPinned ? .on : .off
             return true
+        case #selector(toggleContentBlocker(_:)):
+            let disabled = ContentBlocker.isException(blockableHost, in: browser.state.blockerExceptions)
+            item.title = disabled ? "このサイトで広告ブロックを入れる" : "このサイトで広告ブロックを切る"
+            return blockableHost != nil
         case #selector(toggleURLBarMode(_:)):
             item.state = browser.state.settings.urlBar == .toolbar ? .on : .off
             return true

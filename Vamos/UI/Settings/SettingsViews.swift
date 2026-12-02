@@ -274,6 +274,29 @@ struct AdvancedSettingsView: View {
     var body: some View {
         Form {
             Section {
+                if model.state.blockerExceptions.isEmpty {
+                    Text("広告ブロックを切ったサイトはありません")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.state.blockerExceptions, id: \.self) { host in
+                    LabeledContent {
+                        Button { model.removeBlockerException(host) } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("広告ブロックを入れ直す")
+                    } label: {
+                        Text(host)
+                    }
+                }
+            } header: {
+                Text("広告ブロック")
+            } footer: {
+                Text(model.blockerFooter)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 LabeledContent {
                     Button("Finder で表示") { model.revealDataDirectory() }
                 } label: {

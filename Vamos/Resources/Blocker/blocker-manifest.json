@@ -1,0 +1,17 @@
+{
+  "converter" : 1,
+  "lists" : [
+    {
+      "discarded" : 4513,
+      "name" : "easylist",
+      "rules" : 75276,
+      "version" : "202612021829"
+    },
+    {
+      "discarded" : 89,
+      "name" : "easyprivacy",
+      "rules" : 56840,
+      "version" : "202612021829"
+    }
+  ]
+}

@@ -63,8 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .profileRemoved(let id):
                 self?.history?.clear(profileID: id)
                 runtime?.passkeys.store.deleteAll(profileID: id)
+            case .blockerExceptionsChanged: runtime?.refreshBlocker()
             }
         }
+        // 広告ブロック（F-18）：版が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない
+        Task { await runtime.blocker.load() }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
         browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)
 

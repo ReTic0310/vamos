@@ -18,6 +18,8 @@ final class TabRuntime: NSObject {
     let downloads = DownloadManager()
     /// パスキー（9.6）
     let passkeys: PasskeyService
+    /// 広告ブロック（F-18）。`load()` は起動時に AppDelegate が呼ぶ
+    let blocker = ContentBlocker()
     /// リンクの行き先の札（10.2）。WebKit が強く持つので 1 つを使い回す
     private lazy var linkHover = LinkHoverHandler { [weak self] webView, href in
         self?.tabView(of: webView)?.showLink(href)
@@ -44,6 +46,8 @@ final class TabRuntime: NSObject {
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         super.init()
         passkeys.promptHost = { [weak self] id in self?.views[id] }
+        // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
+        blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
         // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
         NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -64,6 +68,7 @@ final class TabRuntime: NSObject {
         let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, linkHover: linkHover)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
+        applyBlocker(to: webView, url: tab.url)
         if let data = try? Data(contentsOf: stateURL(id)) {
             // 戻る・進むの履歴が復元され、今のページが読み込み直される
             webView.interactionState = data
@@ -74,6 +79,32 @@ final class TabRuntime: NSObject {
             webView.load(URLRequest(url: url))
         }
         return view
+    }
+
+    // MARK: - 広告ブロック（9.10）
+
+    /// 一番上のページのサイトが例外なら外し、そうでなければ付ける
+    private func applyBlocker(to webView: WKWebView, url: URL?) {
+        guard let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        let enabled = !ContentBlocker.isException(url?.host(), in: browser.state.blockerExceptions)
+        blocker.apply(to: webView.configuration.userContentController, enabled: enabled)
+    }
+
+    /// 例外が変わった・コンパイルが終わったとき。変わった表示中のタブは読み込み直す（9.10）
+    func refreshBlocker(reload: Bool = true) {
+        for (id, view) in views {
+            let controller = view.webView.configuration.userContentController
+            let before = blocker.isApplied(to: controller)
+            applyBlocker(to: view.webView, url: view.webView.url)
+            if reload, before != blocker.isApplied(to: controller), isDisplayed(id) {
+                view.webView.reload()
+            }
+        }
+    }
+
+    /// 今のページで広告ブロックを切っているか（メニューの表示）
+    func isBlockerDisabled(for id: UUID) -> Bool {
+        ContentBlocker.isException(views[id]?.webView.url?.host(), in: browser.state.blockerExceptions)
     }
 
     func webView(for id: UUID) -> VamosWebView? {
@@ -302,6 +333,8 @@ extension TabRuntime: WKNavigationDelegate {
             browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
             return .cancel
         }
+        // 広告ブロック：移る先のサイトに合わせて付け外しする（9.10）
+        if isMainFrame { applyBlocker(to: webView, url: url) }
         // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
         if isMainFrame {
             switch action.navigationType {

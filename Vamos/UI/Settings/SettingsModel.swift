@@ -200,6 +200,21 @@ final class SettingsModel {
         site.entries.forEach { browser.removePermission(id: $0.id) }
     }
 
+    // MARK: 広告ブロック（9.10）
+
+    func removeBlockerException(_ host: String) {
+        browser.removeBlockerException(host)
+    }
+
+    /// 使っているリストと版。切ったサイトは、コマンドバーかメニューの「このサイトで広告ブロックを切る」で足す
+    var blockerFooter: String {
+        let lists = runtime.blocker.manifest?.lists.map { list in
+            let name = list.name.hasPrefix("easyprivacy") ? "EasyPrivacy" : list.name.hasPrefix("easylist") ? "EasyList" : list.name
+            return "\(name)（\(list.version.prefix(8))）"
+        }.joined(separator: "・") ?? "—"
+        return "広告とトラッカーを止めます。リスト：\(lists)。サイトが正しく動かないときは、そのページでコマンドバーから「このサイトで広告ブロックを切る」を選んでください。"
+    }
+
     /// パスキーを 1 件消す。サイトの側には残るので、そのことを伝える
     func deletePasskey(_ record: PasskeyRecord) {
         let alert = NSAlert()

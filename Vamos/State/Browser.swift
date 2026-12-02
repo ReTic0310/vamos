@@ -19,6 +19,8 @@ final class Browser {
         case removeDataStore(UUID)
         /// プロファイルを消した（その履歴も消す）
         case profileRemoved(UUID)
+        /// 広告ブロックを切るサイトが変わった（開いているタブに当て直す）
+        case blockerExceptionsChanged
     }
 
     private(set) var state: BrowserState
@@ -456,6 +458,31 @@ extension Browser {
     func removePermission(id: String) {
         state.permissions.removeAll { $0.id == id }
         commit()
+    }
+
+    // MARK: 広告ブロックの例外（9.10）
+
+    /// そのサイトで広告ブロックを切る・入れる。切ったら true
+    @discardableResult
+    func toggleBlockerException(host: String?) -> Bool {
+        guard let host = ContentBlocker.exceptionHost(host) else { return false }
+        if ContentBlocker.isException(host, in: state.blockerExceptions) {
+            state.blockerExceptions.removeAll { host == $0 || host.hasSuffix("." + $0) }
+            commit()
+            onEvent?(.blockerExceptionsChanged)
+            return false
+        }
+        state.blockerExceptions.append(host)
+        state.blockerExceptions.sort()
+        commit()
+        onEvent?(.blockerExceptionsChanged)
+        return true
+    }
+
+    func removeBlockerException(_ host: String) {
+        state.blockerExceptions.removeAll { $0 == host }
+        commit()
+        onEvent?(.blockerExceptionsChanged)
     }
 
     func dataStoreRemoved(_ dataStoreID: UUID) {
