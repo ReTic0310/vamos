@@ -31,7 +31,7 @@ final class ContentBlocker {
     /// 同梱のリストを読む。なければコンパイルし、古い版を消す
     func load(bundle: Bundle = .main, store: WKContentRuleListStore? = nil) async {
         guard let store = store ?? WKContentRuleListStore.default(),
-              let url = bundle.url(forResource: "blocker-manifest", withExtension: "json"),
+              let url = Self.overrideURL(name: "blocker-manifest") ?? bundle.url(forResource: "blocker-manifest", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else {
             logger.error("広告ブロックのリストが見つからない")
@@ -47,7 +47,7 @@ final class ContentBlocker {
                 lists.append(existing)
                 continue
             }
-            guard let file = bundle.url(forResource: list.name, withExtension: "json"),
+            guard let file = Self.overrideURL(name: list.name) ?? bundle.url(forResource: list.name, withExtension: "json"),
                   let json = try? String(contentsOf: file, encoding: .utf8) else {
                 logger.error("規則のファイルがない：\(list.name, privacy: .public)")
                 continue
@@ -68,6 +68,13 @@ final class ContentBlocker {
         }
         ruleLists = lists
         onReady?()
+    }
+
+    /// UI テストの起動（`-VamosUITest`）でだけ、コンテナの tmp/VamosBlockerOverride/ に置いた規則を使う（壊す規則を絞り込むため）
+    private static func overrideURL(name: String) -> URL? {
+        guard StateStore.isUITest else { return nil }
+        let url = FileManager.default.temporaryDirectory.appending(path: "VamosBlockerOverride/\(name).json")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     static func identifier(_ list: Manifest.List, converter: Int) -> String {

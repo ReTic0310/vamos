@@ -45,7 +45,7 @@ tools/update-psl.sh        # Public Suffix List（URL バーの登録可能な�
 tools/update-blocker.sh    # 広告ブロックのリスト（EasyList・EasyPrivacy を WebKit の規則に変える）
 ```
 
-どちらも取り直したあとにアプリをビルドし直す。広告ブロックは、リストの版が変わったときだけアプリが初回の起動でコンパイルし直す（それぞれ約 1.5 秒、裏で行う）。
+どちらも取り直したあとにアプリをビルドし直す。広告ブロックでサイトが壊れたときは、`-VamosUITest` で起動し、コンテナの `tmp/VamosBlockerOverride/` に規則の一部（`blocker-manifest.json` と JSON）を置いて、どの規則が原因かを絞り込める。広告ブロックは、リストの版が変わったときだけアプリが初回の起動でコンパイルし直す（それぞれ約 1.5 秒、裏で行う）。
 
 `Vamos/Resources/Blocker/` の規則は [EasyList](https://easylist.to/)（EasyList・EasyPrivacy、The EasyList authors）から変換したもの。EasyList は GPLv3 と CC BY-SA 3.0 の二重ライセンスで、変換したものも同じ条件に従う。
 

@@ -1,10 +1,10 @@
 {
-  "converter" : 1,
+  "converter" : 3,
   "lists" : [
     {
-      "discarded" : 4513,
+      "discarded" : 4347,
       "name" : "easylist",
-      "rules" : 75276,
+      "rules" : 75442,
       "version" : "202612021829"
     },
     {

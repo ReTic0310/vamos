@@ -47,6 +47,18 @@ struct FilterConverterTests {
         #expect(excluded.trigger.resourceType?.contains("image") == true)
     }
 
+    /// `$ping` を全部の通信（raw）にしてしまい、よそへの fetch がすべて止まっていた
+    @Test func 種類はWebKitの細かい種類に() throws {
+        #expect(try #require(one("/beacon$ping")).trigger.resourceType == ["ping"])
+        #expect(try #require(one("/api/*$xmlhttprequest")).trigger.resourceType == ["fetch"])
+        #expect(try #require(one("/ws/*$websocket")).trigger.resourceType == ["websocket"])
+        #expect(FilterConverter.convert("/x$~script").rules.first?.trigger.resourceType?.contains("raw") == false)
+        // 何にでも当たる規則：ping だけなら許す。fetch などは、サイトで絞っていなければ捨てる
+        #expect(try #require(one("*$ping,third-party")).trigger.resourceType == ["ping"])
+        #expect(FilterConverter.convert("*$xmlhttprequest,third-party").rules.isEmpty)
+        #expect(try #require(one("$third-party,xmlhttprequest,domain=example.org")).trigger.ifDomain == ["*example.org"])
+    }
+
     @Test func 埋め込みのページは子の枠の規則に() {
         let rules = FilterConverter.convert("||ads.example^$subdocument,script").rules
         #expect(rules.count == 2)
@@ -93,8 +105,31 @@ struct FilterConverterTests {
         @@||example.org^$document
         """)
         #expect(output.listVersion == "202612021829")
-        #expect(output.rules.map(\.action.type) == ["block", "css-display-none", "ignore-previous-rules", "ignore-previous-rules"])
+        #expect(output.rules.map(\.action.type) == ["css-display-none", "block", "ignore-previous-rules", "ignore-previous-rules"])
         #expect(output.rules.last?.trigger.ifDomain == ["*example.org"])
+    }
+
+    /// `$generichide` は汎用の隠す規則の直後に置き、それだけを打ち消す（YouTube のロゴが一部隠れていた）
+    @Test func 汎用の隠す規則を切る例外() {
+        let output = FilterConverter.convert("""
+        ||ads.example^
+        youtube.com##.ad-slot
+        ##.logo-part
+        @@||www.youtube.com^$generichide
+        @@||example.net^$elemhide
+        @@||cdn.example/ok.js
+        """)
+        let kinds = output.rules.map { rule -> String in
+            switch rule.action.type {
+            case "css-display-none": rule.trigger.ifDomain == nil ? "汎用" : "サイト"
+            case "block": "止める"
+            default: rule.trigger.urlFilter.contains("youtube") ? "汎用の例外" : rule.trigger.urlFilter.contains("example\\.net") ? "隠す例外" : "通信の例外"
+            }
+        }
+        #expect(kinds == ["汎用", "汎用の例外", "サイト", "隠す例外", "止める", "通信の例外"])
+        #expect(output.discarded == 0)
+        // ほかの指定と混ざったものは扱わない
+        #expect(FilterConverter.convert("@@||a.com^$generichide,script").rules.isEmpty)
     }
 
     @Test func 上限を超えたら分け例外はどれにも付ける() {

@@ -37,7 +37,7 @@ struct ContentRule: Codable, Equatable, Sendable {
 /// 間違って広く止めるより、捨てて止めない側に倒す。
 enum FilterConverter {
     /// 変換の決まりを変えたら上げる。アプリはこの番号とリストの版で、コンパイルし直すかを決める
-    static let version = 1
+    static let version = 3
     /// WebKit が 1 つのリストで受け付ける規則の上限【文献】
     static let ruleLimit = 150_000
 
@@ -50,7 +50,10 @@ enum FilterConverter {
 
     static func convert(_ text: String) -> Output {
         var blocks: [ContentRule] = []
-        var hiding: [ContentRule] = []
+        var genericHiding: [ContentRule] = []
+        var genericHideExceptions: [ContentRule] = []
+        var siteHiding: [ContentRule] = []
+        var elemHideExceptions: [ContentRule] = []
         var exceptions: [ContentRule] = []
         var discarded = 0
         var listVersion: String?
@@ -65,7 +68,19 @@ enum FilterConverter {
                 continue
             }
             if let rule = cosmetic(line) {
-                if let rule = rule { hiding.append(rule) } else { discarded += 1 }
+                if let rule = rule {
+                    if rule.trigger.ifDomain == nil, rule.trigger.unlessDomain == nil { genericHiding.append(rule) } else { siteHiding.append(rule) }
+                } else {
+                    discarded += 1
+                }
+                continue
+            }
+            if line.hasPrefix("@@"), let hide = hidingException(String(line.dropFirst(2))) {
+                if let rule = hide.rule {
+                    if hide.genericOnly { genericHideExceptions.append(rule) } else { elemHideExceptions.append(rule) }
+                } else {
+                    discarded += 1
+                }
                 continue
             }
             if line.hasPrefix("@@") {
@@ -76,8 +91,24 @@ enum FilterConverter {
                 if rules.isEmpty { discarded += 1 } else { blocks += rules }
             }
         }
-        // 例外（ignore-previous-rules）は、それより前の規則にしか効かないので最後に置く
-        return Output(rules: blocks + hiding + exceptions, discarded: discarded, listVersion: listVersion)
+        // ignore-previous-rules は、それより前の規則にしか効かない。並べ方で効く範囲を決める：
+        // 汎用の隠す規則 → $generichide の例外（汎用の隠す規則だけを打ち消す）→ サイトの隠す規則 → $elemhide の例外（隠す規則をすべて打ち消す）
+        // → 通信を止める規則 → 通信の例外と $document の例外（すべてを打ち消す）
+        let rules = genericHiding + genericHideExceptions + siteHiding + elemHideExceptions + blocks + exceptions
+        return Output(rules: rules, discarded: discarded, listVersion: listVersion)
+    }
+
+    /// `@@||example.com^$generichide`・`$elemhide`。そのページで隠す規則を使わない例外。
+    /// これらの指定がなければ `nil`。あるが扱えなければ `rule` が `nil`
+    static func hidingException(_ line: String) -> (genericOnly: Bool, rule: ContentRule?)? {
+        guard let dollar = line.lastIndex(of: "$") else { return nil }
+        let options = line[line.index(after: dollar)...].split(separator: ",").map { $0.lowercased() }
+        let generic = options.contains("generichide") || options.contains("ghide")
+        let all = options.contains("elemhide") || options.contains("ehide")
+        guard generic || all else { return nil }
+        let others = options.filter { !["generichide", "ghide", "elemhide", "ehide", "important"].contains($0) }
+        guard others.isEmpty, let filter = urlFilter(String(line[..<dollar])), filter != ".*" else { return (!all, nil) }
+        return (!all, ContentRule(trigger: .init(urlFilter: filter), action: .init(type: "ignore-previous-rules")))
     }
 
     // MARK: - 要素を隠す規則
@@ -105,13 +136,15 @@ enum FilterConverter {
 
     // MARK: - 通信を止める規則
 
+    /// ABP の種類 → WebKit の種類。`raw` はすべての通信を含むので使わない（`$ping` を `raw` にして、
+    /// よそのサイトへの fetch をすべて止めてしまい、YouTube のロゴなどが壊れた）
     private static let typeMap: [String: String] = [
         "script": "script", "image": "image", "stylesheet": "style-sheet", "css": "style-sheet", "font": "font",
-        "media": "media", "xmlhttprequest": "raw", "xhr": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
-        "object": "raw", "object-subrequest": "raw",
+        "media": "media", "xmlhttprequest": "fetch", "xhr": "fetch", "websocket": "websocket", "ping": "ping",
+        "other": "other", "object": "other", "object-subrequest": "other",
     ]
     /// `$~script` など、除く指定のときの全体（ページそのものは含めない）
-    private static let allTypes = ["image", "style-sheet", "script", "font", "raw", "svg-document", "media"]
+    private static let allTypes = ["image", "style-sheet", "script", "font", "fetch", "websocket", "ping", "other", "svg-document", "media"]
 
     /// 扱えなければ空
     static func network(_ line: String, exception: Bool) -> [ContentRule] {
@@ -169,9 +202,9 @@ enum FilterConverter {
         }
 
         guard let filter = urlFilter(pattern) else { return [] }
-        // 何にでも当たる規則は、サイトか種類で絞ってあるときだけ
-        if filter == ".*", ifDomain == nil, unlessDomain == nil, types.isEmpty, !subdocument { return [] }
         if !excludedTypes.isEmpty, types.isEmpty { types = Set(allTypes).subtracting(excludedTypes) }
+        // 何にでも当たる規則は、サイトで絞ってあるときだけ（種類だけで絞ったものは、ping のほかは広すぎて壊しやすい）
+        if filter == ".*", ifDomain == nil, unlessDomain == nil, !(types == ["ping"] && !subdocument) { return [] }
 
         let action = ContentRule.Action(type: exception ? "ignore-previous-rules" : "block")
         func rule(_ resourceTypes: [String]?, context: [String]?) -> ContentRule {
