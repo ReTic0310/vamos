@@ -223,7 +223,7 @@ private final class URLLabel: HoverView {
 }
 
 /// URL の見せ方（10.2、N-04）。登録可能なドメインを濃く、その前のサブドメインとパスを薄く出す。
-/// `https://` は省き、`http://` は警告の印をつけて残す。国際化ドメイン名は Punycode のまま
+/// `https://` は省き、`http://` は警告の印をつけて残す。国際化ドメイン名は Punycode のまま。ポートは省かない
 @MainActor
 enum URLText {
     static func attributed(_ url: URL?, size: CGFloat) -> NSAttributedString {
@@ -231,9 +231,11 @@ enum URLText {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
-        guard let url, let host = url.host(percentEncoded: true), !host.isEmpty else {
+        guard let url, var host = url.host(percentEncoded: true), !host.isEmpty else {
             return NSAttributedString(string: url?.absoluteString ?? "検索するか URL を入力", attributes: base)
         }
+        // IPv6 のアドレスは角かっこで囲む（ポートと区別するため）
+        if host.contains(":") { host = "[\(host)]" }
         let text = NSMutableAttributedString()
         if url.scheme == "http" {
             let warning = NSTextAttachment()
@@ -250,6 +252,8 @@ enum URLText {
         strong[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
         strong[.foregroundColor] = colors.fg
         text.append(NSAttributedString(string: registrable, attributes: strong))
+        // ポートが違えば別のオリジンなので省かない（localhost:8765 など）
+        if let port = url.port { text.append(NSAttributedString(string: ":\(port)", attributes: base)) }
         var rest = url.path(percentEncoded: false)
         if rest == "/" { rest = "" }
         if let query = url.query(percentEncoded: true) { rest += "?" + query }
