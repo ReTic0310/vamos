@@ -58,6 +58,28 @@ final class FaviconStore {
         }
     }
 
+    /// まだ開いていないページ（取り込んだピン留めやお気に入り）のアイコンを、`/favicon.ico` から先に取っておく。
+    /// 仮のものなので古い日付で置き、ページを開いたときに `link[rel~="icon"]` から取り直させる
+    func prefetch(_ urls: [URL]) {
+        var hosts: [String: URL] = [:]
+        for url in urls {
+            guard let scheme = url.scheme, scheme == "https" || scheme == "http",
+                  let host = url.host(percentEncoded: true)?.lowercased(), !inFlight.contains(host),
+                  !FileManager.default.fileExists(atPath: fileURL(host).path),
+                  let icon = URL(string: "/favicon.ico", relativeTo: url)?.absoluteURL else { continue }
+            hosts[host] = icon
+        }
+        for (host, icon) in hosts {
+            inFlight.insert(host)
+            Task {
+                defer { inFlight.remove(host) }
+                guard let image = await download(icon) else { return }
+                save(image, host: host)
+                try? FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: fileURL(host).path)
+            }
+        }
+    }
+
     /// 大きさの合うものから順に。ページのスクリプトからは見えない世界で問い合わせる
     private func iconLinks(in webView: WKWebView) async -> [URL] {
         let script = """

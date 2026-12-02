@@ -37,6 +37,16 @@ final class SettingsModel {
         set { browser.setSidebarPinned(newValue) }
     }
 
+    var urlBar: URLBarMode {
+        get { state.settings.urlBar }
+        set { browser.setURLBarMode(newValue) }
+    }
+
+    /// メニューの「Arc から取り込む…」と同じ処理（AppDelegate）へ送る
+    func importFromArc() {
+        NSApp.sendAction(Selector(("importFromArc:")), to: nil, from: nil)
+    }
+
     // MARK: プロファイル（全プロファイルで共通の設定）
 
     var searchEngine: SearchEngine {

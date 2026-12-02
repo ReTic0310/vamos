@@ -18,6 +18,23 @@ struct GeneralSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
+                Picker(selection: $model.urlBar) {
+                    Text("隠す").tag(URLBarMode.hover)
+                    Text("常に表示").tag(URLBarMode.toolbar)
+                } label: {
+                    Text("URL バー")
+                    Text("隠すと、ポインタをページの上端に寄せたときに出します。常に表示すると、ページの上に薄いバーを置きます。⌘⇧S でも切り替えられます")
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+            Section {
+                LabeledContent {
+                    Button("取り込む…") { model.importFromArc() }
+                } label: {
+                    Text("Arc から取り込む")
+                    Text("Space・ピン留め・お気に入り・プロファイルを、いまの内容に追加します。Arc の StorableSidebar.json を選んでください")
+                }
             }
         }
         .formStyle(.grouped)

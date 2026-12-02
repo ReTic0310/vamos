@@ -285,6 +285,57 @@ extension Browser {
     }
 }
 
+// MARK: - Arc からの取り込み（9.12）
+
+extension Browser {
+    /// 追加だけを行う。既存の Space や項目は変えない。
+    /// Arc の既定のプロファイルは先頭のプロファイルへ、ほかは同じ名前の新しいプロファイルへ（同じ名前は 1 つにまとめる）
+    @discardableResult
+    func importArc(_ result: ArcImport.Result) -> [UUID] {
+        let date = now()
+        var profileIDs: [String: UUID] = [:]
+        func profileID(_ name: String?) -> UUID {
+            guard let name else { return state.profiles[0].id }
+            if let id = profileIDs[name] ?? state.profiles.first(where: { $0.name == name })?.id { return id }
+            let profile = Profile(id: UUID(), name: name, dataStoreID: UUID(), favorites: [])
+            state.profiles.append(profile)
+            profileIDs[name] = profile.id
+            return profile.id
+        }
+        func tab(_ url: URL, _ title: String, _ customTitle: String?) -> Tab {
+            Tab(id: UUID(), url: url, title: title, customTitle: customTitle, savedURL: url, lastActiveAt: date)
+        }
+        func nodes(_ items: [ArcImport.Item]) -> [Node] {
+            items.map { item in
+                switch item.kind {
+                case .tab(let url, let title, let customTitle): .tab(tab(url, title, customTitle))
+                case .folder(let name, let children): .folder(Folder(id: UUID(), name: name, isOpen: false, children: nodes(children)))
+                }
+            }
+        }
+        var created: [UUID] = []
+        for space in result.spaces {
+            let new = Space(id: UUID(), name: space.name, color: space.color, profileID: profileID(space.profile),
+                            pinned: nodes(space.pinned), tabs: [], selectedTabID: nil, split: nil)
+            state.spaces.append(new)
+            created.append(new.id)
+        }
+        // お気に入りは、同じ URL がすでにあれば足さない
+        for (profile, items) in result.favorites.sorted(by: { ($0.key ?? "") < ($1.key ?? "") }) {
+            let id = profileID(profile)
+            guard let p = state.profiles.firstIndex(where: { $0.id == id }) else { continue }
+            for item in items {
+                guard case .tab(let url, let title, let customTitle) = item.kind,
+                      !state.profiles[p].favorites.contains(where: { $0.savedURL == url }) else { continue }
+                state.profiles[p].favorites.append(tab(url, title, customTitle))
+            }
+        }
+        if let first = created.first { state.activeSpaceID = first }
+        commit()
+        return created
+    }
+}
+
 // MARK: - プロファイル（9.2）
 
 extension Browser {

@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -55,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.runtime = runtime
         self.favicons = favicons
         self.windowController = windowController
+        // ピン留めとお気に入りで、まだアイコンのないものを先に取っておく
+        prefetchIcons()
         windowController.showWindow(nil)
         NSApp.activate()
 
@@ -89,6 +92,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
+    }
+
+    /// 「Arc から取り込む…」（F-06、9.12）。ファイルを選ばせ、件数を見せて確かめてから追加する。
+    /// 読んだファイルは控えとしてデータの置き場へ写す
+    @objc func importFromArc(_ sender: Any?) {
+        guard let browser, let store else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Arc の StorableSidebar.json を選んでください"
+        panel.prompt = "選ぶ"
+        panel.allowedContentTypes = [.json]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        // サンドボックスの中でも、利用者の本当のホームから Arc の置き場を開く
+        if let home = getpwuid(getuid())?.pointee.pw_dir {
+            let arc = URL(fileURLWithPath: String(cString: home)).appending(path: "Library/Application Support/Arc", directoryHint: .isDirectory)
+            panel.directoryURL = arc
+        }
+        let window = windowController?.window
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.confirmArcImport(url, browser: browser, directory: store.directory)
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    private func confirmArcImport(_ url: URL, browser: Browser, directory: URL) {
+        let alert = NSAlert()
+        let result: ArcImport.Result
+        do {
+            result = try ArcImport.parse(Data(contentsOf: url))
+        } catch {
+            alert.alertStyle = .warning
+            alert.messageText = "取り込めませんでした"
+            alert.informativeText = (error as? ArcImport.Failure) == .notSidebar
+                ? "Space の一覧が見つかりません。Arc の StorableSidebar.json を選んでください。"
+                : "ファイルを JSON として読めません。"
+            present(alert) { _ in }
+            return
+        }
+        alert.messageText = "Arc から取り込みますか？"
+        var lines = ["Space \(result.spaces.count) 個、ピン留め \(result.pinnedCount) 件、お気に入り \(result.favoriteCount) 件"]
+        if !result.customProfiles.isEmpty { lines.append("プロファイル：" + result.customProfiles.joined(separator: "、")) }
+        lines.append("")
+        lines.append("いまの Space と項目は残したまま、後ろに追加します。ピン留めしていないタブは取り込みません。")
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: "取り込む")
+        alert.addButton(withTitle: "キャンセル")
+        present(alert) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            Self.backup(url, into: directory)
+            browser.importArc(result)
+            self.prefetchIcons()
+        }
+    }
+
+    private func prefetchIcons() {
+        guard let browser, let favicons else { return }
+        func urls(_ nodes: [Node]) -> [URL] {
+            nodes.flatMap { node -> [URL] in
+                switch node {
+                case .tab(let tab): [tab.savedURL ?? tab.url]
+                case .folder(let folder): urls(folder.children)
+                }
+            }
+        }
+        favicons.prefetch(browser.state.profiles.flatMap { $0.favorites.map { $0.savedURL ?? $0.url } } + browser.state.spaces.flatMap { urls($0.pinned) })
+    }
+
+    private static func backup(_ url: URL, into directory: URL) {
+        let folder = directory.appending(path: "Imports", directoryHint: .isDirectory)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: url, to: folder.appending(path: "Arc-\(stamp).json"))
+    }
+
+    private func present(_ alert: NSAlert, _ handler: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window = windowController?.window, window.isVisible {
+            alert.beginSheetModal(for: window, completionHandler: handler)
+        } else {
+            handler(alert.runModal())
+        }
     }
 
     /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）
