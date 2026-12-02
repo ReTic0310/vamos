@@ -224,7 +224,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         let width = sidebarWidth.constant
         let margin = Theme.margin
-        let inset: CGFloat = 6
+        let inset = SidebarView.floatingInset
         sidebar.isFloating = !pinned
         if modeChanged {
             NSLayoutConstraint.deactivate(mode == .toolbar ? hoverConstraints : toolbarConstraints)

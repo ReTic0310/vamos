@@ -24,11 +24,19 @@ final class SidebarView: NSView {
     var onNewTab: (() -> Void)?
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
 
+    /// 重ねて出すときの、窓の縁からの余白
+    static let floatingInset: CGFloat = 6
+    private var headerTop: NSLayoutConstraint?
+    private var headerLeading: NSLayoutConstraint?
+
     /// 隠しているときに重ねて出している
     var isFloating = false {
         didSet {
             guard oldValue != isFloating else { return }
             background.isHidden = !isFloating
+            // 重ねて出すと板が余白の分だけ下と右へずれる。上の行（切り替え・戻る・進む・再読み込み）は信号機とそろえたままにする
+            headerTop?.constant = isFloating ? -Self.floatingInset : 0
+            headerLeading?.constant = isFloating ? -Self.floatingInset : 0
             updateFrameStyle()
         }
     }
@@ -65,13 +73,17 @@ final class SidebarView: NSView {
         }
         let inset = Theme.sidebarInset
         outlineTop = outline.topAnchor.constraint(equalTo: favorites.bottomAnchor, constant: 4)
+        let headerTop = header.topAnchor.constraint(equalTo: topAnchor)
+        let headerLeading = header.leadingAnchor.constraint(equalTo: leadingAnchor)
+        self.headerTop = headerTop
+        self.headerLeading = headerLeading
         NSLayoutConstraint.activate([
+            headerTop,
+            headerLeading,
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             pane.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
             pane.leadingAnchor.constraint(equalTo: leadingAnchor),
