@@ -20,6 +20,9 @@ final class TabRuntime: NSObject {
     let passkeys: PasskeyService
     /// 広告ブロック（F-18）。`load()` は起動時に AppDelegate が呼ぶ
     let blocker = ContentBlocker()
+    private var memoryPressure: DispatchSourceMemoryPressure?
+    private var unloadTimer: Timer?
+    private var isUnloading = false
     /// リンクの行き先の札（10.2）。WebKit が強く持つので 1 つを使い回す
     private lazy var linkHover = LinkHoverHandler { [weak self] webView, href in
         self?.tabView(of: webView)?.showLink(href)
@@ -109,6 +112,76 @@ final class TabRuntime: NSObject {
 
     func webView(for id: UUID) -> VamosWebView? {
         views[id]?.webView
+    }
+
+    // MARK: - 自動アンロード（F-11、9.4）
+
+    /// メモリ逼迫の通知と、1 分ごとの上限の確認を始める（起動時に AppDelegate が呼ぶ）
+    func startAutoUnload() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            MainActor.assumeIsolated {
+                guard let self, let event = source?.data else { return }
+                Task { await self.unloadForMemoryPressure(critical: event.contains(.critical)) }
+            }
+        }
+        source.resume()
+        memoryPressure = source
+        unloadTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.enforceLoadedLimit() }
+            }
+        }
+    }
+
+    /// 読み込み済みが上限を超えていたら、最も長く使っていないものからアンロードする
+    func enforceLoadedLimit() async {
+        guard views.count > UnloadPolicy.loadedLimit, !isUnloading else { return }
+        isUnloading = true
+        defer { isUnloading = false }
+        let protected = await protectedTabs(critical: false)
+        let ids = UnloadPolicy.overLimit(loadedTabs, protected: protected)
+        guard !ids.isEmpty else { return }
+        logger.notice("上限を超えたのでアンロード：\(ids.count) 個（読み込み済み \(self.views.count)）")
+        discard(ids, removeSavedState: false)
+    }
+
+    func unloadForMemoryPressure(critical: Bool) async {
+        let protected = await protectedTabs(critical: critical)
+        let tabs = loadedTabs
+        let ids = critical ? UnloadPolicy.onCritical(tabs, protected: protected) : UnloadPolicy.onWarning(tabs, protected: protected)
+        logger.notice("メモリ逼迫（\(critical ? "critical" : "warning", privacy: .public)）でアンロード：\(ids.count) 個")
+        discard(ids, removeSavedState: false)
+    }
+
+    private var loadedTabs: [UnloadPolicy.Tab] {
+        views.map { UnloadPolicy.Tab(id: $0.key, lastUsed: $0.value.lastUsed) }
+    }
+
+    /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけ
+    private func protectedTabs(critical: Bool) async -> Set<UUID> {
+        var keep = Set<UUID>()
+        let now = Date()
+        let downloading = Set(downloads.running.compactMap { $0.download.webView.map(ObjectIdentifier.init) })
+        for (id, view) in views {
+            let webView = view.webView
+            if isDisplayed(id) || webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
+                keep.insert(id)
+                continue
+            }
+            if critical { continue }
+            if webView.isLoading || webView.fullscreenState != .notInFullscreen || downloading.contains(ObjectIdentifier(webView))
+                || now.timeIntervalSince(view.lastUsed) < UnloadPolicy.grace {
+                keep.insert(id)
+                continue
+            }
+            let playback = await withCheckedContinuation { continuation in
+                webView.requestMediaPlaybackState { continuation.resume(returning: $0) }
+            }
+            if playback == .playing { keep.insert(id) }
+        }
+        return keep
     }
 
     /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）

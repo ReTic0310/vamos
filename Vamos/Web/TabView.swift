@@ -38,8 +38,12 @@ final class TabView: NSView {
 
     private static let linkInset: CGFloat = 6
 
+    /// 最後に表示した、または表示から外れた時刻（自動アンロードの順番。9.4）
+    private(set) var lastUsed = Date()
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        lastUsed = Date()
         if window == nil { linkStatus.hideNow() }
     }
 

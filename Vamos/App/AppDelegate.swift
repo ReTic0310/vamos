@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // 広告ブロック（F-18）：版が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない
         Task { await runtime.blocker.load() }
+        // タブの自動アンロード（F-11）：メモリ逼迫と、読み込み済みが 12 を超えたとき
+        runtime.startAutoUnload()
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
         browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)
 
