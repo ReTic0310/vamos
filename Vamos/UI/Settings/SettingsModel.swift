@@ -175,6 +175,31 @@ final class SettingsModel {
         return passkeys.filter { $0.profileID == id }.sorted { $0.createdAt > $1.createdAt }
     }
 
+    /// サイトの権限をオリジンごとにまとめた 1 行
+    struct PermissionSite: Identifiable {
+        var origin: String
+        var entries: [SitePermission]
+        var id: String { origin }
+        /// 「カメラ：許可・マイク：許可」
+        var summary: String {
+            entries.map { "\($0.kind.label)：\($0.decision == .allow ? "許可" : "許可しない")" }.joined(separator: "・")
+        }
+    }
+
+    /// 選んだプロファイルのサイトの権限（オリジン順）
+    var selectedPermissionSites: [PermissionSite] {
+        guard let id = selectedProfileID else { return [] }
+        let order: [SitePermission.Kind] = [.camera, .microphone, .geolocation, .notifications]
+        return Dictionary(grouping: state.permissions.filter { $0.profileID == id }, by: \.origin)
+            .map { PermissionSite(origin: $0.key, entries: $0.value.sorted { order.firstIndex(of: $0.kind)! < order.firstIndex(of: $1.kind)! }) }
+            .sorted { $0.origin < $1.origin }
+    }
+
+    /// そのサイトの決定をすべて取り消す。次にサイトが求めたとき、また聞く
+    func removePermissions(_ site: PermissionSite) {
+        site.entries.forEach { browser.removePermission(id: $0.id) }
+    }
+
     /// パスキーを 1 件消す。サイトの側には残るので、そのことを伝える
     func deletePasskey(_ record: PasskeyRecord) {
         let alert = NSAlert()

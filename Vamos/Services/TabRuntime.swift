@@ -458,6 +458,42 @@ extension TabRuntime: WKUIDelegate {
         return answer.button == 1 ? answer.values.first : nil
     }
 
+    /// カメラとマイク（F-15、9.9）。保存した決定があればそれに従い、なければタブの中で聞く。
+    /// 表示中でないタブからの要求は聞かずに断る。埋め込み（別オリジンの枠）からの要求は毎回聞き、保存しない
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView),
+              let profileID = browser.state.profileID(ofTab: id) else { return .deny }
+        let kinds: [SitePermission.Kind]
+        switch type {
+        case .camera: kinds = [.camera]
+        case .microphone: kinds = [.microphone]
+        case .cameraAndMicrophone: kinds = [.camera, .microphone]
+        @unknown default: return .deny
+        }
+        let requester = Self.text(origin)
+        // トップのページと同じオリジンからの要求だけ、決定を保存して次から使う
+        let remember = webView.url.flatMap(Self.text) == requester
+        if remember {
+            switch browser.permission(profileID: profileID, origin: requester, kinds: kinds) {
+            case .allow: return .grant
+            case .deny: return .deny
+            case .ask: break
+            }
+        }
+        let what = kinds.map(\.label).joined(separator: "と")
+        let answer = await view.ask(.init(
+            origin: originText(frame, in: webView),
+            message: "\(what)の使用を求めています。" + (remember ? "" : "\n埋め込まれたページからの要求なので、決定は保存しません。"),
+            buttons: ["許可しない", "許可"],
+            cancelIndex: 0
+        ))
+        // 答えずに取り下げた（タブを閉じたなど）ときは、保存せずに断る
+        guard let button = answer.button else { return .deny }
+        let allowed = button == 1
+        if remember { browser.setPermission(profileID: profileID, origin: requester, kinds: kinds, decision: allowed ? .allow : .deny) }
+        return allowed ? .grant : .deny
+    }
+
     /// ファイル選択：macOS の選択画面を出す（9.0）
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
         let panel = NSOpenPanel()

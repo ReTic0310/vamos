@@ -91,14 +91,29 @@ struct ArchivedTab: Codable, Equatable, Sendable {
     var closedByUser: Bool
 }
 
-struct SitePermission: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case camera, microphone, notifications, geolocation }
+/// サイトの権限の決定 1 件。（プロファイル、オリジン、種類）ごと（9.9）
+struct SitePermission: Codable, Equatable, Identifiable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case camera, microphone, notifications, geolocation
+
+        var label: String {
+            switch self {
+            case .camera: "カメラ"
+            case .microphone: "マイク"
+            case .notifications: "通知"
+            case .geolocation: "位置情報"
+            }
+        }
+    }
     enum Decision: String, Codable, Sendable { case allow, deny }
 
     var profileID: UUID
+    /// `https://example.com`（既定でないポートは付ける）
     var origin: String
     var kind: Kind
     var decision: Decision
+
+    var id: String { "\(profileID.uuidString)|\(origin)|\(kind.rawValue)" }
 }
 
 struct Settings: Codable, Equatable, Sendable {

@@ -129,6 +129,30 @@ struct ProfileSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                Section {
+                    if model.selectedPermissionSites.isEmpty {
+                        Text("まだありません")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.selectedPermissionSites) { site in
+                        LabeledContent {
+                            Button { model.removePermissions(site) } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .help("取り消す（次にまた聞きます）")
+                        } label: {
+                            Text(site.origin)
+                            Text(site.summary)
+                        }
+                    }
+                } header: {
+                    Text("サイトの権限")
+                } footer: {
+                    Text("サイトがカメラやマイクを求めたときの決定です。取り消すと、次に求められたときにまた聞きます。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {

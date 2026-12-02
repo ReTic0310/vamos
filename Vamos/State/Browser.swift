@@ -430,6 +430,34 @@ extension Browser {
         commit()
     }
 
+    // MARK: サイトの権限（9.9）
+
+    enum PermissionAnswer: Equatable { case allow, deny, ask }
+
+    /// 求められた種類がすべて許可済みなら許す。1 つでも断っていれば断る。それ以外は聞く
+    func permission(profileID: UUID, origin: String, kinds: [SitePermission.Kind]) -> PermissionAnswer {
+        guard !kinds.isEmpty else { return .deny }
+        let stored = kinds.map { kind in
+            state.permissions.first { $0.profileID == profileID && $0.origin == origin && $0.kind == kind }?.decision
+        }
+        if stored.contains(.deny) { return .deny }
+        if stored.allSatisfy({ $0 == .allow }) { return .allow }
+        return .ask
+    }
+
+    func setPermission(profileID: UUID, origin: String, kinds: [SitePermission.Kind], decision: SitePermission.Decision) {
+        guard state.profile(profileID) != nil else { return }
+        state.permissions.removeAll { $0.profileID == profileID && $0.origin == origin && kinds.contains($0.kind) }
+        state.permissions += kinds.map { SitePermission(profileID: profileID, origin: origin, kind: $0, decision: decision) }
+        commit()
+    }
+
+    /// 取り消す。次に求められたとき、また聞く
+    func removePermission(id: String) {
+        state.permissions.removeAll { $0.id == id }
+        commit()
+    }
+
     func dataStoreRemoved(_ dataStoreID: UUID) {
         state.pendingStoreRemovals.removeAll { $0 == dataStoreID }
         commit()
