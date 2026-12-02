@@ -50,30 +50,68 @@ final class HoverWatcher: NSResponder {
     override func mouseExited(with event: NSEvent) { onExit?() }
 }
 
+/// Web 表示の上に浮かせる板（ページ内検索、確認、知らせ）。今の Space の色の無地に、細い縁と影。
+/// ウィンドウに入るたびに色を当て直す（Space を切り替えて戻ったときなど）
+@MainActor
+class CardView: NSView {
+    /// 角丸。`pill` なら高さの半分
+    var radius: CGFloat = 12
+    var pill = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.2)
+        shadow.shadowBlurRadius = 16
+        shadow.shadowOffset = NSSize(width: 0, height: -6)
+        self.shadow = shadow
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { renderCard() }
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = pill ? bounds.height / 2 : radius
+    }
+
+    /// 今の Space の色を当てる
+    func renderCard() {
+        let colors = Theme.colors
+        appearance = colors.appearance
+        layer?.backgroundColor = colors.solid.cgColor
+        layer?.cornerRadius = pill ? bounds.height / 2 : radius
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.5
+        layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor
+    }
+}
+
 /// Web 表示の上端に短く重ねる知らせ（10.2）
 @MainActor
-final class Toast: NSVisualEffectView {
+final class Toast: CardView {
     private let label = NSTextField(labelWithString: "")
     private var hideTask: Task<Void, Never>?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        material = .popover
-        blendingMode = .withinWindow
-        state = .active
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        pill = true
         alphaValue = 0
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
         ])
     }
 
@@ -83,6 +121,7 @@ final class Toast: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ text: NSAttributedString, for seconds: Double) {
+        renderCard()
         label.attributedStringValue = text
         hideTask?.cancel()
         Theme.animate(Theme.quick) { self.animator().alphaValue = 1 }

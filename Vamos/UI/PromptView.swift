@@ -6,7 +6,7 @@ import AppKit
 /// - 既定のボタンを置かない。出してから 500ms は入力を受け付けない
 /// - Esc は「キャンセル」の役のボタンと同じ
 @MainActor
-final class PromptView: NSVisualEffectView {
+final class PromptView: CardView {
     struct Spec {
         struct Field {
             var placeholder: String
@@ -40,36 +40,46 @@ final class PromptView: NSVisualEffectView {
         self.spec = spec
         self.completion = completion
         super.init(frame: .zero)
-        material = .popover
-        blendingMode = .withinWindow
-        state = .active
-        wantsLayer = true
-        layer?.cornerRadius = 12
-        layer?.cornerCurve = .continuous
+        radius = 14
         build()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private static let contentWidth: CGFloat = 360
+
     private func build() {
+        // 要求元：鍵か地球の印と、オリジン（なりすましを見分ける手がかりなので、本文より先に置く）
+        let secure = spec.origin.hasPrefix("https://")
+        let icon = NSImageView(image: NSImage(systemSymbolName: secure ? "lock.fill" : "globe", accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        icon.contentTintColor = .secondaryLabelColor
         let origin = NSTextField(labelWithString: spec.origin)
-        origin.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        origin.font = .systemFont(ofSize: 12, weight: .semibold)
+        origin.textColor = .secondaryLabelColor
         origin.lineBreakMode = .byTruncatingMiddle
         origin.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let header = NSStackView(views: [icon, origin])
+        header.orientation = .horizontal
+        header.spacing = 5
 
         let message = NSTextField(wrappingLabelWithString: spec.message)
-        message.preferredMaxLayoutWidth = 380
+        message.font = .systemFont(ofSize: 13)
+        message.textColor = .labelColor
+        message.preferredMaxLayoutWidth = Self.contentWidth
         message.isSelectable = true
 
-        var rows: [NSView] = [origin]
+        var rows: [NSView] = [header]
         if !spec.message.isEmpty { rows.append(message) }
 
         for field in spec.fields {
             let input = field.secure ? NSSecureTextField() : NSTextField()
             input.placeholderString = field.placeholder
             input.stringValue = field.initial
-            input.widthAnchor.constraint(equalToConstant: 380).isActive = true
+            input.bezelStyle = .roundedBezel
+            input.controlSize = .large
+            input.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
             fields.append(input)
             rows.append(input)
         }
@@ -82,6 +92,7 @@ final class PromptView: NSVisualEffectView {
             let button = NSButton(title: title, target: self, action: #selector(pressed(_:)))
             button.tag = index
             button.bezelStyle = .push
+            button.controlSize = .large
             button.keyEquivalent = "" // 既定のボタンを置かない
             button.isEnabled = false
             buttons.append(button)
@@ -93,16 +104,18 @@ final class PromptView: NSVisualEffectView {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
+        stack.setCustomSpacing(6, after: header)
+        if let last = rows.dropLast().last { stack.setCustomSpacing(14, after: last) }
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 18, bottom: 14, right: 18)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36).isActive = true
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: 412),
+            widthAnchor.constraint(equalToConstant: Self.contentWidth + 36),
         ])
     }
 
@@ -110,6 +123,8 @@ final class PromptView: NSVisualEffectView {
         super.viewDidMoveToWindow()
         guard window != nil else { return }
         if let first = fields.first { window?.makeFirstResponder(first) }
+        // タブを切り替えて戻ったときも、出たばかりのときと同じく少し待つ（N-07）
+        buttons.forEach { $0.isEnabled = false }
         Task { [weak self] in
             try? await Task.sleep(for: Self.inputDelay)
             self?.buttons.forEach { $0.isEnabled = true }

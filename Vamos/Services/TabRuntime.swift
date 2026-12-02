@@ -350,12 +350,13 @@ extension TabRuntime: WKNavigationDelegate {
 
     private func showLoadError(_ error: any Error, in webView: WKWebView) {
         let error = error as NSError
+        logger.notice("読み込みの失敗：\(error.domain, privacy: .public) \(error.code, privacy: .public)")
         // 中止と、ポリシーによる中断（ダウンロードへの切り替えなど）はエラーとして出さない
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
         // WebKitErrorDomain の 102 は「フレームの読み込みが中断」（ダウンロードへの切り替えなど）
         if (error.domain == WKError.errorDomain || error.domain == "WebKitErrorDomain") && error.code == 102 { return }
         let failingURL = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        tabView(of: webView)?.showError(error.localizedDescription) { [weak webView] in
+        tabView(of: webView)?.showError(LoadErrorText.message(for: error, host: failingURL?.host() ?? webView.url?.host())) { [weak webView] in
             guard let webView else { return }
             if let failingURL { webView.load(URLRequest(url: failingURL)) } else { webView.reload() }
         }
@@ -466,5 +467,34 @@ extension TabRuntime: WKUIDelegate {
         guard let window = webView.window else { return nil }
         let response = await panel.beginSheetModal(for: window)
         return response == .OK ? panel.urls : nil
+    }
+}
+
+/// 読み込みの失敗を、何が起きて何をすればよいかの文にする（9.4）
+enum LoadErrorText {
+    static func message(for error: NSError, host: String?) -> String {
+        let site = host.map { "\($0) " } ?? ""
+        guard error.domain == NSURLErrorDomain else { return error.localizedDescription }
+        switch error.code {
+        case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed:
+            return "インターネットに接続されていません。接続を確かめてから、再読み込みしてください。"
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return "\(site.isEmpty ? "サーバー" : site)が見つかりませんでした。アドレスに誤りがないか確かめてください。"
+        case NSURLErrorCannotConnectToHost:
+            return "\(site)に接続できませんでした。サーバーが止まっているか、接続を受け付けていません。"
+        case NSURLErrorTimedOut:
+            return "\(site)から応答がありませんでした。しばらくしてから再読み込みしてください。"
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
+             NSURLErrorClientCertificateRequired:
+            // 証明書の問題を回避して開く手段は設けない（N-11）
+            return "\(site)と安全に接続できませんでした。証明書に問題があるため、このページは開けません。"
+        case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+            return "安全でない接続（http）のため開けませんでした。"
+        case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
+            return "アドレスの形が正しくないため開けませんでした。"
+        default:
+            return error.localizedDescription
+        }
     }
 }

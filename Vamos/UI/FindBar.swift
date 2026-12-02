@@ -4,7 +4,7 @@ import WebKit
 /// ページ内検索のバー（F-17、9.0）。Web 表示の右上に浮かせる。
 /// Enter で次、⇧Enter で前、Esc で閉じる。件数は公開 API で取れないので出さず、見つからないときだけそう出す
 @MainActor
-final class FindBar: NSView, NSTextFieldDelegate {
+final class FindBar: CardView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let previous = IconButton("chevron.up", "前を検索（⌘⇧G）", size: 24)
@@ -19,7 +19,6 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
         field.isBordered = false
         field.drawsBackground = false
@@ -49,26 +48,14 @@ final class FindBar: NSView, NSTextFieldDelegate {
         previous.onClick = { [weak self] in self?.find(backwards: true) }
         next.onClick = { [weak self] in self?.find(backwards: false) }
         close.onClick = { [weak self] in self?.onClose?() }
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
-        shadow.shadowBlurRadius = 14
-        shadow.shadowOffset = NSSize(width: 0, height: -6)
-        self.shadow = shadow
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var mouseDownCanMoveWindow: Bool { false }
-
     func render() {
         let colors = Theme.colors
-        appearance = colors.appearance
-        layer?.backgroundColor = colors.solid.cgColor
-        layer?.cornerRadius = 12
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 0.5
-        layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor
+        renderCard()
         field.textColor = colors.fg
         status.textColor = colors.fg3
         for button in [previous, next, close] { button.needsDisplay = true }

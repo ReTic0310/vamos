@@ -93,23 +93,30 @@ private final class ErrorView: NSView {
         self.retry = retry
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
 
+        let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: 34, weight: .light)
+        icon.contentTintColor = .tertiaryLabelColor
         let title = NSTextField(labelWithString: "ページを開けませんでした")
-        title.font = .boldSystemFont(ofSize: 17)
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
         let detail = NSTextField(wrappingLabelWithString: message)
-        detail.preferredMaxLayoutWidth = 420
+        detail.font = .systemFont(ofSize: 13)
+        detail.preferredMaxLayoutWidth = 400
         detail.alignment = .center
         detail.textColor = .secondaryLabelColor
         let button = NSButton(title: "再読み込み", target: self, action: #selector(reload))
-        let stack = NSStackView(views: [title, detail, button])
+        button.controlSize = .large
+        let stack = NSStackView(views: [icon, title, detail, button])
         stack.orientation = .vertical
-        stack.spacing = 12
+        stack.spacing = 8
+        stack.setCustomSpacing(14, after: icon)
+        stack.setCustomSpacing(18, after: detail)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -30),
         ])
     }
 

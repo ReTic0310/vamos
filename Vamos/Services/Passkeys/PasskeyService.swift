@@ -68,7 +68,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         let account = request.userName.isEmpty ? request.userDisplayName : request.userName
         let answer = await view.ask(.init(
             origin: origin,
-            message: "このサイト（\(rpID)）に、Vamos のパスキーを作成します。\nアカウント：\(account.isEmpty ? "（名前なし）" : account)\n鍵はこの Mac に保存され、ほかの端末では使えません。",
+            message: "\(rpID) 用のパスキーを作成します。\nアカウント：\(account.isEmpty ? "（名前なし）" : account)\n鍵はこの Mac に保存され、ほかの端末では使えません。",
             buttons: ["キャンセル", "作成"],
             cancelIndex: 0
         ))
@@ -100,7 +100,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
             // 手持ちがないことを、すぐの失敗でページに悟らせない。利用者にも理由を伝える（9.6）
             _ = await view.ask(.init(
                 origin: origin,
-                message: "このサイト（\(request.rpID ?? host)）で使える、Vamos のパスキーはありません。\nほかの方法でログインしてください。",
+                message: "\(request.rpID ?? host) で使える Vamos のパスキーはありません。\nほかの方法でログインしてください。",
                 buttons: ["閉じる"],
                 cancelIndex: 0
             ))
@@ -114,8 +114,8 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         let answer = await view.ask(.init(
             origin: origin,
             message: choices.count == 1
-                ? "このサイト（\(rpID)）に、Vamos のパスキーでログインします。\nアカウント：\(names[0])"
-                : "このサイト（\(rpID)）に、Vamos のパスキーでログインします。使うアカウントを選んでください。",
+                ? "\(rpID) にパスキーでログインします。\nアカウント：\(names[0])"
+                : "\(rpID) にパスキーでログインします。\n使うアカウントを選んでください。",
             buttons: ["キャンセル"] + (choices.count == 1 ? ["ログイン"] : names),
             cancelIndex: 0
         ))
