@@ -1,0 +1,120 @@
+import AppKit
+import WebKit
+
+/// タブ 1 つ分の表示。Web 表示と、その上に重ねるアプリの画面（確認、読み込みの失敗）を持つ。
+/// 確認はタブに属するので、タブを切り替えると一緒に隠れ、戻ると再び見える。
+@MainActor
+final class TabView: NSView {
+    let webView: VamosWebView
+    private var errorView: NSView?
+    private var current: PromptView?
+    private var queue: [(PromptView.Spec, CheckedContinuation<PromptView.Answer, Never>)] = []
+
+    init(webView: VamosWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            webView.topAnchor.constraint(equalTo: topAnchor),
+            webView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - 確認
+
+    /// 確認を出して答えを待つ。1 つのタブで同時に出す確認は 1 つまでとし、残りは順に出す
+    func ask(_ spec: PromptView.Spec) async -> PromptView.Answer {
+        await withCheckedContinuation { continuation in
+            queue.append((spec, continuation))
+            showNextPrompt()
+        }
+    }
+
+    private func showNextPrompt() {
+        guard current == nil, !queue.isEmpty else { return }
+        let (spec, continuation) = queue.removeFirst()
+        let prompt = PromptView(spec: spec) { [weak self] answer in
+            continuation.resume(returning: answer)
+            self?.current = nil
+            self?.showNextPrompt()
+        }
+        current = prompt
+        prompt.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(prompt)
+        NSLayoutConstraint.activate([
+            prompt.centerXAnchor.constraint(equalTo: centerXAnchor),
+            prompt.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+        ])
+    }
+
+    /// 出している確認と待っている確認を、すべて答えずに取り下げる
+    func dismissPrompts() {
+        let waiting = queue
+        queue.removeAll()
+        waiting.forEach { $0.1.resume(returning: PromptView.Answer(button: nil, values: [])) }
+        current?.dismiss()
+    }
+
+    // MARK: - 読み込みの失敗
+
+    /// 理由と「再読み込み」を出す。証明書のエラーを回避して開く手段は設けない（N-11）
+    func showError(_ message: String, retry: @escaping () -> Void) {
+        hideError()
+        let view = ErrorView(message: message, retry: retry)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view, positioned: .above, relativeTo: webView)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        errorView = view
+    }
+
+    func hideError() {
+        errorView?.removeFromSuperview()
+        errorView = nil
+    }
+}
+
+/// 読み込みの失敗の表示
+@MainActor
+private final class ErrorView: NSView {
+    private let retry: () -> Void
+
+    init(message: String, retry: @escaping () -> Void) {
+        self.retry = retry
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+
+        let title = NSTextField(labelWithString: "ページを開けませんでした")
+        title.font = .boldSystemFont(ofSize: 17)
+        let detail = NSTextField(wrappingLabelWithString: message)
+        detail.preferredMaxLayoutWidth = 420
+        detail.alignment = .center
+        detail.textColor = .secondaryLabelColor
+        let button = NSButton(title: "再読み込み", target: self, action: #selector(reload))
+        let stack = NSStackView(views: [title, detail, button])
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func reload() { retry() }
+}

@@ -1,0 +1,337 @@
+import AppKit
+import WebKit
+import os
+
+/// タブ ID ごとの WKWebView を生成・保持・破棄する（6.4、9.4）。
+/// ページからの知らせは Browser へ渡す。ほかのサービスは直接呼ばない。
+@MainActor
+final class TabRuntime: NSObject {
+    private let browser: Browser
+    private let stateDirectory: URL
+    private var views: [UUID: TabView] = [:]
+    private var observations: [UUID: [NSKeyValueObservation]] = [:]
+    private var dataStores: [UUID: WKWebsiteDataStore] = [:]
+    /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
+    private var lastCrash: [UUID: Date] = [:]
+    private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
+
+    /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
+    init(browser: Browser, directory: URL) {
+        self.browser = browser
+        self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
+        super.init()
+        try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+    }
+
+    // MARK: - 取得と生成
+
+    /// 読み込み済みならその表示。なければ作って、保存した状態か URL から読み込む
+    func view(for id: UUID) -> TabView? {
+        if let view = views[id] { return view }
+        guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID))
+        let view = register(VamosWebView(tabID: id, configuration: configuration))
+        let webView = view.webView
+        if let data = try? Data(contentsOf: stateURL(id)) {
+            // 戻る・進むの履歴が復元され、今のページが読み込み直される
+            webView.interactionState = data
+        } else {
+            // 未読み込みのお気に入りとピン留めは、登録した URL を開く（9.1）
+            let place = browser.state.place(of: id)
+            let url = (place?.isSaved == true ? tab.savedURL : nil) ?? tab.url
+            webView.load(URLRequest(url: url))
+        }
+        return view
+    }
+
+    func webView(for id: UUID) -> VamosWebView? {
+        views[id]?.webView
+    }
+
+    func preload(_ id: UUID) {
+        _ = view(for: id)
+    }
+
+    func load(_ url: URL, in id: UUID) {
+        guard let view = view(for: id) else { return }
+        view.hideError()
+        view.webView.load(URLRequest(url: url))
+    }
+
+    private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
+        if let store = dataStores[profileID] { return store }
+        let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
+        let store = WKWebsiteDataStore(forIdentifier: identifier)
+        dataStores[profileID] = store
+        return store
+    }
+
+    private func register(_ webView: VamosWebView) -> TabView {
+        let id = webView.tabID
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        let view = TabView(webView: webView)
+        views[id] = view
+        observations[id] = [
+            webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let title = webView.title else { return }
+                    self.browser.pageTitleChanged(id, title: title)
+                }
+            },
+            // 同じ文書の中の移動（pushState など）は didCommit が来ないので、読み込み中でないときの URL の変化で拾う
+            webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
+                MainActor.assumeIsolated {
+                    guard let self, !webView.isLoading, let url = webView.url else { return }
+                    self.browser.pageCommitted(id, url: url)
+                }
+            },
+            webView.observe(\.themeColor, options: [.new]) { webView, _ in
+                MainActor.assumeIsolated {
+                    webView.underPageBackgroundColor = webView.themeColor
+                }
+            },
+        ]
+        return view
+    }
+
+    // MARK: - 破棄と保存
+
+    /// WebView を破棄する。`removeSavedState` でなければ、先に `interactionState` を保存する（9.4 の手順）
+    func discard(_ ids: [UUID], removeSavedState: Bool) {
+        for id in ids {
+            if removeSavedState {
+                try? FileManager.default.removeItem(at: stateURL(id))
+            } else {
+                saveInteractionState(id)
+            }
+            guard let view = views.removeValue(forKey: id) else { continue }
+            observations[id] = nil
+            lastCrash[id] = nil
+            view.dismissPrompts()
+            view.webView.stopLoading()
+            view.removeFromSuperview()
+        }
+    }
+
+    /// 終了時：読み込み済みのすべてのタブの状態を保存する
+    func saveAllInteractionStates() {
+        views.keys.forEach(saveInteractionState)
+    }
+
+    private func saveInteractionState(_ id: UUID) {
+        guard let data = views[id]?.webView.interactionState as? Data else { return }
+        do {
+            try data.write(to: stateURL(id), options: .atomic)
+        } catch {
+            logger.error("タブの状態を保存できない：\(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func stateURL(_ id: UUID) -> URL {
+        stateDirectory.appending(path: "\(id.uuidString).state")
+    }
+
+    // MARK: - 部品
+
+    private func isDisplayed(_ id: UUID) -> Bool {
+        browser.selectedTabID == id
+    }
+
+    fileprivate func tabID(of webView: WKWebView) -> UUID? {
+        (webView as? VamosWebView)?.tabID
+    }
+
+    fileprivate func tabView(of webView: WKWebView) -> TabView? {
+        tabID(of: webView).flatMap { views[$0] }
+    }
+
+    /// 表示用のオリジン。一番上のページと違うときは両方を示す（9.9、N-04）
+    fileprivate func originText(_ frame: WKFrameInfo, in webView: WKWebView) -> String {
+        let origin = Self.text(frame.securityOrigin)
+        guard !frame.isMainFrame, let top = webView.url, let topOrigin = Self.text(top), topOrigin != origin else { return origin }
+        return "\(origin)（\(topOrigin) の埋め込み）"
+    }
+
+    private static func text(_ origin: WKSecurityOrigin) -> String {
+        let port = origin.port == 0 ? "" : ":\(origin.port)"
+        return "\(origin.protocol)://\(origin.host)\(port)"
+    }
+
+    private static func text(_ url: URL) -> String? {
+        guard let scheme = url.scheme, let host = url.host(percentEncoded: true) else { return nil }
+        return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+    }
+}
+
+// MARK: - WKNavigationDelegate
+
+extension TabRuntime: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let id = tabID(of: webView), let url = action.request.url else { return .cancel }
+        if action.shouldPerformDownload { return .cancel } // ダウンロードは v0.2（9.11）
+
+        let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        switch url.scheme?.lowercased() {
+        case "http", "https", "about", "blob":
+            break
+        case "data":
+            // 一番上の枠での data: への移動は断る（N-07）
+            if isMainFrame { return .cancel }
+        case "file":
+            return .cancel
+        default:
+            await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
+            return .cancel
+        }
+
+        // リンクの ⌘ クリックは新しいタブを裏で開く（9.0）
+        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command) {
+            browser.openTab(url: url, origin: .page(opener: id), select: false)
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        // 表示できない種類の応答はダウンロードにする。v0.1 では何もしない（9.0）
+        response.canShowMIMEType ? .allow : .cancel
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        tabView(of: webView)?.hideError()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard let id = tabID(of: webView), let url = webView.url else { return }
+        tabView(of: webView)?.hideError()
+        browser.pageCommitted(id, url: url)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        showLoadError(error, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        showLoadError(error, in: webView)
+    }
+
+    private func showLoadError(_ error: any Error, in webView: WKWebView) {
+        let error = error as NSError
+        // 中止と、ポリシーによる中断（ダウンロードへの切り替えなど）はエラーとして出さない
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+        if error.domain == WKError.errorDomain && error.code == 102 { return }
+        let failingURL = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        tabView(of: webView)?.showError(error.localizedDescription) { [weak webView] in
+            guard let webView else { return }
+            if let failingURL { webView.load(URLRequest(url: failingURL)) } else { webView.reload() }
+        }
+    }
+
+    /// ページのプロセスが落ちた（9.4）。表示中なら 1 回だけ読み込み直す。裏のタブならアンロードにする
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let id = tabID(of: webView) else { return }
+        logger.error("ページのプロセスが終了した")
+        guard isDisplayed(id) else {
+            discard([id], removeSavedState: false)
+            return
+        }
+        let now = Date()
+        if let last = lastCrash[id], now.timeIntervalSince(last) < 10 {
+            tabView(of: webView)?.showError("ページの処理が繰り返し停止しました。") { [weak webView] in webView?.reload() }
+        } else {
+            lastCrash[id] = now
+            webView.reload()
+        }
+    }
+
+    /// Basic 認証：要求元のホスト名を示して ID とパスワードを聞く。保存はそのセッション限り（9.0）
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest,
+              let view = tabView(of: webView) else {
+            return (.performDefaultHandling, nil)
+        }
+        if challenge.previousFailureCount >= 3 { return (.cancelAuthenticationChallenge, nil) }
+        let space = challenge.protectionSpace
+        let answer = await view.ask(.init(
+            origin: "\(space.protocol ?? "https")://\(space.host)\(space.port == 0 ? "" : ":\(space.port)")",
+            message: challenge.previousFailureCount > 0 ? "ID かパスワードが違います。" : "このサイトにログインするには、ID とパスワードが必要です。",
+            fields: [.init(placeholder: "ID", initial: challenge.proposedCredential?.user ?? ""), .init(placeholder: "パスワード", secure: true)],
+            buttons: ["キャンセル", "ログイン"],
+            cancelIndex: 0
+        ))
+        guard answer.button == 1 else { return (.cancelAuthenticationChallenge, nil) }
+        return (.useCredential, URLCredential(user: answer.values[0], password: answer.values[1], persistence: .forSession))
+    }
+
+    /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）
+    private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID) async {
+        guard isDisplayed(id), let view = tabView(of: webView),
+              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        let appName = FileManager.default.displayName(atPath: app.path)
+        let answer = await view.ask(.init(
+            origin: originText(frame, in: webView),
+            message: "このページが「\(appName)」を開こうとしています。",
+            buttons: ["キャンセル", "開く"],
+            cancelIndex: 0
+        ))
+        if answer.button == 1 { NSWorkspace.shared.open(url) }
+    }
+}
+
+// MARK: - WKUIDelegate
+
+extension TabRuntime: WKUIDelegate {
+    /// ページが開く窓は、同じ Space の新しいタブにする。渡された設定のまま作り、開いた元との関係を保つ（9.0、N-06）
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let opener = tabID(of: webView) else { return nil }
+        let id = UUID()
+        let newView = register(VamosWebView(tabID: id, configuration: configuration))
+        let background = action.modifierFlags.contains(.command)
+        browser.openTab(id: id, url: action.request.url ?? URL(string: "about:blank")!, origin: .page(opener: opener), select: !background)
+        return newView.webView
+    }
+
+    /// `window.close()` はそのタブを閉じ、開いた元のタブへ戻る
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let id = tabID(of: webView) else { return }
+        browser.pageRequestedClose(id)
+    }
+
+    // JS のダイアログはタブの中に出し、先頭にオリジンを示す。裏のタブでは出さない（N-07）
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return }
+        _ = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: ["OK"], cancelIndex: 0))
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return false }
+        let answer = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: ["キャンセル", "OK"], cancelIndex: 0))
+        return answer.button == 1
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return nil }
+        let answer = await view.ask(.init(
+            origin: originText(frame, in: webView),
+            message: prompt,
+            fields: [.init(placeholder: "", initial: defaultText ?? "")],
+            buttons: ["キャンセル", "OK"],
+            cancelIndex: 0
+        ))
+        return answer.button == 1 ? answer.values.first : nil
+    }
+
+    /// ファイル選択：macOS の選択画面を出す（9.0）
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        guard let window = webView.window else { return nil }
+        let response = await panel.beginSheetModal(for: window)
+        return response == .OK ? panel.urls : nil
+    }
+}

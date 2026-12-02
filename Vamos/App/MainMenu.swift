@@ -83,6 +83,7 @@ enum MainMenu {
         menu.addItem(item("サイドバーの固定を切り替え", "toggleSidebarPinned:", "s"))          // F-02
         menu.addItem(.separator())
         menu.addItem(item("再読み込み", "reloadPage:", "r"))                                 // F-01
+        menu.addItem(item("読み込みを中止", "stopLoading:"))
         menu.addItem(item("拡大", "zoomIn:", "+"))
         menu.addItem(item("縮小", "zoomOut:", "-"))
         menu.addItem(item("実寸", "actualSize:", "0"))

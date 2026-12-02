@@ -3,7 +3,9 @@ import AppKit
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var store: StateStore?
     private var browser: Browser?
+    private var runtime: TabRuntime?
     private var windowController: MainWindowController?
 
     static func main() {
@@ -18,13 +20,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         NSApp.mainMenu = MainMenu.make()
-        // TODO: StateStore（13 章）ができたら state.json から読む
-        let browser = Browser(state: .initial())
-        let windowController = MainWindowController(browser: browser)
+
+        // 状態ファイルからウィンドウとサイドバーを描いてから、選択中のタブの WebView を作る（11.1）
+        let store = StateStore(directory: StateStore.defaultDirectory())
+        let loaded = store.load()
+        let browser = Browser(state: loaded.state)
+        let runtime = TabRuntime(browser: browser, directory: store.directory)
+        let windowController = MainWindowController(browser: browser, runtime: runtime)
+
+        browser.persist = { [weak store] in store?.scheduleSave($0) }
+        browser.onEvent = { [weak runtime, weak windowController] event in
+            switch event {
+            case .changed: windowController?.render()
+            case .preload(let id): runtime?.preload(id)
+            case .load(let id, let url): runtime?.load(url, in: id)
+            case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
+            }
+        }
+
+        self.store = store
         self.browser = browser
+        self.runtime = runtime
         self.windowController = windowController
         windowController.showWindow(nil)
         NSApp.activate()
+
+        if let notice = loaded.notice, let window = windowController.window {
+            let alert = NSAlert()
+            alert.messageText = notice
+            alert.beginSheetModal(for: window)
+        }
+
+        // スリープ前に同期で書き切る（13 章）
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveEverything() }
+        }
+    }
+
+    /// 終了時に同期で書き切る（13 章）
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        saveEverything()
+        return .terminateNow
+    }
+
+    private func saveEverything() {
+        runtime?.saveAllInteractionStates()
+        if let browser { store?.saveNow(browser.state) }
     }
 
     /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）

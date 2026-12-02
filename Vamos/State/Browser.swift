@@ -54,9 +54,10 @@ final class Browser {
         case page(opener: UUID)
     }
 
+    /// - Parameter id: ページが開いた窓では、WebView を先に作ってからその ID を渡す
     @discardableResult
-    func openTab(url: URL, origin: Origin, select: Bool) -> UUID {
-        let tab = Tab(id: UUID(), url: url, title: url.host() ?? url.absoluteString, customTitle: nil, savedURL: nil, lastActiveAt: now())
+    func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool) -> UUID {
+        let tab = Tab(id: id, url: url, title: url.host() ?? url.absoluteString, customTitle: nil, savedURL: nil, lastActiveAt: now())
         let spaceIndex = activeSpaceIndex
         var insertAt = 0
         if case .page(let opener) = origin {
