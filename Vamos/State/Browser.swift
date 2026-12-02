@@ -503,6 +503,11 @@ extension Browser {
         commit()
     }
 
+    func setURLBarMode(_ mode: URLBarMode) {
+        state.settings.urlBar = mode
+        commit()
+    }
+
     func setSidebarWidth(_ width: Double) {
         state.settings.sidebarWidth = min(400, max(200, width))
         commit()

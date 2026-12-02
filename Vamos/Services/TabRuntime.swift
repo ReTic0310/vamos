@@ -18,6 +18,8 @@ final class TabRuntime: NSObject {
     var onPageFinish: ((WKWebView) -> Void)?
     /// ページが全画面に入った・出た
     var onFullscreenChange: ((UUID, Bool) -> Void)?
+    /// 戻る・進むができるか、読み込み中かが変わった（サイドバーの上のボタンを描き直す）
+    var onNavigationStateChange: ((UUID) -> Void)?
 
     /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     init(browser: Browser, directory: URL) {
@@ -25,6 +27,14 @@ final class TabRuntime: NSObject {
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         super.init()
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
+        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let script = WebViewSettings.scrollbarToggleScript()
+                for view in self.views.values { view.webView.evaluateJavaScript(script, completionHandler: nil) }
+            }
+        }
     }
 
     // MARK: - 取得と生成
@@ -98,6 +108,15 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated {
                     self?.onFullscreenChange?(id, webView.fullscreenState == .inFullscreen)
                 }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.onNavigationStateChange?(id) }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.onNavigationStateChange?(id) }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.onNavigationStateChange?(id) }
             },
             webView.observe(\.themeColor, options: [.new]) { webView, _ in
                 MainActor.assumeIsolated {

@@ -31,6 +31,25 @@ final class EdgeView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// 追跡範囲の出入りを、クロージャで知らせる（ビューの持ち主が複数の範囲を見分けるため）
+@MainActor
+final class HoverWatcher: NSResponder {
+    var onEnter: (() -> Void)?
+    var onExit: (() -> Void)?
+    private var area: NSTrackingArea?
+
+    /// `view` 全体を見張る（大きさが変わっても追う）
+    func watch(_ view: NSView) {
+        if let area { view.removeTrackingArea(area) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        view.addTrackingArea(area)
+        self.area = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onEnter?() }
+    override func mouseExited(with event: NSEvent) { onExit?() }
+}
+
 /// Web 表示の上端に短く重ねる知らせ（10.2）
 @MainActor
 final class Toast: NSVisualEffectView {
@@ -43,7 +62,10 @@ final class Toast: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor.separatorColor.cgColor
         alphaValue = 0
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)

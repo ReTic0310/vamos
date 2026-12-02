@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons)
         runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
         runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
+        runtime.onNavigationStateChange = { [weak windowController] in windowController?.navigationStateChanged($0) }
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
 
         browser.persist = { [weak store] in store?.scheduleSave($0) }

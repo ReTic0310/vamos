@@ -10,9 +10,12 @@ final class FavoritesGrid: NSView {
     private var dropIndex: Int?
     var menuProvider: ((UUID) -> NSMenu?)?
 
-    static let columns = 4
-    static let tileHeight: CGFloat = 46
+    static let maxColumns = 4
+    static let tileHeight: CGFloat = 48
     static let gap: CGFloat = 8
+
+    /// 4 個までは 1 行に広げて並べる（Arc と同じ）
+    private var columns: Int { max(1, min(Self.maxColumns, tiles.count)) }
 
     init(browser: Browser, favicons: FaviconStore) {
         self.browser = browser
@@ -52,15 +55,16 @@ final class FavoritesGrid: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        let rows = max(1, Int(ceil(Double(tiles.count) / Double(Self.columns))))
+        let rows = max(1, Int(ceil(Double(tiles.count) / Double(columns))))
         return NSSize(width: NSView.noIntrinsicMetric, height: tiles.isEmpty ? 0 : CGFloat(rows) * Self.tileHeight + CGFloat(rows - 1) * Self.gap)
     }
 
     override func layout() {
         super.layout()
-        let width = (bounds.width - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+        let columns = columns
+        let width = (bounds.width - Self.gap * CGFloat(columns - 1)) / CGFloat(columns)
         for (i, tile) in tiles.enumerated() {
-            let row = i / Self.columns, column = i % Self.columns
+            let row = i / columns, column = i % columns
             tile.frame = NSRect(x: CGFloat(column) * (width + Self.gap), y: CGFloat(row) * (Self.tileHeight + Self.gap), width: width, height: Self.tileHeight)
         }
     }
@@ -77,10 +81,11 @@ final class FavoritesGrid: NSView {
     // MARK: - ドロップ（タブやピン留めをお気に入りにする、並べ替える）
 
     private func index(at point: NSPoint) -> Int {
-        let width = (bounds.width + Self.gap) / CGFloat(Self.columns)
-        let column = min(Self.columns - 1, max(0, Int((point.x + width / 2) / width)))
+        let columns = columns
+        let width = (bounds.width + Self.gap) / CGFloat(columns)
+        let column = min(columns, max(0, Int((point.x + width / 2) / width)))
         let row = max(0, Int(point.y / (Self.tileHeight + Self.gap)))
-        return min(tiles.count, row * Self.columns + column)
+        return min(tiles.count, row * columns + column)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
@@ -113,15 +118,33 @@ final class FavoritesGrid: NSView {
         override var wantsUpdateLayer: Bool { false }
 
         override func draw(_ dirtyRect: NSRect) {
-            let path = NSBezierPath(roundedRect: bounds, xRadius: Theme.cornerRadius + 2, yRadius: Theme.cornerRadius + 2)
-            Theme.fill(isSelected ? .selected : (isHovered ? .selected : .control), effectiveAppearance).setFill()
-            path.fill()
-            let side: CGFloat = 18
+            let colors = Theme.colors
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Theme.tileRadius, yRadius: Theme.tileRadius)
+            if isSelected {
+                // 選んでいるものは白く浮かせる
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowColor = colors.activeShadow
+                shadow.shadowOffset = NSSize(width: 0, height: -1)
+                shadow.shadowBlurRadius = 2
+                shadow.set()
+                colors.active.setFill()
+                path.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                colors.tile.setFill()
+                path.fill()
+                if isHovered {
+                    colors.hover.withAlphaComponent(colors.palette.onLight ? 0.3 : 0.06).setFill()
+                    path.fill()
+                }
+            }
+            let side: CGFloat = 20
             let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
             if let image {
                 image.draw(in: rect)
-            } else if let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil) {
-                globe.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))?.draw(in: rect)
+            } else if let globe = Theme.symbol("globe", size: 16, weight: .regular)?.tinted(colors.fg2) {
+                globe.draw(in: NSRect(x: bounds.midX - globe.size.width / 2, y: bounds.midY - globe.size.height / 2, width: globe.size.width, height: globe.size.height))
             }
         }
 

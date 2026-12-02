@@ -1,8 +1,8 @@
 import AppKit
 import WebKit
 
-/// ただ 1 つのウィンドウ（10.1）。左のサイドバーと右の Web 表示で構成する。
-/// タイトルバーは隠し、信号機のボタンはサイドバーの左上に来る（サイドバーと一緒に出入りする）。
+/// ただ 1 つのウィンドウ（10.1）。Arc と同じ作り：Space の色の地の上に、左のサイドバーと、角を丸めた Web 表示の板を載せる。
+/// タイトルバーは隠し、信号機のボタンはサイドバーの最上段に来る（サイドバーと一緒に出入りする）。
 /// メニューの動作（8.2）の多くはここで受けて、Browser か表示中の WebView へ渡す。
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
@@ -10,9 +10,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private let runtime: TabRuntime
     private let favicons: FaviconStore
     private let root = RootView()
+    private let background = ThemeBackgroundView()
     private let sidebar: SidebarView
     private let webContainer = WebContainerView()
+    private let urlBar = URLBar()
+    /// 左端（隠したサイドバーを出す）と上端（隠した URL バーを出す）
     private let edge = EdgeView()
+    private let topEdge = EdgeView()
     private let toast = Toast()
     private var commandBar: CommandBarView?
 
@@ -21,10 +25,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var sidebarBottom: NSLayoutConstraint!
     private var sidebarWidth: NSLayoutConstraint!
     private var webLeading: NSLayoutConstraint!
+    private var webTop: NSLayoutConstraint!
+    private var toolbarConstraints: [NSLayoutConstraint] = []
+    private var hoverConstraints: [NSLayoutConstraint] = []
+    private var hoverBarTop: NSLayoutConstraint!
+    private var toolbarLeading: NSLayoutConstraint!
+    private let sidebarWatcher = HoverWatcher()
+    private let urlBarWatcher = HoverWatcher()
     /// 非固定のとき、重ねて出しているか
     private var isFloatingShown = false
+    /// hover の URL バーを出しているか
+    private var isURLBarShown = false
     private var hideTask: Task<Void, Never>?
+    private var urlBarHideTask: Task<Void, Never>?
     private var lastDomain: String?
+    /// 今の配置（変わったときだけ並べ直す）
+    private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool)?
 
     init(browser: Browser, runtime: TabRuntime, favicons: FaviconStore) {
         self.browser = browser
@@ -39,6 +55,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         )
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        // 空のツールバーで、信号機をサイドバーの最上段（高さ 40pt）の真ん中に下ろす
+        window.toolbar = NSToolbar(identifier: "main")
+        window.toolbarStyle = .unifiedCompact
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 640, height: 400)
         window.center()
@@ -46,7 +65,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         super.init(window: window)
         window.delegate = self
         buildContent()
-        layoutSidebar(animated: false)
         render()
     }
 
@@ -57,7 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let window else { return }
         root.wantsLayer = true
         root.onAppearanceChange = { [weak self] in self?.render() }
-        for view in [webContainer, sidebar, edge, toast] as [NSView] {
+        for view in [background, webContainer, urlBar, sidebar, edge, topEdge, toast] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -67,31 +85,69 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebarBottom = sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: browser.state.settings.sidebarWidth)
         webLeading = webContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor)
+        webTop = webContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: margin)
+        hoverBarTop = urlBar.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 6)
+        toolbarLeading = urlBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor)
+        toolbarConstraints = [
+            toolbarLeading,
+            urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
+            urlBar.topAnchor.constraint(equalTo: root.topAnchor),
+            urlBar.heightAnchor.constraint(equalToConstant: Theme.headerHeight),
+        ]
+        hoverConstraints = [
+            urlBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor, constant: 8),
+            urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -8),
+            hoverBarTop,
+            urlBar.heightAnchor.constraint(equalToConstant: 38),
+        ]
         NSLayoutConstraint.activate([
-            sidebarLeading, sidebarTop, sidebarBottom, sidebarWidth, webLeading,
-            webContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: margin),
+            background.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            background.topAnchor.constraint(equalTo: root.topAnchor),
+            background.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebarLeading, sidebarTop, sidebarBottom, sidebarWidth, webLeading, webTop,
             webContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -margin),
             webContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -margin),
             edge.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             edge.topAnchor.constraint(equalTo: root.topAnchor),
             edge.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             edge.widthAnchor.constraint(equalToConstant: 6),
+            topEdge.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
+            topEdge.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
+            topEdge.topAnchor.constraint(equalTo: root.topAnchor),
+            topEdge.bottomAnchor.constraint(equalTo: webContainer.topAnchor, constant: 6),
             toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor),
             toast.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
         ])
         window.contentView = root
 
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
-        sidebar.onEditURL = { [weak self] in self?.editURL(nil) }
         sidebar.onResize = { [weak self] width, done in
             guard let self else { return }
             let width = min(400, max(200, width))
             self.sidebarWidth.constant = width
-            if !self.browser.state.settings.sidebarPinned { self.layoutSidebar(animated: false) }
+            if self.browser.state.settings.sidebarPinned { self.webLeading.constant = width }
             if done { self.browser.setSidebarWidth(width) }
         }
+        for bar in [sidebar.header.navigation, urlBar.navigation] {
+            bar.onBack = { [weak self] in self?.goBack(nil) }
+            bar.onForward = { [weak self] in self?.goForward(nil) }
+            bar.onReload = { [weak self] in self?.reloadPage(nil) }
+            bar.onStop = { [weak self] in self?.stopLoading(nil) }
+        }
+        sidebar.header.toggle.onClick = { [weak self] in self?.toggleSidebarPinned(nil) }
+        urlBar.toggle.onClick = { [weak self] in self?.toggleSidebarPinned(nil) }
+        urlBar.onEditURL = { [weak self] in self?.editURL(nil) }
+        urlBar.onCopy = { [weak self] in self?.copyURL(nil) }
+
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
-        sidebar.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        topEdge.onEnter = { [weak self] in self?.showURLBar() }
+        sidebarWatcher.watch(sidebar)
+        sidebarWatcher.onEnter = { [weak self] in self?.hideTask?.cancel() }
+        sidebarWatcher.onExit = { [weak self] in self?.scheduleSidebarHide() }
+        urlBarWatcher.watch(urlBar)
+        urlBarWatcher.onEnter = { [weak self] in self?.urlBarHideTask?.cancel() }
+        urlBarWatcher.onExit = { [weak self] in self?.scheduleURLBarHide() }
     }
 
     // MARK: - 描画
@@ -99,51 +155,84 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Browser の状態に合わせて描き直す
     func render() {
         guard let window else { return }
-        // 色はサイドバーの背景の色味と、Web 表示の周りの余白にだけ使う（9.2）
-        let background = Theme.background(browser.activeSpace.color, root.effectiveAppearance)
-        root.layer?.backgroundColor = background.cgColor
-        sidebar.layer?.backgroundColor = browser.state.settings.sidebarPinned ? nil : background.cgColor
-        if browser.state.settings.sidebarPinned != (webLeading.constant > Theme.margin) {
-            layoutSidebar(animated: true)
-        }
+        // 色はサイドバーの地と、Web 表示の周りの余白にだけ使う（9.2）
+        let palette = SpacePalette.make(base: browser.activeSpace.color, dark: Theme.isDark(root.effectiveAppearance))
+        Theme.apply(palette)
+        background.apply(palette)
+        window.backgroundColor = Theme.colors.solid
+        applyLayout(animated: layoutKey != nil)
         sidebar.render()
+        urlBar.render()
+        urlBar.show(browser.selectedTab?.url)
         // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）
         webContainer.show(browser.selectedTabID.flatMap(runtime.view(for:)))
-        window.backgroundColor = background
+        updateNavigation()
         announceDomainIfHidden()
+    }
+
+    /// 戻る・進む・再読み込みのボタンを、表示中のタブに合わせる
+    func updateNavigation() {
+        let webView = currentWebView
+        let state = NavigationState(
+            canGoBack: webView?.canGoBack ?? false,
+            canGoForward: webView?.canGoForward ?? false,
+            isLoading: webView?.isLoading ?? false,
+            hasPage: webView != nil
+        )
+        sidebar.header.navigation.update(state)
+        urlBar.navigation.update(state)
+    }
+
+    /// TabRuntime から：このタブの戻る・進む・読み込みが変わった
+    func navigationStateChanged(_ id: UUID) {
+        guard id == browser.selectedTabID else { return }
+        updateNavigation()
     }
 
     private var currentWebView: VamosWebView? {
         browser.selectedTabID.flatMap(runtime.webView(for:))
     }
 
-    // MARK: - サイドバーの固定と非固定（9.1）
+    // MARK: - 配置：サイドバーの固定と非固定（9.1）、URL バーの出し方（10.2）
 
-    /// 固定のときは Web 表示の領域を実際に狭める。非固定のときは隠し、左端に寄せると重ねて出す
-    private func layoutSidebar(animated: Bool) {
-        let pinned = browser.state.settings.sidebarPinned
+    /// 固定のときは Web 表示の領域を実際に狭める。非固定のときは隠し、左端に寄せると重ねて出す。
+    /// URL バーは toolbar なら Web 表示の上に場所を取り、hover なら上端に寄せたときだけページに重ねる
+    private func applyLayout(animated: Bool) {
+        let settings = browser.state.settings
+        let pinned = settings.sidebarPinned
+        let mode = settings.urlBar
+        let key = (pinned: pinned, mode: mode, floating: isFloatingShown)
+        if let layoutKey, layoutKey == key { return }
+        let modeChanged = layoutKey?.mode != mode
+        layoutKey = key
+
         let width = sidebarWidth.constant
         let margin = Theme.margin
-        sidebar.wantsLayer = true
-        // 重ねて出すときは窓の左端に付け、右側の角だけを丸める
-        sidebar.layer?.cornerRadius = pinned ? 0 : Theme.webCornerRadius
-        sidebar.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        sidebar.layer?.cornerCurve = .continuous
-        sidebar.shadow = pinned ? nil : {
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.25)
-            shadow.shadowBlurRadius = 12
-            return shadow
-        }()
+        let inset: CGFloat = 6
+        sidebar.isFloating = !pinned
+        if modeChanged {
+            NSLayoutConstraint.deactivate(mode == .toolbar ? hoverConstraints : toolbarConstraints)
+            NSLayoutConstraint.activate(mode == .toolbar ? toolbarConstraints : hoverConstraints)
+            isURLBarShown = false
+        }
+        // toolbar では、サイドバーを隠していると信号機がバーに来るので、その分だけ左を空ける
+        let trafficLightsInBar = mode == .toolbar && !pinned
+        // toolbar は Web 表示の板の幅に合わせ、URL を板の真ん中に置く。隠しているときは窓の左端から（信号機の分を空ける）
+        toolbarLeading.constant = pinned ? 0 : -margin
+        urlBar.configure(mode: mode, showsControls: !pinned, leading: mode == .toolbar ? (pinned ? 6 : 78) : 6)
+        urlBar.alphaValue = mode == .toolbar || isURLBarShown ? 1 : 0
+        urlBar.isHidden = mode == .hover && !isURLBarShown
+
         let changes = { [self] in
             webLeading.animator().constant = pinned ? width : margin
-            sidebarTop.animator().constant = pinned ? 0 : margin
-            sidebarBottom.animator().constant = pinned ? 0 : -margin
-            sidebarLeading.animator().constant = pinned || isFloatingShown ? 0 : -(width + 20)
+            webTop.animator().constant = mode == .toolbar ? Theme.headerHeight : margin
+            sidebarTop.animator().constant = pinned ? 0 : inset
+            sidebarBottom.animator().constant = pinned ? 0 : -inset
+            sidebarLeading.animator().constant = pinned ? 0 : (isFloatingShown ? inset : -(width + 20))
             root.layoutSubtreeIfNeeded()
         }
         if animated { Theme.animate(Theme.slide, changes) } else { changes() }
-        setTrafficLightsHidden(!pinned && !isFloatingShown)
+        setTrafficLightsHidden(!pinned && !isFloatingShown && !trafficLightsInBar)
     }
 
     private func setTrafficLightsHidden(_ hidden: Bool) {
@@ -157,22 +246,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard !browser.state.settings.sidebarPinned, !isFloatingShown, !runtime.isFullscreen(browser.selectedTabID) else { return }
         hideTask?.cancel()
         isFloatingShown = true
-        layoutSidebar(animated: true)
+        applyLayout(animated: true)
     }
 
     private func hideFloatingSidebar() {
         guard isFloatingShown else { return }
         isFloatingShown = false
-        layoutSidebar(animated: true)
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hideTask?.cancel()
+        applyLayout(animated: true)
     }
 
     /// 離れたら少し待って隠す（メニューやドラッグの最中は隠さない）
-    override func mouseExited(with event: NSEvent) {
-        guard !browser.state.settings.sidebarPinned else { return }
+    private func scheduleSidebarHide() {
+        guard !browser.state.settings.sidebarPinned, isFloatingShown else { return }
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -181,6 +266,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             // ポインタがまだサイドバーか左端にあれば隠さない
             let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if self.sidebar.frame.union(self.edge.frame).contains(point) { return }
+            // メニューやポップオーバーを開いているあいだは隠さない
+            if window.attachedSheet != nil || NSApp.windows.contains(where: { $0.isVisible && $0.className.contains("Popover") }) {
+                self.scheduleSidebarHide()
+                return
+            }
             self.hideFloatingSidebar()
         }
     }
@@ -188,27 +278,74 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func toggleSidebarPinned(_ sender: Any?) {
         isFloatingShown = false
         browser.setSidebarPinned(!browser.state.settings.sidebarPinned)
-        layoutSidebar(animated: true)
-        render()
+    }
+
+    // MARK: - hover の URL バー（10.2）
+
+    private func showURLBar() {
+        guard browser.state.settings.urlBar == .hover, !isURLBarShown, commandBar == nil,
+              !runtime.isFullscreen(browser.selectedTabID) else { return }
+        urlBarHideTask?.cancel()
+        isURLBarShown = true
+        toast.alphaValue = 0
+        urlBar.isHidden = false
+        hoverBarTop.constant = -10
+        root.layoutSubtreeIfNeeded()
+        Theme.animate(0.18) { [self] in
+            hoverBarTop.animator().constant = 6
+            urlBar.animator().alphaValue = 1
+            root.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func hideURLBar() {
+        guard isURLBarShown else { return }
+        isURLBarShown = false
+        Theme.animate(0.12, { [self] in
+            hoverBarTop.animator().constant = -10
+            urlBar.animator().alphaValue = 0
+            root.layoutSubtreeIfNeeded()
+        }, completion: { [weak self] in
+            guard let self, !self.isURLBarShown else { return }
+            self.urlBar.isHidden = true
+        })
+    }
+
+    private func scheduleURLBarHide() {
+        guard isURLBarShown else { return }
+        urlBarHideTask?.cancel()
+        urlBarHideTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, let window = self.window else { return }
+            let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if self.urlBar.frame.union(self.topEdge.frame).contains(point) { return self.scheduleURLBarHide() }
+            self.hideURLBar()
+        }
+    }
+
+    @objc func toggleURLBarMode(_ sender: Any?) {
+        browser.setURLBarMode(browser.state.settings.urlBar == .toolbar ? .hover : .toolbar)
     }
 
     // MARK: - ドメインの通知（10.2）
 
-    /// サイドバーを隠しているあいだは、登録可能なドメインが変わるたびに、Web 表示の上端へ 2.5 秒だけ出す
+    /// URL が画面に出ていないとき（hover の URL バーを閉じているとき）は、
+    /// 登録可能なドメインが変わるたびに、Web 表示の上端へ 2.5 秒だけ出す（N-04）
     private func announceDomainIfHidden() {
         let url = browser.selectedTab?.url
         let host = url?.host(percentEncoded: true)
         let domain = host.map { PublicSuffixList.shared.registrableDomain(of: $0) ?? $0 }
         defer { lastDomain = domain }
-        let hidden = !browser.state.settings.sidebarPinned && !isFloatingShown
-        guard hidden, domain != nil, domain != lastDomain else { return }
-        toast.show(DomainPill.text(for: url), for: 2.5)
+        let hidden = browser.state.settings.urlBar == .hover && !isURLBarShown
+        guard hidden, domain != nil, domain != lastDomain, lastDomain != nil || browser.selectedTabID != nil else { return }
+        toast.show(URLText.domain(url, size: 12.5), for: 2.5)
     }
 
     /// ページが全画面に入ったときは「（ドメイン）が全画面で表示中。Esc で解除」を 3 秒だけ出す
     func pageFullscreenChanged(_ id: UUID, _ isFullscreen: Bool) {
         guard isFullscreen, id == browser.selectedTabID else { return }
         if isFloatingShown { hideFloatingSidebar() }
+        hideURLBar()
         let host = browser.selectedTab?.url.host(percentEncoded: true) ?? ""
         let domain = PublicSuffixList.shared.registrableDomain(of: host) ?? host
         FullscreenNotice.show("\(domain) が全画面で表示中。Esc で解除", for: 3)
@@ -219,6 +356,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func showCommandBar(_ mode: CommandBarView.Mode) {
         commandBar?.close()
         let bar = CommandBarView(browser: browser, favicons: favicons, mode: mode)
+        bar.sidebarInset = browser.state.settings.sidebarPinned ? sidebarWidth.constant : 0
+        hideURLBar()
         bar.frame = root.bounds
         bar.autoresizingMask = [.width, .height]
         bar.onClose = { [weak self, weak bar] in
@@ -289,6 +428,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let url = currentWebView?.url ?? browser.selectedTab?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        toast.show(NSAttributedString(string: "リンクをコピーしました", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
     // MARK: - パスワードの自動入力（F-08）
@@ -371,6 +511,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(deleteSpace(_:)): return browser.state.spaces.count > 1
         case #selector(toggleSidebarPinned(_:)):
             item.state = browser.state.settings.sidebarPinned ? .on : .off
+            return true
+        case #selector(toggleURLBarMode(_:)):
+            item.state = browser.state.settings.urlBar == .toolbar ? .on : .off
             return true
         default: return true
         }

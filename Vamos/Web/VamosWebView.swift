@@ -41,6 +41,42 @@ enum WebViewSettings {
         configuration.preferences.isElementFullscreenEnabled = true
         // N-06：利用者の操作を伴わない窓は WebKit に止めさせる
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.userContentController.addUserScript(scrollbarScript)
         return configuration
+    }
+
+    // MARK: 細いスクロールバー（10.3）
+
+    /// macOS が溝つきの太いスクロールバー（マウスをつないだときなど）を出す設定のあいだだけ、
+    /// ページのスクロールバーを細い角丸のつまみに差し替える。重ねる型のときは macOS のものがすでに細いので触らない。
+    /// サイトが自分で決めたスクロールバーは、そちらが優先される（指定の詳しさで負ける）
+    static let scrollbarCSS = """
+    ::-webkit-scrollbar{width:11px;height:11px;background:transparent}
+    ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+    ::-webkit-scrollbar-thumb{background-color:rgba(128,128,128,.4);border-radius:8px;border:3px solid transparent;background-clip:content-box;min-height:40px;min-width:40px}
+    ::-webkit-scrollbar-thumb:hover{background-color:rgba(128,128,128,.62);border-width:2px}
+    ::-webkit-scrollbar-thumb:active{background-color:rgba(128,128,128,.78);border-width:2px}
+    """
+
+    static var usesThinScrollbars: Bool { NSScroller.preferredScrollerStyle == .legacy }
+
+    private static var scrollbarScript: WKUserScript {
+        let css = scrollbarCSS.replacingOccurrences(of: "\n", with: "")
+        let source = """
+        (() => {
+          if (document.getElementById('__vamos_sb')) return;
+          const s = document.createElement('style');
+          s.id = '__vamos_sb';
+          s.textContent = `\(css)`;
+          s.disabled = \(usesThinScrollbars ? "false" : "true");
+          (document.head || document.documentElement).appendChild(s);
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
+    /// 設定が変わったら、開いているページにも当てる（新しく作る WebView は作るときの設定で入る）
+    static func scrollbarToggleScript() -> String {
+        "(() => { const s = document.getElementById('__vamos_sb'); if (s) s.disabled = \(usesThinScrollbars ? "false" : "true"); })();"
     }
 }

@@ -1,21 +1,44 @@
 import AppKit
 
-/// 表示中のタブの Web 表示を載せるビュー（6.4）。
+/// 表示中のタブの Web 表示を載せる板（6.4）。角を丸め、地から少し浮かせる（Arc と同じ）。
 /// 選んでいるタブがないときは何も載せず、Space の色の面だけを見せる（9.0 の空の表示）。
 @MainActor
 final class WebContainerView: NSView {
     private(set) var content: NSView?
+    /// 角で切り抜く内側の面。外側（自分）は影を落とす
+    private let clip = NSView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.12
+        layer?.shadowRadius = 3
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
+        clip.wantsLayer = true
+        clip.layer?.cornerRadius = Theme.cardRadius
+        clip.layer?.cornerCurve = .continuous
+        clip.layer?.masksToBounds = true
+        clip.frame = bounds
+        clip.autoresizingMask = [.width, .height]
+        addSubview(clip)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        layer?.shadowPath = content == nil ? nil : CGPath(roundedRect: bounds, cornerWidth: Theme.cardRadius, cornerHeight: Theme.cardRadius, transform: nil)
+    }
+
+    /// 枠の細い線。地の明るさに合わせる
+    func render() {
+        let light = Theme.colors.palette.onLight
+        clip.layer?.borderWidth = content == nil ? 0 : 0.5
+        clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.1) : NSColor.white.withAlphaComponent(0.08)).cgColor
+        layer?.shadowOpacity = light ? 0.1 : 0.3
+    }
 
     /// 新しいビューを載せてから古いものを外す。順序を逆にしない（白い画面が 1 フレーム見える）。
     /// フォーカスは、外す側がフォーカスを持っていたときだけ載せる側へ移す。
@@ -23,9 +46,9 @@ final class WebContainerView: NSView {
         guard view !== content else { return }
         let old = content
         if let view {
-            view.frame = bounds
+            view.frame = clip.bounds
             view.autoresizingMask = [.width, .height]
-            addSubview(view)
+            clip.addSubview(view)
         }
         content = view
         let oldHadFocus = old.map { old in (window?.firstResponder as? NSView)?.isDescendant(of: old) ?? false } ?? false
@@ -33,5 +56,7 @@ final class WebContainerView: NSView {
         if oldHadFocus, let view {
             window?.makeFirstResponder(view)
         }
+        needsLayout = true
+        render()
     }
 }

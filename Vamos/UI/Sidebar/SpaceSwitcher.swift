@@ -1,12 +1,12 @@
 import AppKit
 
-/// サイドバーの最下部の Space の切り替え欄（9.2）。Space ごとに小さな丸を並べ、今の Space を大きく濃く出す。
-/// 項目をドラッグして丸に落とすと、その Space へ移る
+/// サイドバーの最下部の Space の切り替え欄（9.2）。Arc と同じく、Space ごとの小さな印を真ん中に並べ、今の Space だけを濃く出す。
+/// 右端の「＋」で Space を作る。項目をドラッグして印に落とすと、その Space へ移る
 @MainActor
 final class SpaceSwitcher: NSView {
     private let browser: Browser
     private let stack = NSStackView()
-    private let addButton = NSButton()
+    private let addButton = IconButton("plus", "新しい Space", size: 30)
     var onAdd: (() -> Void)?
     var menuProvider: ((UUID) -> NSMenu?)?
 
@@ -16,27 +16,25 @@ final class SpaceSwitcher: NSView {
         stack.orientation = .horizontal
         stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "新しい Space")
-        addButton.isBordered = false
-        addButton.contentTintColor = .secondaryLabelColor
-        addButton.toolTip = "新しい Space"
-        addButton.target = self
-        addButton.action = #selector(add)
-        addButton.translatesAutoresizingMaskIntoConstraints = false
+        addButton.restingAlpha = 0.85
+        addButton.onClick = { [weak self] in self?.onAdd?() }
         addSubview(stack)
         addSubview(addButton)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 36),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 46),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 34),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -4),
-            addButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            addButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            addButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            addButton.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { true }
 
     func render() {
         let spaces = browser.state.spaces
@@ -50,14 +48,13 @@ final class SpaceSwitcher: NSView {
         }
         for (dot, space) in zip(dots, spaces) {
             dot.id = space.id
-            dot.color = NSColor(hex: space.color) ?? .gray
             dot.isActive = space.id == browser.state.activeSpaceID
             dot.toolTip = space.name
+            dot.setAccessibilityLabel("Space「\(space.name)」")
             dot.needsDisplay = true
         }
+        addButton.needsDisplay = true
     }
-
-    @objc private func add() { onAdd?() }
 
     fileprivate func clicked(_ dot: Dot) {
         guard let id = dot.id else { return }
@@ -75,37 +72,39 @@ final class SpaceSwitcher: NSView {
     fileprivate final class Dot: HoverView {
         weak var switcher: SpaceSwitcher?
         var id: UUID?
-        var color: NSColor = .gray
         var isActive = false
         private var isDropTarget = false { didSet { needsDisplay = true } }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             registerForDraggedTypes([.vamosItem])
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 22), heightAnchor.constraint(equalToConstant: 26)])
+            setAccessibilityRole(.button)
+            translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 26), heightAnchor.constraint(equalToConstant: 30)])
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError() }
 
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func accessibilityPerformPress() -> Bool { switcher?.clicked(self); return true }
+
         override func draw(_ dirtyRect: NSRect) {
+            let colors = Theme.colors
             if isHovered || isDropTarget {
-                Theme.fill(.hover, effectiveAppearance).setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+                (isDropTarget ? colors.press : colors.hover).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
             }
-            let side: CGFloat = isActive ? 9 : 7
+            let side: CGFloat = isActive ? 8 : 7
             let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-            (isActive ? color : color.withAlphaComponent(0.55)).setFill()
+            colors.fg.withAlphaComponent(isActive ? 0.9 : (isHovered ? 0.6 : 0.3)).setFill()
             NSBezierPath(ovalIn: rect).fill()
-            if isActive {
-                NSColor.labelColor.withAlphaComponent(0.5).setStroke()
-                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: -2.5, dy: -2.5))
-                ring.lineWidth = 1
-                ring.stroke()
-            }
         }
 
-        override func mouseUp(with event: NSEvent) { switcher?.clicked(self) }
+        override func mouseUp(with event: NSEvent) {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { switcher?.clicked(self) }
+        }
+
         override func menu(for event: NSEvent) -> NSMenu? { switcher?.menu(for: self) }
 
         override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

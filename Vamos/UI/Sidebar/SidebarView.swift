@@ -1,21 +1,35 @@
 import AppKit
 
-/// サイドバー（9.1）。上から：今のページのドメイン、お気に入り、Space 名・ピン留め・区切り線・タブ、Space の切り替え欄。
-/// 上端の 38pt は信号機のボタンの場所で、つかんでウィンドウを動かせる
+/// サイドバー（9.1）。Arc と同じ並び：
+/// 最上段（信号機・サイドバーの切り替え・戻る・進む・再読み込み）、お気に入り、Space 名・ピン留め・区切り線・新しいタブ・タブ、最下部の Space の切り替え。
+/// 固定しているときは窓の地の上にそのまま載り、隠しているときは自分で地を持って重なる
 @MainActor
 final class SidebarView: NSView {
     private let browser: Browser
-    let domain = DomainPill()
+    let header = SidebarHeader()
+    private let background = ThemeBackgroundView()
+    /// お気に入りと一覧。Space を切り替えるとき、まとめて横に滑らせる
+    private let pane = NSView()
     private let favorites: FavoritesGrid
     private let outline: SidebarOutline
     private let switcher: SpaceSwitcher
     private let resizeHandle = ResizeHandle()
+    private var outlineTop: NSLayoutConstraint!
     private var swipe: CGFloat = 0
     private var isSwiping = false
+    private var lastSpaceID: UUID?
 
     var onNewTab: (() -> Void)?
-    var onEditURL: (() -> Void)?
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
+
+    /// 隠しているときに重ねて出している
+    var isFloating = false {
+        didSet {
+            guard oldValue != isFloating else { return }
+            background.isHidden = !isFloating
+            updateFrameStyle()
+        }
+    }
 
     init(browser: Browser, favicons: FaviconStore) {
         self.browser = browser
@@ -32,32 +46,51 @@ final class SidebarView: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
 
     private func build() {
-        for view in [domain, favorites, outline, switcher, resizeHandle] as [NSView] {
+        wantsLayer = true
+        background.isHidden = true
+        background.wantsLayer = true
+        background.layer?.cornerRadius = Theme.tileRadius
+        background.layer?.cornerCurve = .continuous
+        background.layer?.masksToBounds = true
+        pane.wantsLayer = true
+        for view in [background, header, pane, switcher, resizeHandle] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        let inset: CGFloat = 10
+        for view in [favorites, outline] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            pane.addSubview(view)
+        }
+        let inset = Theme.sidebarInset
+        outlineTop = outline.topAnchor.constraint(equalTo: favorites.bottomAnchor, constant: 4)
         NSLayoutConstraint.activate([
-            domain.topAnchor.constraint(equalTo: topAnchor, constant: 38),
-            domain.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            domain.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            favorites.topAnchor.constraint(equalTo: domain.bottomAnchor, constant: 10),
-            favorites.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            favorites.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
-            outline.topAnchor.constraint(equalTo: favorites.bottomAnchor, constant: 6),
-            outline.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outline.trailingAnchor.constraint(equalTo: trailingAnchor),
-            outline.bottomAnchor.constraint(equalTo: switcher.topAnchor),
-            switcher.leadingAnchor.constraint(equalTo: leadingAnchor),
-            switcher.trailingAnchor.constraint(equalTo: trailingAnchor),
-            switcher.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            background.leadingAnchor.constraint(equalTo: leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: trailingAnchor),
+            background.topAnchor.constraint(equalTo: topAnchor),
+            background.bottomAnchor.constraint(equalTo: bottomAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pane.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
+            pane.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pane.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pane.bottomAnchor.constraint(equalTo: switcher.topAnchor),
+            favorites.topAnchor.constraint(equalTo: pane.topAnchor),
+            favorites.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: inset),
+            favorites.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -inset),
+            outlineTop,
+            outline.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            outline.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+            outline.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+            switcher.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            switcher.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            switcher.bottomAnchor.constraint(equalTo: bottomAnchor),
             resizeHandle.topAnchor.constraint(equalTo: topAnchor),
             resizeHandle.bottomAnchor.constraint(equalTo: bottomAnchor),
             resizeHandle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 3),
             resizeHandle.widthAnchor.constraint(equalToConstant: 6),
         ])
 
-        domain.onClick = { [weak self] in self?.onEditURL?() }
         outline.onNewTab = { [weak self] in self?.onNewTab?() }
         outline.itemMenu = { [weak self] id in self?.itemMenu(id) }
         outline.sectionMenu = { [weak self] in self?.sectionMenu() }
@@ -71,11 +104,51 @@ final class SidebarView: NSView {
         }
     }
 
+    override func layout() {
+        super.layout()
+        layer?.shadowPath = isFloating ? CGPath(roundedRect: bounds, cornerWidth: Theme.tileRadius, cornerHeight: Theme.tileRadius, transform: nil) : nil
+    }
+
+    /// 重ねて出すときは角を丸め、影を落とす
+    private func updateFrameStyle() {
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = isFloating ? 0.28 : 0
+        layer?.shadowRadius = 18
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
+        layer?.borderWidth = isFloating ? 0.5 : 0
+        layer?.cornerRadius = isFloating ? Theme.tileRadius : 0
+        layer?.cornerCurve = .continuous
+        needsLayout = true
+    }
+
     func render() {
-        domain.show(browser.selectedTab?.url)
+        let colors = Theme.colors
+        appearance = colors.appearance
+        background.apply(colors.palette)
+        layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor
+        header.redraw()
+        let spaceID = browser.state.activeSpaceID
+        if let last = lastSpaceID, last != spaceID {
+            slide(from: last, to: spaceID)
+        }
+        lastSpaceID = spaceID
         favorites.render()
+        outlineTop.constant = favorites.isHidden ? 0 : 6
         outline.render()
         switcher.render()
+    }
+
+    /// Space を切り替えたら、並びの向きに合わせて中身を横に滑らせる（Arc と同じ）
+    private func slide(from old: UUID, to new: UUID) {
+        guard !Theme.reduceMotion, let layer = pane.layer,
+              let a = browser.state.spaces.firstIndex(where: { $0.id == old }),
+              let b = browser.state.spaces.firstIndex(where: { $0.id == new }) else { return }
+        let transition = CATransition()
+        transition.type = .push
+        transition.subtype = b > a ? .fromRight : .fromLeft
+        transition.duration = 0.24
+        transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
+        layer.add(transition, forKey: "space")
     }
 
     // MARK: - 2 本指の横スワイプで Space を切り替える（9.2）
@@ -110,7 +183,7 @@ final class SidebarView: NSView {
         let menu = NSMenu()
         if browser.activeSpace.pinned.folder(id) != nil {
             menu.addItem(Action("名前を変更") { [weak self] in self?.outline.beginRenaming(id) }.item)
-            menu.addItem(Action("削除") { [weak self] in self?.browser.deleteFolder(id) }.item)
+            menu.addItem(Action("フォルダを削除") { [weak self] in self?.browser.deleteFolder(id) }.item)
             return menu
         }
         guard let place = browser.state.place(of: id) else { return nil }
@@ -120,15 +193,46 @@ final class SidebarView: NSView {
             menu.addItem(.separator())
         }
         menu.addItem(Action("名前を変更") { [weak self] in self?.rename(id) }.item)
+        if let url = browser.state.tab(id).map({ $0.savedURL ?? $0.url }) {
+            menu.addItem(Action("リンクをコピー") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            }.item)
+        }
         switch place {
         case .tab:
             menu.addItem(Action("ピン留めする") { [weak self] in self?.browser.togglePin(id) }.item)
+            menu.addItem(Action("お気に入りに追加") { [weak self] in
+                guard let self else { return }
+                let count = self.browser.state.profile(self.browser.activeSpace.profileID)?.favorites.count ?? 0
+                self.browser.move(id, to: .favorites(index: count))
+            }.item)
+            addMoveToSpace(menu, id)
             menu.addItem(.separator())
-            menu.addItem(Action("閉じる") { [weak self] in self?.browser.closeTab(id) }.item)
-        case .pinned, .favorite:
+            menu.addItem(Action("タブを閉じる") { [weak self] in self?.browser.closeTab(id) }.item)
+        case .pinned:
+            menu.addItem(Action("ピン留めを外す") { [weak self] in self?.browser.togglePin(id) }.item)
+            addMoveToSpace(menu, id)
+            menu.addItem(.separator())
             menu.addItem(Action("削除") { [weak self] in self?.browser.deleteItem(id) }.item)
+        case .favorite:
+            menu.addItem(.separator())
+            menu.addItem(Action("お気に入りから削除") { [weak self] in self?.browser.deleteItem(id) }.item)
         }
         return menu
+    }
+
+    /// ほかの Space へ移す
+    private func addMoveToSpace(_ menu: NSMenu, _ id: UUID) {
+        let others = browser.state.spaces.filter { $0.id != browser.state.activeSpaceID }
+        guard !others.isEmpty else { return }
+        let sub = NSMenu()
+        for space in others {
+            sub.addItem(Action(space.name) { [weak self] in self?.browser.move(id, to: .space(space.id)) }.item)
+        }
+        let item = NSMenuItem(title: "Space へ移動", action: nil, keyEquivalent: "")
+        item.submenu = sub
+        menu.addItem(item)
     }
 
     /// ピン留めの区分（Space 名の行と、行のない所）
@@ -139,10 +243,18 @@ final class SidebarView: NSView {
             let id = self.browser.createFolder()
             self.outline.beginRenaming(id)
         }.item)
+        menu.addItem(.separator())
         menu.addItem(Action("Space を編集…") { [weak self] in
             guard let self else { return }
             self.showSpaceEditor(self.browser.activeSpace.id)
         }.item)
+        let delete = Action("Space を削除…") { [weak self] in
+            guard let self else { return }
+            self.confirmDeleteSpace(self.browser.activeSpace.id)
+        }.item
+        delete.isEnabled = browser.state.spaces.count > 1
+        menu.autoenablesItems = false
+        menu.addItem(delete)
         return menu
     }
 

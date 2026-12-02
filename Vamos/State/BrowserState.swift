@@ -108,14 +108,50 @@ struct Settings: Codable, Equatable, Sendable {
     var archiveAfterHours: Int?
     var sidebarWidth: Double
     var sidebarPinned: Bool
+    /// URL バーの出し方（10.2）
+    var urlBar: URLBarMode = .hover
 
     static let `default` = Settings(
         searchEngine: .google,
         suggestions: true,
         archiveAfterHours: 12,
         sidebarWidth: 240,
-        sidebarPinned: true
+        sidebarPinned: true,
+        urlBar: .hover
     )
+
+    private enum CodingKeys: String, CodingKey {
+        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar
+    }
+
+    init(searchEngine: SearchEngine, suggestions: Bool, archiveAfterHours: Int?, sidebarWidth: Double, sidebarPinned: Bool, urlBar: URLBarMode) {
+        self.searchEngine = searchEngine
+        self.suggestions = suggestions
+        self.archiveAfterHours = archiveAfterHours
+        self.sidebarWidth = sidebarWidth
+        self.sidebarPinned = sidebarPinned
+        self.urlBar = urlBar
+    }
+
+    /// あとから足した項目は、古い状態ファイルになくても既定値で読む
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings.default
+        searchEngine = try c.decodeIfPresent(SearchEngine.self, forKey: .searchEngine) ?? d.searchEngine
+        suggestions = try c.decodeIfPresent(Bool.self, forKey: .suggestions) ?? d.suggestions
+        archiveAfterHours = try c.decodeIfPresent(Int.self, forKey: .archiveAfterHours)
+        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? d.sidebarWidth
+        sidebarPinned = try c.decodeIfPresent(Bool.self, forKey: .sidebarPinned) ?? d.sidebarPinned
+        urlBar = (try? c.decodeIfPresent(URLBarMode.self, forKey: .urlBar)) ?? d.urlBar
+    }
+}
+
+/// URL バーの出し方（10.2）
+enum URLBarMode: String, Codable, CaseIterable, Sendable {
+    /// ふだんは隠し、ポインタを Web 表示の上端に寄せたときだけ重ねて出す（Roa と同じ）
+    case hover
+    /// Web 表示の上に薄いバーを常に出す（Arc と同じ）
+    case toolbar
 }
 
 /// 付録 A
@@ -222,5 +258,5 @@ extension Node {
 
 /// Space の色の見本（9.2 の 8 色）。配色は未決（16 章）のため仮の値
 enum SpaceColor {
-    static let swatches = ["#7A8AA6", "#C26B6B", "#C9935A", "#B8A94E", "#6E9E6E", "#5A9BA8", "#8A74B8", "#B5739A"]
+    static let swatches = ["#a493e0", "#9db4f0", "#8ecfd0", "#a3d39c", "#f0d27a", "#f2b183", "#eea6c2", "#c9c9cc"]
 }

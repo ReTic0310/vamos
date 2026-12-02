@@ -49,6 +49,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         outline.headerView = nil
         outline.rowHeight = Theme.rowHeight
         outline.intercellSpacing = NSSize(width: 0, height: 2)
+        outline.usesAutomaticRowHeights = false
         outline.backgroundColor = .clear
         outline.style = .plain
         outline.selectionHighlightStyle = .regular
@@ -65,9 +66,9 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         outline.menuProvider = { [weak self] row in self?.menu(forRow: row) }
         documentView = outline
         drawsBackground = false
-        hasVerticalScroller = true
-        autohidesScrollers = true
-        scrollerStyle = .overlay
+        contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
+        automaticallyAdjustsContentInsets = false
+        useThinScroller()
     }
 
     @available(*, unavailable)
@@ -182,6 +183,11 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     }
 
     fileprivate func close(_ id: UUID) { browser.closeTab(id) }
+
+    fileprivate func showSectionMenu(from view: NSView) {
+        guard let menu = sectionMenu?() else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
     fileprivate func returnToSaved(_ id: UUID) { browser.returnToSaved(id) }
 
     /// 行の名前をその場で編集する
@@ -281,8 +287,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         switch (item as? Row)?.kind {
-        case .header: 26
-        case .divider: 13
+        case .header: 36
+        case .divider: 20
         default: Theme.rowHeight
         }
     }
@@ -302,9 +308,9 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
 
     private func icon(for row: Row) -> NSImage? {
         switch row.kind {
-        case .tab: favicons.image(for: row.url) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-        case .folder: NSImage(systemSymbolName: row.isOpen ? "folder" : "folder.fill", accessibilityDescription: nil)
-        case .newTab: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        case .tab: favicons.image(for: row.url) ?? Theme.symbol("globe", size: 13, weight: .regular)
+        case .folder: Theme.symbol(row.isOpen ? "folder" : "folder.fill", size: 13, weight: .regular)
+        case .newTab: Theme.symbol("plus", size: 13, weight: .medium)
         default: nil
         }
     }
@@ -371,26 +377,34 @@ private final class RowView: NSTableRowView {
     }
 
     private var shape: NSBezierPath {
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0), xRadius: Theme.cornerRadius, yRadius: Theme.cornerRadius)
+        NSBezierPath(roundedRect: bounds.insetBy(dx: Theme.sidebarInset, dy: 0), xRadius: Theme.rowRadius, yRadius: Theme.rowRadius)
     }
 
+    /// 選んでいる行は白く浮かせる（Arc と同じ）
     override func drawSelection(in dirtyRect: NSRect) {
+        let colors = Theme.colors
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(Theme.isDark(effectiveAppearance) ? 0.3 : 0.08)
+        shadow.shadowColor = colors.activeShadow
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         shadow.shadowBlurRadius = 2
         NSGraphicsContext.saveGraphicsState()
         shadow.set()
-        Theme.fill(.selected, effectiveAppearance).setFill()
+        colors.active.setFill()
         shape.fill()
         NSGraphicsContext.restoreGraphicsState()
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        guard hovered, !isSelected else { return }
-        Theme.fill(.hover, effectiveAppearance).setFill()
+        guard (hovered || isDropTarget), !isSelected else { return }
+        Theme.colors.hover.setFill()
         shape.fill()
     }
+
+    override var isTargetForDropOperation: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    private var isDropTarget: Bool { isTargetForDropOperation }
 
     override var isEmphasized: Bool { get { false } set {} }
 }
@@ -408,8 +422,8 @@ private final class Divider: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.12).setFill()
-        NSRect(x: 14, y: bounds.midY, width: bounds.width - 28, height: 1).fill()
+        Theme.colors.divider.setFill()
+        NSRect(x: Theme.sidebarInset + 10, y: bounds.midY, width: bounds.width - Theme.sidebarInset * 2 - 14, height: 1).fill()
     }
 }
 
@@ -419,8 +433,10 @@ private final class Cell: NSTableCellView {
     weak var outline: SidebarOutline?
     let icon = NSImageView()
     let title = NSTextField(labelWithString: "")
-    private let accessory = NSButton()
+    private let accessory = IconButton("xmark", "", size: 22)
     private var row: SidebarOutline.Row?
+    private var titleTrailing: NSLayoutConstraint!
+    private var titleCenter: NSLayoutConstraint!
     var isHovered = false { didSet { updateAccessory() } }
 
     init() {
@@ -431,29 +447,30 @@ private final class Cell: NSTableCellView {
         title.translatesAutoresizingMaskIntoConstraints = false
         title.lineBreakMode = .byTruncatingTail
         title.cell?.isScrollable = false
+        title.cell?.wraps = false
+        title.maximumNumberOfLines = 1
         title.focusRingType = .none
-        accessory.translatesAutoresizingMaskIntoConstraints = false
-        accessory.isBordered = false
-        accessory.contentTintColor = .secondaryLabelColor
-        accessory.target = self
-        accessory.action = #selector(accessoryClicked)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        accessory.symbolSize = 10.5
+        accessory.onClick = { [weak self] in self?.accessoryClicked() }
         addSubview(icon)
         addSubview(title)
         addSubview(accessory)
         imageView = icon
         textField = title
+        let left = Theme.sidebarInset + 10
+        titleTrailing = title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -(Theme.sidebarInset + 8))
+        titleCenter = title.centerYAnchor.constraint(equalTo: centerYAnchor)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: left),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: accessory.leadingAnchor, constant: -4),
-            accessory.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            titleCenter,
+            titleTrailing,
+            accessory.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Theme.sidebarInset + 6)),
             accessory.centerYAnchor.constraint(equalTo: centerYAnchor),
-            accessory.widthAnchor.constraint(equalToConstant: 18),
-            accessory.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -462,47 +479,65 @@ private final class Cell: NSTableCellView {
 
     func configure(_ row: SidebarOutline.Row, image: NSImage?) {
         self.row = row
+        let colors = Theme.colors
         icon.image = image
-        icon.contentTintColor = .secondaryLabelColor
+        icon.contentTintColor = colors.fg2
         title.stringValue = row.title
         title.isEditable = false
         switch row.kind {
         case .header:
-            title.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            title.textColor = .secondaryLabelColor
+            // Space の名前：上を空け、小さく薄く出す
+            title.font = .systemFont(ofSize: 12, weight: .semibold)
+            title.textColor = colors.fg2
             icon.isHidden = true
+            titleCenter.constant = 5
         case .newTab:
             title.stringValue = "新しいタブ"
-            title.font = .systemFont(ofSize: 13)
-            title.textColor = .secondaryLabelColor
+            title.font = .systemFont(ofSize: 13, weight: .medium)
+            title.textColor = colors.fg2
             icon.isHidden = false
+            titleCenter.constant = 0
         default:
-            title.font = .systemFont(ofSize: 13)
-            title.textColor = .labelColor
+            title.font = .systemFont(ofSize: 13, weight: .medium)
+            title.textColor = colors.fg
             icon.isHidden = false
+            titleCenter.constant = 0
+        }
+        // 見出しの行は、アイコンの位置から文字を始める
+        if row.kind == .header {
+            icon.isHidden = true
         }
         updateAccessory()
     }
 
-    /// タブはホバーで閉じるボタン。登録した URL から離れたピン留めは、戻るボタンを常に出す（別の場所にいる印を兼ねる）
+    /// タブはホバーで閉じるボタン。登録した URL から離れたピン留めは戻るボタンを常に出す（別の場所にいる印を兼ねる）。
+    /// Space の名前の行は、ホバーで「…」（メニュー）
     private func updateAccessory() {
         guard let row else { return accessory.isHidden = true }
         if row.kind == .tab && row.isAway {
-            accessory.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "登録したページに戻る")
+            accessory.symbol = "arrow.uturn.backward"
             accessory.toolTip = "登録したページに戻る"
             accessory.isHidden = false
         } else if row.kind == .tab && row.isTab && isHovered {
-            accessory.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "閉じる")
-            accessory.toolTip = "閉じる"
+            accessory.symbol = "xmark"
+            accessory.toolTip = "タブを閉じる（⌘W）"
+            accessory.isHidden = false
+        } else if row.kind == .header && isHovered {
+            accessory.symbol = "ellipsis"
+            accessory.toolTip = "Space のメニュー"
             accessory.isHidden = false
         } else {
             accessory.isHidden = true
         }
-        accessory.image = accessory.image?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        accessory.needsDisplay = true
     }
 
-    @objc private func accessoryClicked() {
+    private func accessoryClicked() {
         guard let row else { return }
-        if row.isAway { outline?.returnToSaved(row.id) } else { outline?.close(row.id) }
+        switch row.kind {
+        case .header: outline?.showSectionMenu(from: accessory)
+        case .tab where row.isAway: outline?.returnToSaved(row.id)
+        default: outline?.close(row.id)
+        }
     }
 }

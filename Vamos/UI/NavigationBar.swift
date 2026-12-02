@@ -1,0 +1,280 @@
+import AppKit
+
+/// 戻る・進む・再読み込みが使えるか
+struct NavigationState: Equatable {
+    var canGoBack = false
+    var canGoForward = false
+    var isLoading = false
+    var hasPage = false
+}
+
+/// 戻る・進む・再読み込み（読み込み中は中止）のボタンの組
+@MainActor
+final class NavigationButtons: NSStackView {
+    let back = IconButton("arrow.left", "戻る（⌘[）")
+    let forward = IconButton("arrow.right", "進む（⌘]）")
+    let reload = IconButton("arrow.clockwise", "再読み込み（⌘R）")
+    var onBack: (() -> Void)?
+    var onForward: (() -> Void)?
+    var onReload: (() -> Void)?
+    var onStop: (() -> Void)?
+    private var isLoading = false
+
+    init() {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 2
+        translatesAutoresizingMaskIntoConstraints = false
+        for button in [back, forward, reload] { addArrangedSubview(button) }
+        back.onClick = { [weak self] in self?.onBack?() }
+        forward.onClick = { [weak self] in self?.onForward?() }
+        reload.onClick = { [weak self] in
+            guard let self else { return }
+            if self.isLoading { self.onStop?() } else { self.onReload?() }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ state: NavigationState) {
+        back.isEnabled = state.canGoBack
+        forward.isEnabled = state.canGoForward
+        reload.isEnabled = state.hasPage
+        isLoading = state.isLoading
+        reload.symbol = state.isLoading ? "xmark" : "arrow.clockwise"
+        reload.toolTip = state.isLoading ? "読み込みを中止（⌘.）" : "再読み込み（⌘R）"
+    }
+
+    func redraw() {
+        for button in [back, forward, reload] { button.needsDisplay = true }
+    }
+}
+
+/// サイドバーの最上段（Arc と同じ）：信号機のボタン、サイドバーの切り替え、戻る・進む・再読み込み。
+/// 空いている所をつかむとウィンドウを動かせる
+@MainActor
+final class SidebarHeader: NSView {
+    let toggle = IconButton("sidebar.left", "サイドバーを隠す（⌘S）")
+    let navigation = NavigationButtons()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        addSubview(toggle)
+        addSubview(navigation)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Theme.headerHeight),
+            // 信号機（窓の左から 12〜72pt）の右
+            toggle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 76),
+            toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            navigation.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.sidebarInset),
+            navigation.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    func redraw() {
+        toggle.needsDisplay = true
+        navigation.redraw()
+    }
+}
+
+/// URL バー（10.2）。2 つの出し方がある：
+/// - hover：ふだんは隠し、ポインタを Web 表示の上端に寄せたときだけ、ページの上に浮かせて出す（Roa と同じ）
+/// - toolbar：Web 表示の上の地に、薄いバーとして常に出す（Arc と同じ）
+/// どちらも、真ん中に URL（登録可能なドメインを濃く）とリンクのコピー、サイドバーを隠しているときは左に操作のボタンを置く
+@MainActor
+final class URLBar: NSView {
+    let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）")
+    let navigation = NavigationButtons()
+    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 26)
+    private let urlField = URLLabel()
+    private let left = NSStackView()
+    private let center = NSStackView()
+    private var leftLeading: NSLayoutConstraint!
+    private(set) var mode: URLBarMode = .hover
+
+    var onEditURL: (() -> Void)? {
+        get { urlField.onClick }
+        set { urlField.onClick = newValue }
+    }
+    var onCopy: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        left.orientation = .horizontal
+        left.spacing = 2
+        left.translatesAutoresizingMaskIntoConstraints = false
+        left.addArrangedSubview(toggle)
+        left.addArrangedSubview(navigation)
+        center.orientation = .horizontal
+        center.spacing = 2
+        center.translatesAutoresizingMaskIntoConstraints = false
+        center.addArrangedSubview(copy)
+        center.addArrangedSubview(urlField)
+        addSubview(left)
+        addSubview(center)
+        leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
+        NSLayoutConstraint.activate([
+            leftLeading,
+            left.centerYAnchor.constraint(equalTo: centerYAnchor),
+            center.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
+            center.centerYAnchor.constraint(equalTo: centerYAnchor),
+            center.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 8),
+            center.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+        ])
+        copy.onClick = { [weak self] in self?.onCopy?() }
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = NSSize(width: 0, height: -6)
+        self.shadow = shadow
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { mode == .toolbar }
+
+    /// `showsControls`：サイドバーを隠しているとき、左にサイドバーと移動のボタンを出す。
+    /// `leading`：toolbar で信号機を避けるための左の余白
+    func configure(mode: URLBarMode, showsControls: Bool, leading: CGFloat) {
+        self.mode = mode
+        left.isHidden = !showsControls
+        leftLeading.constant = leading
+        render()
+    }
+
+    func show(_ url: URL?) {
+        urlField.url = url
+        copy.isEnabled = url != nil
+    }
+
+    func render() {
+        let colors = Theme.colors
+        appearance = colors.appearance
+        switch mode {
+        case .hover:
+            // 地と同じ色の板を浮かせる
+            layer?.backgroundColor = colors.solid.cgColor
+            layer?.cornerRadius = 12
+            layer?.cornerCurve = .continuous
+            layer?.borderWidth = 0.5
+            layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor
+            shadow?.shadowColor = NSColor.black.withAlphaComponent(0.22)
+        case .toolbar:
+            layer?.backgroundColor = nil
+            layer?.cornerRadius = 0
+            layer?.borderWidth = 0
+            shadow?.shadowColor = .clear
+        }
+        urlField.needsDisplay = true
+        toggle.needsDisplay = true
+        copy.needsDisplay = true
+        navigation.redraw()
+    }
+}
+
+/// URL の文字。押すとコマンドバーで URL を編集する（⌘L と同じ）
+@MainActor
+private final class URLLabel: HoverView {
+    var onClick: (() -> Void)?
+    var url: URL? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "URL を編集（⌘L）"
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private var text: NSAttributedString { URLText.attributed(url, size: 12.5) }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil(text.size().width) + 16, height: 26)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovered {
+            Theme.colors.hover.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
+        }
+        let text = text
+        let size = text.size()
+        text.draw(with: NSRect(x: 8, y: (bounds.height - size.height) / 2, width: bounds.width - 16, height: size.height),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
+/// URL の見せ方（10.2、N-04）。登録可能なドメインを濃く、その前のサブドメインとパスを薄く出す。
+/// `https://` は省き、`http://` は警告の印をつけて残す。国際化ドメイン名は Punycode のまま
+@MainActor
+enum URLText {
+    static func attributed(_ url: URL?, size: CGFloat) -> NSAttributedString {
+        let colors = Theme.colors
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
+        guard let url, let host = url.host(percentEncoded: true), !host.isEmpty else {
+            return NSAttributedString(string: url?.absoluteString ?? "検索するか URL を入力", attributes: base)
+        }
+        let text = NSMutableAttributedString()
+        if url.scheme == "http" {
+            let warning = NSTextAttachment()
+            warning.image = Theme.symbol("exclamationmark.triangle.fill", size: size - 2, weight: .regular)?.tinted(.systemOrange)
+            text.append(NSAttributedString(attachment: warning))
+            text.append(NSAttributedString(string: " http://", attributes: base))
+        } else if url.scheme != "https" {
+            text.append(NSAttributedString(string: (url.scheme ?? "") + "://", attributes: base))
+        }
+        let registrable = PublicSuffixList.shared.registrableDomain(of: host) ?? host
+        let prefix = host.hasSuffix(registrable) ? String(host.dropLast(registrable.count)) : ""
+        text.append(NSAttributedString(string: prefix, attributes: base))
+        var strong = base
+        strong[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+        strong[.foregroundColor] = colors.fg
+        text.append(NSAttributedString(string: registrable, attributes: strong))
+        var rest = url.path(percentEncoded: false)
+        if rest == "/" { rest = "" }
+        if let query = url.query(percentEncoded: true) { rest += "?" + query }
+        if !rest.isEmpty {
+            var dim = base
+            dim[.foregroundColor] = colors.fg3
+            text.append(NSAttributedString(string: rest, attributes: dim))
+        }
+        return text
+    }
+
+    /// トースト用：ドメインだけ
+    static func domain(_ url: URL?, size: CGFloat) -> NSAttributedString {
+        guard let host = url?.host(percentEncoded: true), !host.isEmpty else { return NSAttributedString() }
+        let registrable = PublicSuffixList.shared.registrableDomain(of: host) ?? host
+        let prefix = host.hasSuffix(registrable) ? String(host.dropLast(registrable.count)) : ""
+        let text = NSMutableAttributedString(string: prefix, attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor])
+        text.append(NSAttributedString(string: registrable, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: NSColor.labelColor]))
+        return text
+    }
+}
+
+extension NSLayoutConstraint {
+    func withPriority(_ priority: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
+        self.priority = priority
+        return self
+    }
+}
