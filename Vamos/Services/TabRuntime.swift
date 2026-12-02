@@ -115,7 +115,8 @@ final class TabRuntime: NSObject {
     private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
-        let store = WKWebsiteDataStore(forIdentifier: identifier)
+        // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
+        let store = StateStore.isUITest ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
         dataStores[profileID] = store
         return store
     }
