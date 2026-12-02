@@ -4,14 +4,20 @@
     {
       "discarded" : 4347,
       "name" : "easylist",
-      "rules" : 75442,
-      "version" : "202612021829"
+      "rules" : 75493,
+      "version" : "202612022221"
     },
     {
       "discarded" : 89,
       "name" : "easyprivacy",
       "rules" : 56840,
-      "version" : "202612021829"
+      "version" : "202612022221"
+    },
+    {
+      "discarded" : 1981,
+      "name" : "adguard-japanese",
+      "rules" : 10429,
+      "version" : "2.0.78.91"
     }
   ]
 }

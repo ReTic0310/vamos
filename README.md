@@ -44,18 +44,18 @@ xcodebuild -project Vamos.xcodeproj -scheme VamosUnit -destination 'platform=mac
 
 ```sh
 tools/update-psl.sh        # Public Suffix List（URL バーの登録可能なドメイン、パスキーの rpID）
-tools/update-blocker.sh    # 広告ブロックのリスト（EasyList・EasyPrivacy を WebKit の規則に変える）
+tools/update-blocker.sh    # 広告ブロックのリスト（EasyList・EasyPrivacy・AdGuard 日本語フィルタを WebKit の規則に変える）
 ```
 
 どちらも取り直したあとにアプリをビルドし直す。広告ブロックでサイトが壊れたときは、`-VamosUITest` で起動し、コンテナの `tmp/VamosBlockerOverride/` に規則の一部（`blocker-manifest.json` と JSON）を置いて、どの規則が原因かを絞り込める。広告ブロックは、リストの版が変わったときだけアプリが初回の起動でコンパイルし直す（それぞれ約 1.5 秒、裏で行う）。
 
-`Vamos/Resources/Blocker/` の規則は [EasyList](https://easylist.to/)（EasyList・EasyPrivacy、The EasyList authors）から変換したもの。EasyList は GPLv3 と CC BY-SA 3.0 の二重ライセンスで、変換したものも同じ条件に従う。
+`Vamos/Resources/Blocker/` の規則は [EasyList](https://easylist.to/)（EasyList・EasyPrivacy、The EasyList authors）から変換したもの。EasyList は GPLv3 と CC BY-SA 3.0 の二重ライセンスで、変換したものも同じ条件に従う。 `adguard-japanese.json` は [AdGuard 日本語フィルタ](https://github.com/AdguardTeam/AdguardFilters)（AdGuard、GPLv3）から変換したもの。
 
 ## 状況
 
 v0.1（F-01〜F-09）と、v0.2 の大半（前倒し）ができている。課題の一覧は [docs/ISSUES.md](docs/ISSUES.md)。
 
-- できている：状態の保存と復元（13 章）、ページ表示の基本（F-01）、サイドバー（F-02）、Space とプロファイル（F-03）、コマンドバー（F-04：候補・サイト内検索・検索候補・履歴・インライン補完）、Arc からの取り込み（F-06）、パスキー（F-07：アプリ内の認証器、Secure Enclave）、パスワードの自動入力（F-08）、Chrome で開く（F-09）、タブの自動アンロード（F-11、前倒し）、自動アーカイブと ⌘⇧T（F-12）、履歴（F-13）、ダウンロード（F-16）、ページ内検索（F-17）、カメラとマイクの権限（F-15、前倒し）、広告ブロック（F-18、前倒し。EasyList・EasyPrivacy、サイトごとに切れる）、既定のブラウザ（F-19、前倒し）、リンクの行き先の表示、設定ウィンドウ
+- できている：状態の保存と復元（13 章）、ページ表示の基本（F-01）、サイドバー（F-02）、Space とプロファイル（F-03）、コマンドバー（F-04：候補・サイト内検索・検索候補・履歴・インライン補完）、Arc からの取り込み（F-06）、パスキー（F-07：アプリ内の認証器、Secure Enclave）、パスワードの自動入力（F-08）、Chrome で開く（F-09）、タブの自動アンロード（F-11、前倒し）、自動アーカイブと ⌘⇧T（F-12）、履歴（F-13）、ダウンロード（F-16）、ページ内検索（F-17）、カメラとマイクの権限（F-15、前倒し）、広告ブロック（F-18、前倒し。EasyList・EasyPrivacy・AdGuard 日本語フィルタ、YouTube の動画広告、サイトごとに切れる）、既定のブラウザ（F-19、前倒し）、リンクの行き先の表示、設定ウィンドウ
 - 見た目：Arc に合わせたテーマ（Space の色のグラデーションと粒子）、サイドバー最上段の操作ボタン、URL バーの 2 方式（隠す／常に表示、⌘⇧S）、細いスクロールバー、無地の板（コマンドバー・確認・吹き出し・トースト）
 - 利用者の確認待ち：Touch ID を通したパスキーの登録とログイン（webauthn.io、GitHub、Google）、2 つのプロファイルでの同時ログイン、実際のカメラ・マイクでのビデオ会議（初回に macOS の許可が出る）、UI テストの実行（自動操作モードの許可が要る）
 - まだ：通知（F-14）、分割（F-20）、翻訳（F-21）、位置情報（F-22）

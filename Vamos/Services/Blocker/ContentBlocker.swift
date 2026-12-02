@@ -90,6 +90,11 @@ final class ContentBlocker {
         } else {
             controller.removeAllContentRuleLists()
         }
+        // 規則で消せない広告のスクリプトも一緒に付け外す。1 つずつは外せないので、ほかのスクリプトを付け直す
+        let others = controller.userScripts.filter { !AdScriptlets.isOurs($0) }
+        controller.removeAllUserScripts()
+        others.forEach(controller.addUserScript)
+        if want { AdScriptlets.userScripts.forEach(controller.addUserScript) }
         applied.setObject(NSNumber(value: want), forKey: controller)
     }
 

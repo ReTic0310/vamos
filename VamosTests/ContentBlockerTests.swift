@@ -173,6 +173,20 @@ struct ContentBlockerTests {
         #expect(events.filter { $0 == .blockerExceptionsChanged }.count == 4)
     }
 
+    /// 規則で消せない広告のスクリプトは、規則と一緒に付け外し、ほかのスクリプトは残す
+    @Test func 広告のスクリプトも付け外す() async {
+        let blocker = ContentBlocker()
+        await blocker.load()
+        let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(source: "/* other */", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        blocker.apply(to: controller, enabled: true)
+        #expect(controller.userScripts.filter(AdScriptlets.isOurs).count == AdScriptlets.userScripts.count)
+        #expect(controller.userScripts.contains { $0.source == "/* other */" })
+        blocker.apply(to: controller, enabled: false)
+        #expect(!controller.userScripts.contains(where: AdScriptlets.isOurs))
+        #expect(controller.userScripts.contains { $0.source == "/* other */" })
+    }
+
     /// 同梱したリストを WebKit が受け付けること（1 つでも受け付けない規則があるとリスト全体が使えない）
     @Test func 同梱したリストはコンパイルできる() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosRuleTest-\(UUID().uuidString)")
@@ -186,7 +200,7 @@ struct ContentBlockerTests {
         let manifest = try #require(blocker.manifest)
         #expect(ready)
         #expect(blocker.ruleLists.count == manifest.lists.count)
-        #expect(manifest.lists.map(\.name) == ["easylist", "easyprivacy"])
+        #expect(manifest.lists.map(\.name) == ["easylist", "easyprivacy", "adguard-japanese"])
         // 2 回目は保存から読む（コンパイルし直さない）
         let ids = Set(await store.availableIdentifiers() ?? [])
         #expect(ids == Set(manifest.lists.map { ContentBlocker.identifier($0, converter: manifest.converter) }))
