@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: StateStore?
     private var browser: Browser?
     private var runtime: TabRuntime?
+    private var favicons: FaviconStore?
     private var windowController: MainWindowController?
 
     static func main() {
@@ -26,7 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let loaded = store.load()
         let browser = Browser(state: loaded.state)
         let runtime = TabRuntime(browser: browser, directory: store.directory)
-        let windowController = MainWindowController(browser: browser, runtime: runtime)
+        let favicons = FaviconStore(directory: store.directory)
+        let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons)
+        runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
+        runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
+        favicons.onUpdate = { [weak windowController] in windowController?.render() }
 
         browser.persist = { [weak store] in store?.scheduleSave($0) }
         browser.onEvent = { [weak runtime, weak windowController] event in
@@ -44,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.store = store
         self.browser = browser
         self.runtime = runtime
+        self.favicons = favicons
         self.windowController = windowController
         windowController.showWindow(nil)
         NSApp.activate()

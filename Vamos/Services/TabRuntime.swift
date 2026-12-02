@@ -14,6 +14,10 @@ final class TabRuntime: NSObject {
     /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
     private var lastCrash: [UUID: Date] = [:]
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
+    /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
+    var onPageFinish: ((WKWebView) -> Void)?
+    /// ページが全画面に入った・出た
+    var onFullscreenChange: ((UUID, Bool) -> Void)?
 
     /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     init(browser: Browser, directory: URL) {
@@ -46,6 +50,10 @@ final class TabRuntime: NSObject {
 
     func webView(for id: UUID) -> VamosWebView? {
         views[id]?.webView
+    }
+
+    func isFullscreen(_ id: UUID?) -> Bool {
+        id.flatMap { views[$0]?.webView.fullscreenState } == .inFullscreen
     }
 
     func preload(_ id: UUID) {
@@ -84,6 +92,11 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated {
                     guard let self, !webView.isLoading, let url = webView.url else { return }
                     self.browser.pageCommitted(id, url: url)
+                }
+            },
+            webView.observe(\.fullscreenState, options: [.new]) { [weak self] webView, _ in
+                MainActor.assumeIsolated {
+                    self?.onFullscreenChange?(id, webView.fullscreenState == .inFullscreen)
                 }
             },
             webView.observe(\.themeColor, options: [.new]) { webView, _ in
@@ -220,6 +233,10 @@ extension TabRuntime: WKNavigationDelegate {
         guard let id = tabID(of: webView), let url = webView.url else { return }
         tabView(of: webView)?.hideError()
         browser.pageCommitted(id, url: url)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onPageFinish?(webView)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {

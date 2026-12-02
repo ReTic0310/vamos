@@ -1,0 +1,211 @@
+import Foundation
+
+/// コマンドバーの候補（9.3）。画面から切り離して、並びと上限をテストできるようにする
+struct Suggestion: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        /// その URL を開く
+        case open(URL)
+        /// 既定の検索エンジンで検索する
+        case search(String)
+        /// Tab でサイト内検索に入る
+        case enterSite(SiteSearch)
+        /// サイト内検索の結果を開く
+        case siteSearch(SiteSearch, String)
+        /// 開いているタブへ切り替える
+        case switchTab(UUID)
+        /// お気に入り・ピン留めを表示する
+        case showItem(UUID)
+        /// メニューの操作を実行する（`CommandBarModel.Action.id`）
+        case action(String)
+        /// 検索候補で検索する
+        case suggestion(String)
+    }
+
+    var kind: Kind
+    var title: String
+    /// 「題名 — 短くした URL」の URL の側
+    var detail: String?
+    /// ファビコンを出す先
+    var url: URL?
+
+    var isSearchLike: Bool {
+        switch kind {
+        case .search, .suggestion, .siteSearch, .enterSite: true
+        default: false
+        }
+    }
+
+    var isOpenTab: Bool {
+        if case .switchTab = kind { true } else { false }
+    }
+}
+
+/// サイト内検索の対象（付録 B）
+struct SiteSearch: Equatable, Sendable {
+    var name: String
+    var aliases: [String]
+    var template: String
+
+    func url(for query: String) -> URL? {
+        URL(string: template.replacingOccurrences(of: "%s", with: CommandInput.encode(query)))
+    }
+
+    static let all: [SiteSearch] = [
+        .init(name: "YouTube", aliases: ["youtube", "yt", "ユーチューブ"], template: "https://www.youtube.com/results?search_query=%s"),
+        .init(name: "Google", aliases: ["google", "ぐーぐる"], template: "https://www.google.com/search?q=%s"),
+        .init(name: "Google 画像", aliases: ["images", "画像"], template: "https://www.google.com/search?tbm=isch&q=%s"),
+        .init(name: "Google マップ", aliases: ["maps", "地図", "マップ"], template: "https://www.google.com/maps/search/%s"),
+        .init(name: "Gmail", aliases: ["gmail", "mail", "メール"], template: "https://mail.google.com/mail/u/0/#search/%s"),
+        .init(name: "Google ドライブ", aliases: ["drive", "ドライブ"], template: "https://drive.google.com/drive/search?q=%s"),
+        .init(name: "Wikipedia", aliases: ["wikipedia", "wiki", "ウィキペディア"], template: "https://ja.wikipedia.org/w/index.php?search=%s"),
+        .init(name: "GitHub", aliases: ["github", "gh"], template: "https://github.com/search?q=%s"),
+        .init(name: "Amazon", aliases: ["amazon", "アマゾン"], template: "https://www.amazon.co.jp/s?k=%s"),
+        .init(name: "X", aliases: ["x", "twitter", "ツイッター"], template: "https://x.com/search?q=%s"),
+        .init(name: "Reddit", aliases: ["reddit"], template: "https://www.reddit.com/search/?q=%s"),
+        .init(name: "ChatGPT", aliases: ["chatgpt", "gpt"], template: "https://chatgpt.com/?q=%s"),
+        .init(name: "Claude", aliases: ["claude"], template: "https://claude.ai/new?q=%s"),
+        .init(name: "Perplexity", aliases: ["perplexity", "pplx"], template: "https://www.perplexity.ai/search?q=%s"),
+        .init(name: "Stack Overflow", aliases: ["stackoverflow", "so"], template: "https://stackoverflow.com/search?q=%s"),
+        .init(name: "MDN", aliases: ["mdn"], template: "https://developer.mozilla.org/ja/search?q=%s"),
+        .init(name: "npm", aliases: ["npm"], template: "https://www.npmjs.com/search?q=%s"),
+        .init(name: "Qiita", aliases: ["qiita"], template: "https://qiita.com/search?q=%s"),
+        .init(name: "Zenn", aliases: ["zenn"], template: "https://zenn.dev/search?q=%s"),
+        .init(name: "DeepL", aliases: ["deepl", "翻訳"], template: "https://www.deepl.com/translator#auto/ja/%s"),
+        .init(name: "Spotify", aliases: ["spotify"], template: "https://open.spotify.com/search/%s"),
+    ]
+
+    /// 略称との完全一致、または 2 文字以上での名前・略称の前方一致（1 文字の略称は完全一致のときだけ）。
+    /// 名前が重なるときは表の上にあるもの
+    static func match(_ input: String) -> SiteSearch? {
+        let query = input.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return nil }
+        if let exact = all.first(where: { $0.aliases.contains(query) }) { return exact }
+        guard query.count >= 2 else { return nil }
+        return all.first { site in
+            site.name.lowercased().hasPrefix(query) || site.aliases.contains { $0.count >= 2 && $0.hasPrefix(query) }
+        }
+    }
+}
+
+enum CommandBarModel {
+    static let maxRows = 5
+
+    /// メニューの操作（6.5 のとおり、定義はメインメニューにだけある）
+    struct Action: Equatable, Sendable {
+        var id: String
+        var title: String
+    }
+
+    /// 候補を集める材料
+    struct Context {
+        var state: BrowserState
+        var spaceID: UUID
+        var selectedTabID: UUID?
+        var actions: [Action]
+        /// 届いた検索候補（入力に対するもの）
+        var suggestions: [String] = []
+    }
+
+    // MARK: 入力が空のとき
+
+    /// 今の Space で最近使ったタブを新しい順に
+    static func recent(_ context: Context) -> [Suggestion] {
+        guard let space = context.state.space(context.spaceID) else { return [] }
+        let reachable = context.state.reachableTabIDs(in: space)
+        let tabs = reachable.compactMap { context.state.tab($0) }
+            .filter { $0.id != context.selectedTabID }
+            .sorted { $0.lastActiveAt > $1.lastActiveAt }
+        return tabs.prefix(maxRows).map { tab in
+            let isTab = space.tabs.contains { $0.id == tab.id }
+            return Suggestion(kind: isTab ? .switchTab(tab.id) : .showItem(tab.id), title: tab.customTitle ?? tab.title, detail: shortURL(tab.url), url: tab.url)
+        }
+    }
+
+    // MARK: 入力があるとき
+
+    static func suggestions(for raw: String, _ context: Context) -> [Suggestion] {
+        let input = raw.trimmingCharacters(in: .whitespaces)
+        guard !input.isEmpty, let space = context.state.space(context.spaceID) else { return recent(context) }
+        let engine = context.state.settings.searchEngine
+        var rows: [Suggestion] = []
+
+        // 1. URL として解釈できる入力
+        if let url = CommandInput.url(for: input, engine: engine), !isSearch(url, engine: engine) {
+            rows.append(Suggestion(kind: .open(url), title: input, detail: nil, url: url))
+        }
+        // 2. 入力そのものの検索
+        rows.append(Suggestion(kind: .search(input), title: input, detail: "\(engine.name) で検索", url: nil))
+        // 3. サイト内検索
+        if let site = SiteSearch.match(input) {
+            rows.append(Suggestion(kind: .enterSite(site), title: "\(site.name) で検索", detail: "Tab", url: URL(string: site.template.replacingOccurrences(of: "%s", with: ""))))
+        }
+        let words = input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        func matches(_ title: String, _ url: URL?) -> Bool {
+            let haystack = (title + " " + (url?.absoluteString ?? "")).lowercased()
+            return words.allSatisfy { haystack.contains($0) }
+        }
+        // 4. 今の Space で開いているタブ
+        rows += space.tabs.filter { matches($0.customTitle ?? $0.title, $0.url) }.prefix(4).map {
+            Suggestion(kind: .switchTab($0.id), title: $0.customTitle ?? $0.title, detail: shortURL($0.url), url: $0.url)
+        }
+        // 5. 今の Space のピン留めと、今のプロファイルのお気に入り
+        let saved = space.pinned.flatMap(\.allTabs) + (context.state.profile(space.profileID)?.favorites ?? [])
+        rows += saved.filter { matches($0.customTitle ?? $0.title, $0.savedURL ?? $0.url) }.prefix(3).map {
+            Suggestion(kind: .showItem($0.id), title: $0.customTitle ?? $0.title, detail: shortURL($0.savedURL ?? $0.url), url: $0.savedURL ?? $0.url)
+        }
+        // 6. 操作
+        rows += context.actions.filter { matches($0.title, nil) }.prefix(3).map {
+            Suggestion(kind: .action($0.id), title: $0.title, detail: nil, url: nil)
+        }
+        // 9. 検索候補（入力と同じ語は除く）
+        rows += context.suggestions.filter { $0.lowercased() != input.lowercased() }.prefix(4).map {
+            Suggestion(kind: .suggestion($0), title: $0, detail: nil, url: nil)
+        }
+        return Array(dedupe(rows).prefix(maxRows))
+    }
+
+    /// サイト内検索のモード中：入力とその検索候補だけ。どれもそのサイトの検索結果を開く
+    static func siteSuggestions(_ site: SiteSearch, _ raw: String, suggestions: [String]) -> [Suggestion] {
+        let input = raw.trimmingCharacters(in: .whitespaces)
+        guard !input.isEmpty else { return [] }
+        let words = [input] + suggestions.filter { $0.lowercased() != input.lowercased() }.prefix(4)
+        return words.prefix(maxRows).map { Suggestion(kind: .siteSearch(site, $0), title: $0, detail: nil, url: nil) }
+    }
+
+    /// 同じ URL は先に出たものだけを残す
+    private static func dedupe(_ rows: [Suggestion]) -> [Suggestion] {
+        var seen = Set<String>()
+        return rows.filter { row in
+            guard let url = row.url, !row.isSearchLike else { return true }
+            return seen.insert(url.absoluteString).inserted
+        }
+    }
+
+    private static func isSearch(_ url: URL, engine: SearchEngine) -> Bool {
+        url.absoluteString.hasPrefix(engine.searchTemplate.replacingOccurrences(of: "%s", with: ""))
+    }
+
+    /// `https://` と `www.` を除き、40 文字を超えるものは中ほどを「…」で省く
+    static func shortURL(_ url: URL) -> String {
+        var text = url.absoluteString
+        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
+        if text.hasPrefix("www.") { text.removeFirst(4) }
+        if text.hasSuffix("/") { text.removeLast() }
+        guard text.count > 40 else { return text }
+        return String(text.prefix(24)) + "…" + String(text.suffix(15))
+    }
+
+    /// 検索候補の取得先（9.3）
+    static func suggestURL(for input: String, engine: SearchEngine) -> URL? {
+        let q = CommandInput.encode(input)
+        return engine == .duckDuckGo
+            ? URL(string: "https://duckduckgo.com/ac/?type=list&q=\(q)")
+            : URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&hl=ja&q=\(q)")
+    }
+
+    /// 応答は JSON の配列で、2 番目の要素が候補の文字列の配列
+    static func parseSuggestions(_ data: Data) -> [String] {
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any], array.count > 1 else { return [] }
+        return (array[1] as? [String]) ?? []
+    }
+}

@@ -48,6 +48,11 @@ enum MainMenu {
         menu.addItem(item("タブを閉じる", "closeTab:", "w"))                                 // F-02
         menu.addItem(item("閉じたタブを復元", "reopenClosedTab:", "t", [.command, .shift]))     // F-12
         menu.addItem(item("ピン留めを切り替え", "togglePin:", "d"))                           // F-02
+        menu.addItem(item("新しいフォルダ", "newFolder:"))
+        menu.addItem(.separator())
+        menu.addItem(item("新しい Space…", "newSpace:"))                                    // F-03
+        menu.addItem(item("Space を編集…", "editSpace:"))
+        menu.addItem(item("Space を削除…", "deleteSpace:"))
         menu.addItem(.separator())
         menu.addItem(item("Chrome で開く", "openInChrome:", "o", [.command, .option]))       // F-09
         menu.addItem(item("Arc から取り込む…", "importFromArc:"))                            // F-06
