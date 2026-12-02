@@ -84,6 +84,12 @@ struct ProfileSettingsView: View {
             if let id = model.selectedProfileID, let profile = model.state.profile(id) {
                 Section("「\(profile.name)」のデータ") {
                     LabeledContent {
+                        Button("消す…") { model.clearHistory() }
+                    } label: {
+                        Text("履歴")
+                        Text("コマンドバーの候補に出る、見たページの記録")
+                    }
+                    LabeledContent {
                         Button("すべて消す…") { model.clearSiteData() }
                     } label: {
                         Text("サイトのデータ")

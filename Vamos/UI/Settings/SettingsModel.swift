@@ -13,11 +13,13 @@ final class SettingsModel {
 
     @ObservationIgnored private let browser: Browser
     @ObservationIgnored private let runtime: TabRuntime
+    @ObservationIgnored private let history: HistoryStore?
     @ObservationIgnored let dataDirectory: URL
 
-    init(browser: Browser, runtime: TabRuntime, dataDirectory: URL) {
+    init(browser: Browser, runtime: TabRuntime, history: HistoryStore?, dataDirectory: URL) {
         self.browser = browser
         self.runtime = runtime
+        self.history = history
         self.dataDirectory = dataDirectory
         self.state = browser.state
         self.selectedProfileID = browser.state.profiles.first?.id
@@ -110,6 +112,19 @@ final class SettingsModel {
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await runtime.removeAllWebsiteData(profileID: id) }
+    }
+
+    /// 選んだプロファイルの履歴を消す
+    func clearHistory() {
+        guard let id = selectedProfileID, let profile = state.profile(id) else { return }
+        let alert = NSAlert()
+        alert.messageText = "「\(profile.name)」の履歴を消しますか？"
+        alert.informativeText = "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。元には戻せません。"
+        alert.addButton(withTitle: "消す")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        history?.clear(profileID: id)
     }
 
     // MARK: ショートカット

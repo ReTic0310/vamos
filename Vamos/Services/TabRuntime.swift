@@ -16,6 +16,14 @@ final class TabRuntime: NSObject {
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
     /// ダウンロード（9.11）
     let downloads = DownloadManager()
+    /// 一番上の枠でページが確定した（履歴に記録する。重みは 9.3）
+    var onCommit: ((UUID, URL, Double) -> Void)?
+    /// ページの題名が変わった（履歴の題名を更新する）
+    var onTitleChange: ((UUID, URL, String) -> Void)?
+    /// 次に確定するページの重み。コマンドバーから開いたときは先に「入力」の重みを置く
+    private var pendingWeight: [UUID: Double] = [:]
+    /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
+    private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
     var onPageFinish: ((WKWebView) -> Void)?
     /// ページが全画面に入った・出た
@@ -89,6 +97,11 @@ final class TabRuntime: NSObject {
         _ = view(for: id)
     }
 
+    /// コマンドバーから開いた（次に確定するページに、入力の重みを付ける）
+    func markTyped(_ id: UUID) {
+        pendingWeight[id] = HistoryWeight.typed
+    }
+
     func load(_ url: URL, in id: UUID) {
         guard let view = view(for: id) else { return }
         view.hideError()
@@ -114,6 +127,7 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated {
                     guard let self, let title = webView.title else { return }
                     self.browser.pageTitleChanged(id, title: title)
+                    if let url = webView.url { self.onTitleChange?(id, url, title) }
                 }
             },
             // 同じ文書の中の移動（pushState など）は didCommit が来ないので、読み込み中でないときの URL の変化で拾う
@@ -121,6 +135,7 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated {
                     guard let self, !webView.isLoading, let url = webView.url else { return }
                     self.browser.pageCommitted(id, url: url)
+                    self.recordVisit(id, url, weight: HistoryWeight.link)
                 }
             },
             webView.observe(\.fullscreenState, options: [.new]) { [weak self] webView, _ in
@@ -159,6 +174,8 @@ final class TabRuntime: NSObject {
             guard let view = views.removeValue(forKey: id) else { continue }
             observations[id] = nil
             lastCrash[id] = nil
+            pendingWeight[id] = nil
+            lastRecorded[id] = nil
             view.dismissPrompts()
             view.webView.stopLoading()
             view.removeFromSuperview()
@@ -203,6 +220,16 @@ final class TabRuntime: NSObject {
     }
 
     // MARK: - 部品
+
+    /// 同じ URL（# より後だけの違いを含む）は続けて記録しない
+    private func recordVisit(_ id: UUID, _ url: URL, weight: Double) {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        let key = components?.string ?? url.absoluteString
+        guard lastRecorded[id] != key else { return }
+        lastRecorded[id] = key
+        onCommit?(id, url, weight)
+    }
 
     private func isDisplayed(_ id: UUID) -> Bool {
         browser.selectedTabID == id
@@ -261,6 +288,14 @@ extension TabRuntime: WKNavigationDelegate {
             browser.openTab(url: url, origin: .page(opener: id), select: false)
             return .cancel
         }
+        // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
+        if isMainFrame {
+            switch action.navigationType {
+            case .linkActivated, .formSubmitted, .formResubmitted: pendingWeight[id] = HistoryWeight.link
+            case .reload, .backForward: pendingWeight[id] = HistoryWeight.minor
+            default: if pendingWeight[id] == nil { pendingWeight[id] = HistoryWeight.minor }
+            }
+        }
         return .allow
     }
 
@@ -292,6 +327,8 @@ extension TabRuntime: WKNavigationDelegate {
         guard let id = tabID(of: webView), let url = webView.url else { return }
         tabView(of: webView)?.hideError()
         browser.pageCommitted(id, url: url)
+        lastRecorded[id] = nil
+        recordVisit(id, url, weight: pendingWeight.removeValue(forKey: id) ?? HistoryWeight.minor)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

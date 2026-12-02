@@ -9,6 +9,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private let browser: Browser
     private let runtime: TabRuntime
     private let favicons: FaviconStore
+    private let history: HistoryStore
     private let root = RootView()
     private let background = ThemeBackgroundView()
     private let sidebar: SidebarView
@@ -45,10 +46,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 今の配置（変わったときだけ並べ直す）
     private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool)?
 
-    init(browser: Browser, runtime: TabRuntime, favicons: FaviconStore) {
+    init(browser: Browser, runtime: TabRuntime, favicons: FaviconStore, history: HistoryStore) {
         self.browser = browser
         self.runtime = runtime
         self.favicons = favicons
+        self.history = history
         self.sidebar = SidebarView(browser: browser, favicons: favicons)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -369,7 +371,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func showCommandBar(_ mode: CommandBarView.Mode) {
         commandBar?.close()
-        let bar = CommandBarView(browser: browser, favicons: favicons, mode: mode)
+        let bar = CommandBarView(browser: browser, favicons: favicons, history: history.all(profileID: browser.activeSpace.profileID), mode: mode)
+        bar.onOpen = { [weak runtime] id in runtime?.markTyped(id) }
         bar.sidebarInset = browser.state.settings.sidebarPinned ? sidebarWidth.constant : 0
         hideURLBar()
         bar.frame = root.bounds

@@ -35,15 +35,25 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private var fetched: [String] = []
     private var actions: [CommandBarModel.Action] = []
     private var menuItems: [String: NSMenuItem] = [:]
+    /// 今のプロファイルの履歴（開いた時点の写し）
+    private let history: [HistoryEntry]
+    /// インライン補完で足した続き（選択状態）と、そのホスト名
+    private var completionSuffix = ""
+    private var completionHost: String?
+    /// 削除の直後は補完しない
+    private var suppressCompletion = false
     var onClose: (() -> Void)?
+    /// URL を開いた（そのタブ）。履歴の重みに使う
+    var onOpen: ((UUID) -> Void)?
 
     private static let maxWidth: CGFloat = 766
     private static let inputHeight: CGFloat = 64
     private static let rowHeight: CGFloat = 50
 
-    init(browser: Browser, favicons: FaviconStore, mode: Mode) {
+    init(browser: Browser, favicons: FaviconStore, history: [HistoryEntry] = [], mode: Mode) {
         self.browser = browser
         self.favicons = favicons
+        self.history = history
         self.mode = mode
         super.init(frame: .zero)
         collectActions()
@@ -213,13 +223,17 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         field.currentEditor()?.selectAll(nil)
     }
 
-    private var input: String { field.stringValue }
+    /// 利用者が打った文字（インライン補完で足した続きを除く）
+    private var input: String {
+        completionSuffix.isEmpty ? field.stringValue : String(field.stringValue.dropLast(completionSuffix.count))
+    }
 
     private func update() {
         if let site {
             rows = CommandBarModel.siteSuggestions(site, input, suggestions: fetched)
         } else {
-            let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID, actions: actions, suggestions: fetched)
+            let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID,
+                                                  actions: actions, suggestions: fetched, history: history, inlineHost: completionHost)
             if case .currentTab = mode, input == browser.selectedTab?.url.absoluteString {
                 rows = []
             } else {
@@ -277,8 +291,12 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        // 変換中は候補を更新しない
+        // 変換中は候補の更新とインライン補完を行わない
         guard !isComposing else { return }
+        completionSuffix = ""
+        completionHost = nil
+        if !suppressCompletion, site == nil { applyCompletion() }
+        suppressCompletion = false
         selected = 0
         fetched = []
         update()
@@ -290,9 +308,42 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// 入力がホスト名の先頭に一致する履歴があれば、続きを選択状態で足す（9.3）
+    private func applyCompletion() {
+        let text = field.stringValue
+        let length = (text as NSString).length
+        guard let editor = field.currentEditor() as? NSTextView, editor.selectedRange() == NSRange(location: length, length: 0),
+              let host = CommandBarModel.completion(for: text, history: history) else { return }
+        let lower = text.lowercased()
+        let prefix = lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+        guard host.hasPrefix(prefix) else { return }
+        let suffix = String(host.dropFirst(prefix.count))
+        guard !suffix.isEmpty else { return }
+        field.stringValue = text + suffix
+        editor.setSelectedRange(NSRange(location: length, length: (suffix as NSString).length))
+        completionSuffix = suffix
+        completionHost = host
+    }
+
+    /// 補完の続きを確定する（→ や End）
+    private func acceptCompletion() {
+        guard !completionSuffix.isEmpty else { return }
+        completionSuffix = ""
+        completionHost = nil
+        update()
+    }
+
     // 変換中の Enter・Tab・Esc・↑↓ は入力メソッドが受け取るので、ここには確定後のものだけが届く
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
+        case #selector(NSResponder.deleteBackward(_:)) where site == nil, #selector(NSResponder.deleteForward(_:)),
+             #selector(NSResponder.deleteWordBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)):
+            suppressCompletion = true
+            return false
+        case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveToEndOfLine(_:)),
+             #selector(NSResponder.moveToEndOfParagraph(_:)), #selector(NSResponder.moveToEndOfDocument(_:)):
+            acceptCompletion()
+            return false
         case #selector(NSResponder.insertNewline(_:)):
             execute(selected)
         case #selector(NSResponder.cancelOperation(_:)):
@@ -387,8 +438,12 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private func open(_ url: URL) {
         close()
         switch mode {
-        case .newTab: browser.openTab(url: url, origin: .user, select: true)
-        case .currentTab(let id): browser.load(url, inTab: id)
+        case .newTab:
+            let id = browser.openTab(url: url, origin: .user, select: true)
+            onOpen?(id)
+        case .currentTab(let id):
+            onOpen?(id)
+            browser.load(url, inTab: id)
         }
     }
 }

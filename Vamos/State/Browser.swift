@@ -17,6 +17,8 @@ final class Browser {
         case discard([UUID], removeSavedState: Bool)
         /// このデータストアを消す。済んだら `dataStoreRemoved` を呼んでもらう（9.2）
         case removeDataStore(UUID)
+        /// プロファイルを消した（その履歴も消す）
+        case profileRemoved(UUID)
     }
 
     private(set) var state: BrowserState
@@ -424,6 +426,7 @@ extension Browser {
         state.pendingStoreRemovals.append(profile.dataStoreID)
         onEvent?(.discard(profile.favorites.map(\.id), removeSavedState: true))
         onEvent?(.removeDataStore(profile.dataStoreID))
+        onEvent?(.profileRemoved(id))
         commit()
     }
 

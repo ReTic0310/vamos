@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var browser: Browser?
     private var runtime: TabRuntime?
     private var favicons: FaviconStore?
+    private var history: HistoryStore?
     private var windowController: MainWindowController?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
@@ -31,7 +32,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let browser = Browser(state: loaded.state)
         let runtime = TabRuntime(browser: browser, directory: store.directory)
         let favicons = FaviconStore(directory: store.directory)
-        let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons)
+        let history = HistoryStore(file: store.directory.appending(path: "history.sqlite"))
+        let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons, history: history)
+        // 履歴（F-13）：一番上の枠で確定したページと、その題名
+        runtime.onCommit = { [weak browser, weak history] id, url, weight in
+            guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
+            history.record(profileID: profileID, url: url, title: nil, weight: weight)
+        }
+        runtime.onTitleChange = { [weak browser, weak history] id, url, title in
+            guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
+            history.updateTitle(profileID: profileID, url: url, title: title)
+        }
         runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
         runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
         runtime.onNavigationStateChange = { [weak windowController] in windowController?.navigationStateChanged($0) }
@@ -47,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .load(let id, let url): runtime?.load(url, in: id)
             case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
             case .removeDataStore(let id): runtime?.removeDataStore(id)
+            case .profileRemoved(let id): self?.history?.clear(profileID: id)
             }
         }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
@@ -56,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.browser = browser
         self.runtime = runtime
         self.favicons = favicons
+        self.history = history
         self.windowController = windowController
         // ピン留めとお気に入りで、まだアイコンのないものを先に取っておく
         prefetchIcons()
@@ -89,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func saveEverything() {
         runtime?.saveAllInteractionStates()
+        history?.flush()
         if let browser { store?.saveNow(browser.state) }
     }
 
@@ -96,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettings(_ sender: Any?) {
         guard let browser, let runtime, let store else { return }
         if settings == nil {
-            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, dataDirectory: store.directory))
+            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory))
         }
         settings?.model.refresh()
         settings?.showWindow(nil)

@@ -104,6 +104,11 @@ enum CommandBarModel {
         var actions: [Action]
         /// 届いた検索候補（入力に対するもの）
         var suggestions: [String] = []
+        /// 今のプロファイルの履歴（順不同）
+        var history: [HistoryEntry] = []
+        /// インライン補完で選んだホスト名（先頭の行にする）
+        var inlineHost: String?
+        var now = Date()
     }
 
     // MARK: 入力が空のとき
@@ -115,10 +120,33 @@ enum CommandBarModel {
         let tabs = reachable.compactMap { context.state.tab($0) }
             .filter { $0.id != context.selectedTabID }
             .sorted { $0.lastActiveAt > $1.lastActiveAt }
-        return tabs.prefix(maxRows).map { tab in
+        var rows = tabs.prefix(maxRows).map { tab in
             let isTab = space.tabs.contains { $0.id == tab.id }
             return Suggestion(kind: isTab ? .switchTab(tab.id) : .showItem(tab.id), title: tab.customTitle ?? tab.title, detail: shortURL(tab.url), url: tab.url)
         }
+        // 足りない分を、今のプロファイルで最近見たページで埋める
+        let current = context.selectedTabID.flatMap { context.state.tab($0)?.url.absoluteString }
+        let recentHistory = context.history.sorted { $0.lastVisit > $1.lastVisit }.filter { $0.url.absoluteString != current }
+        rows += recentHistory.prefix(maxRows * 2).map(historyRow)
+        return Array(dedupe(rows).prefix(maxRows))
+    }
+
+    private static func historyRow(_ entry: HistoryEntry) -> Suggestion {
+        Suggestion(kind: .open(entry.url), title: entry.title.isEmpty ? shortURL(entry.url) : entry.title, detail: shortURL(entry.url), url: entry.url)
+    }
+
+    /// インライン補完（9.3）：空白も `/` も含まない入力が、ホスト名（`www.` を除く）の先頭に一致する履歴のうち、
+    /// 重みの合計が最も高いサイトのホスト名
+    static func completion(for raw: String, history: [HistoryEntry], now: Date = Date()) -> String? {
+        let input = raw.lowercased()
+        guard !input.isEmpty, !input.contains(where: \.isWhitespace), !input.contains("/") else { return nil }
+        let prefix = input.hasPrefix("www.") ? String(input.dropFirst(4)) : input
+        guard !prefix.isEmpty else { return nil }
+        var scores: [String: Double] = [:]
+        for entry in history where entry.host.hasPrefix(prefix) && entry.host != prefix {
+            scores[entry.host, default: 0] += entry.decayedScore(at: now)
+        }
+        return scores.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
     }
 
     // MARK: 入力があるとき
@@ -129,8 +157,10 @@ enum CommandBarModel {
         let engine = context.state.settings.searchEngine
         var rows: [Suggestion] = []
 
-        // 1. URL として解釈できる入力
-        if let url = CommandInput.url(for: input, engine: engine), !isSearch(url, engine: engine) {
+        // 1. インライン補完のサイト。なければ、URL として解釈できる入力
+        if let host = context.inlineHost, let url = URL(string: "https://\(host)/") {
+            rows.append(Suggestion(kind: .open(url), title: host, detail: nil, url: url))
+        } else if let url = CommandInput.url(for: input, engine: engine), !isSearch(url, engine: engine) {
             rows.append(Suggestion(kind: .open(url), title: input, detail: nil, url: url))
         }
         // 2. 入力そのものの検索
@@ -153,13 +183,17 @@ enum CommandBarModel {
         rows += saved.filter { matches($0.customTitle ?? $0.title, $0.savedURL ?? $0.url) }.prefix(3).map {
             Suggestion(kind: .showItem($0.id), title: $0.customTitle ?? $0.title, detail: shortURL($0.savedURL ?? $0.url), url: $0.savedURL ?? $0.url)
         }
-        // 6. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
-        rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
-            Suggestion(kind: .open($0.url), title: $0.title, detail: "アーカイブ・" + shortURL($0.url), url: $0.url)
-        }
-        // 7. 操作
+        // 6. 操作
         rows += context.actions.filter { matches($0.title, nil) }.prefix(3).map {
             Suggestion(kind: .action($0.id), title: $0.title, detail: nil, url: nil)
+        }
+        // 7. 履歴（重みの高い順）
+        rows += context.history.filter { matches($0.title, $0.url) }
+            .sorted { $0.decayedScore(at: context.now) > $1.decayedScore(at: context.now) }
+            .prefix(6).map(historyRow)
+        // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
+        rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
+            Suggestion(kind: .open($0.url), title: $0.title, detail: "アーカイブ・" + shortURL($0.url), url: $0.url)
         }
         // 9. 検索候補（入力と同じ語は除く）
         rows += context.suggestions.filter { $0.lowercased() != input.lowercased() }.prefix(4).map {
