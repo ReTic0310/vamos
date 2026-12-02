@@ -58,7 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .load(let id, let url): runtime?.load(url, in: id)
             case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
             case .removeDataStore(let id): runtime?.removeDataStore(id)
-            case .profileRemoved(let id): self?.history?.clear(profileID: id)
+            case .profileRemoved(let id):
+                self?.history?.clear(profileID: id)
+                runtime?.passkeys.store.deleteAll(profileID: id)
             }
         }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）

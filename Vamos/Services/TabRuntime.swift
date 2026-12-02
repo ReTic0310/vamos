@@ -16,6 +16,8 @@ final class TabRuntime: NSObject {
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
     /// ダウンロード（9.11）
     let downloads = DownloadManager()
+    /// パスキー（9.6）
+    let passkeys: PasskeyService
     /// 一番上の枠でページが確定した（履歴に記録する。重みは 9.3）
     var onCommit: ((UUID, URL, Double) -> Void)?
     /// ページの題名が変わった（履歴の題名を更新する）
@@ -35,7 +37,9 @@ final class TabRuntime: NSObject {
     init(browser: Browser, directory: URL) {
         self.browser = browser
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
+        self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         super.init()
+        passkeys.promptHost = { [weak self] id in self?.views[id] }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
         // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
         NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -53,7 +57,7 @@ final class TabRuntime: NSObject {
     func view(for id: UUID) -> TabView? {
         if let view = views[id] { return view }
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
-        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID))
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         if let data = try? Data(contentsOf: stateURL(id)) {

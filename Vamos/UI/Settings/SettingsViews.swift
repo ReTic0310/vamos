@@ -96,6 +96,22 @@ struct ProfileSettingsView: View {
                         Text("Cookie、サイトが保存したデータ、キャッシュ")
                     }
                 }
+
+                Section {
+                    if model.selectedPasskeys.isEmpty {
+                        Text("まだありません")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.selectedPasskeys) { record in
+                        PasskeyRow(record: record) { model.deletePasskey(record) }
+                    }
+                } header: {
+                    Text("パスキー")
+                } footer: {
+                    Text("サイトで「パスキーを作成」を選ぶと、この Mac に鍵を作って保存します。ログインのたびに Touch ID かパスワードで確認します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {
@@ -111,6 +127,29 @@ struct ProfileSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// パスキー 1 件：サイト、アカウント、作った日、削除
+private struct PasskeyRow: View {
+    let record: PasskeyRecord
+    let delete: () -> Void
+
+    var body: some View {
+        LabeledContent {
+            Button(action: delete) { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+                .help("このパスキーを削除")
+        } label: {
+            Text(record.rpID)
+            Text(detail)
+        }
+    }
+
+    private var detail: String {
+        let account = record.userName.isEmpty ? record.userDisplayName : record.userName
+        let date = record.createdAt.formatted(date: .abbreviated, time: .omitted)
+        return account.isEmpty ? "\(date) に作成" : "\(account)・\(date) に作成"
     }
 }
 

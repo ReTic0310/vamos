@@ -10,6 +10,8 @@ final class SettingsModel {
     var state: BrowserState
     /// 選んでいるプロファイル
     var selectedProfileID: UUID?
+    /// 保存したパスキー（全プロファイル分。表示はプロファイルで絞る）
+    var passkeys: [PasskeyRecord] = []
 
     @ObservationIgnored private let browser: Browser
     @ObservationIgnored private let runtime: TabRuntime
@@ -23,6 +25,11 @@ final class SettingsModel {
         self.dataDirectory = dataDirectory
         self.state = browser.state
         self.selectedProfileID = browser.state.profiles.first?.id
+        self.passkeys = runtime.passkeys.store.records
+        runtime.passkeys.store.onChange = { [weak self] in
+            guard let self else { return }
+            self.passkeys = self.runtime.passkeys.store.records
+        }
     }
 
     func refresh() {
@@ -125,6 +132,25 @@ final class SettingsModel {
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         history?.clear(profileID: id)
+    }
+
+    /// 選んだプロファイルのパスキー（新しい順）
+    var selectedPasskeys: [PasskeyRecord] {
+        guard let id = selectedProfileID else { return [] }
+        return passkeys.filter { $0.profileID == id }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// パスキーを 1 件消す。サイトの側には残るので、そのことを伝える
+    func deletePasskey(_ record: PasskeyRecord) {
+        let alert = NSAlert()
+        let account = record.userName.isEmpty ? record.userDisplayName : record.userName
+        alert.messageText = "\(record.rpID) のパスキーを削除しますか？"
+        alert.informativeText = (account.isEmpty ? "" : "アカウント：\(account)\n") + "削除すると、このパスキーではログインできなくなります。サイトのアカウント設定に残る登録は、サイトの側で消してください。"
+        alert.addButton(withTitle: "削除")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runtime.passkeys.store.delete(record.id)
     }
 
     // MARK: ショートカット
