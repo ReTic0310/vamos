@@ -1,0 +1,198 @@
+import Foundation
+import os
+
+/// state.json の読み書き（13 章）。
+/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードはメイン、書き込みは専用の直列キュー
+/// - 一時ファイルに書いてから置き換える
+/// - 控えは 2 つ：`state.prev.json`（起動時に正常に読めた直後の写し）と `state.daily.json`（その日の最初の書き込みの前の写し）
+/// - どれも読めなければ空の状態で起動し、読めなかったファイルは改名して残す。既存のファイルを上書きしない（N-14）
+@MainActor
+final class StateStore {
+    struct LoadResult {
+        var state: BrowserState
+        /// 画面に出す知らせ（控えから読んだ、壊れていたなど）
+        var notice: String?
+    }
+
+    nonisolated static let debounce: Duration = .milliseconds(500)
+
+    let directory: URL
+    private let queue = DispatchQueue(label: "Vamos.StateStore")
+    private var pending: Task<Void, Never>?
+    private var latest: BrowserState?
+    private let logger = Logger(subsystem: "Vamos", category: "StateStore")
+    private let calendar: Calendar
+    private let now: () -> Date
+
+    init(directory: URL, calendar: Calendar = .current, now: @escaping () -> Date = Date.init) {
+        self.directory = directory
+        self.calendar = calendar
+        self.now = now
+    }
+
+    /// `~/Library/Application Support/Vamos/`（サンドボックス下ではコンテナの中）
+    static func defaultDirectory() -> URL {
+        URL.applicationSupportDirectory.appending(path: "Vamos", directoryHint: .isDirectory)
+    }
+
+    var stateURL: URL { directory.appending(path: "state.json") }
+    var prevURL: URL { directory.appending(path: "state.prev.json") }
+    var dailyURL: URL { directory.appending(path: "state.daily.json") }
+
+    // MARK: - 読み込み
+
+    func load() -> LoadResult {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: stateURL.path) && !fm.fileExists(atPath: prevURL.path) && !fm.fileExists(atPath: dailyURL.path) {
+            return LoadResult(state: .initial(), notice: nil)
+        }
+
+        if let state = read(stateURL) {
+            copyReplacing(stateURL, to: prevURL)
+            return LoadResult(state: state.repaired(), notice: nil)
+        }
+        for backup in [prevURL, dailyURL] {
+            if let state = read(backup) {
+                logger.error("state.json を読めず、控え \(backup.lastPathComponent, privacy: .public) から読んだ")
+                return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。")
+            }
+        }
+
+        // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
+        let stamp = Self.stamp(now())
+        for url in [stateURL, prevURL, dailyURL] where fm.fileExists(atPath: url.path) {
+            let name = url.deletingPathExtension().lastPathComponent
+            let broken = directory.appending(path: "\(name).broken-\(stamp).json")
+            try? fm.moveItem(at: url, to: broken)
+        }
+        logger.error("状態ファイルをどれも読めなかった")
+        return LoadResult(state: .initial(), notice: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。")
+    }
+
+    private func read(_ url: URL) -> BrowserState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        do {
+            return try StateMigration.decode(data) { version in
+                // 移行の前に、元のファイルを state.v<N>.json として残す
+                let keep = directory.appending(path: "state.v\(version).json")
+                if !FileManager.default.fileExists(atPath: keep.path) {
+                    try? data.write(to: keep, options: .atomic)
+                }
+            }
+        } catch {
+            logger.error("\(url.lastPathComponent, privacy: .public) を読めない：\(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    // MARK: - 書き込み
+
+    /// 0.5 秒後にまとめて書く
+    func scheduleSave(_ state: BrowserState) {
+        latest = state
+        guard pending == nil else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: Self.debounce)
+            guard let self, !Task.isCancelled else { return }
+            self.pending = nil
+            self.flush(sync: false)
+        }
+    }
+
+    /// 終了時とスリープ前：同期で書き切る
+    func saveNow(_ state: BrowserState) {
+        latest = state
+        pending?.cancel()
+        pending = nil
+        flush(sync: true)
+    }
+
+    private func flush(sync: Bool) {
+        guard let state = latest else { return }
+        latest = nil
+        let data: Data
+        do {
+            data = try StateCoding.encoder().encode(state)
+        } catch {
+            logger.error("エンコードに失敗：\(String(describing: error), privacy: .public)")
+            return
+        }
+        let job = writeJob(data)
+        if sync { queue.sync(execute: job) } else { queue.async(execute: job) }
+    }
+
+    private func writeJob(_ data: Data) -> @Sendable () -> Void {
+        let stateURL = stateURL, dailyURL = dailyURL, directory = directory
+        let today = calendar.startOfDay(for: now())
+        let logger = logger
+        return {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            // その日の最初の書き込みの前に、それまでの state.json を state.daily.json に写す
+            let dailyDate = (try? fm.attributesOfItem(atPath: dailyURL.path)[.modificationDate]) as? Date
+            if fm.fileExists(atPath: stateURL.path), dailyDate.map({ $0 < today }) ?? true {
+                Self.copyReplacing(stateURL, to: dailyURL)
+            }
+            do {
+                try data.write(to: stateURL, options: .atomic)
+            } catch {
+                logger.error("state.json の書き込みに失敗：\(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// 書き込みの完了を待つ（テスト用）
+    func waitForWrites() {
+        queue.sync {}
+    }
+
+    // MARK: - 部品
+
+    private func copyReplacing(_ source: URL, to destination: URL) {
+        Self.copyReplacing(source, to: destination)
+    }
+
+    nonisolated private static func copyReplacing(_ source: URL, to destination: URL) {
+        guard let data = try? Data(contentsOf: source) else { return }
+        try? data.write(to: destination, options: .atomic)
+    }
+
+    nonisolated private static func stamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: date)
+    }
+}
+
+/// 版の移行（13 章）。版 N から N+1 への純粋な関数を順に適用する
+enum StateMigration {
+    enum Failure: Error { case noVersion, newerThanApp(Int) }
+
+    /// 版 N の JSON を版 N+1 にする関数。キーは N
+    typealias Step = @Sendable ([String: Any]) -> [String: Any]
+    static let steps: [Int: Step] = [:]
+
+    /// - Parameter willMigrate: 移行が要るときに、元の版を渡して呼ぶ
+    static func decode(_ data: Data, current: Int = BrowserState.currentFormatVersion, steps: [Int: Step] = steps, willMigrate: (Int) -> Void) throws -> BrowserState {
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard var json = object as? [String: Any], let version = json["formatVersion"] as? Int else {
+            throw Failure.noVersion
+        }
+        // 新しい版のアプリが書いたものは読まない（上書きもしない）
+        if version > current { throw Failure.newerThanApp(version) }
+        if version < current {
+            willMigrate(version)
+            for v in version..<current {
+                guard let step = steps[v] else { throw Failure.noVersion }
+                json = step(json)
+                json["formatVersion"] = v + 1
+            }
+            let migrated = try JSONSerialization.data(withJSONObject: json)
+            return try StateCoding.decoder().decode(BrowserState.self, from: migrated)
+        }
+        return try StateCoding.decoder().decode(BrowserState.self, from: data)
+    }
+}

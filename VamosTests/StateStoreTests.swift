@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+@testable import Vamos
+
+@MainActor
+struct StateStoreTests {
+    let directory: URL
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory.appending(path: "VamosTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private func sampleState() -> BrowserState {
+        var state = BrowserState.initial()
+        state.spaces[0].tabs = [Tab(id: UUID(), url: URL(string: "https://example.com/")!, title: "E", customTitle: nil, savedURL: nil, lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000))]
+        return state
+    }
+
+    @Test func ファイルがなければ初期状態() {
+        let result = StateStore(directory: directory).load()
+        #expect(result.state.profiles.count == 1)
+        #expect(result.notice == nil)
+    }
+
+    @Test func 書いて読むと一致し_控えができる() {
+        let state = sampleState()
+        let store = StateStore(directory: directory)
+        store.saveNow(state)
+        let result = StateStore(directory: directory).load()
+        #expect(result.state == state)
+        #expect(result.notice == nil)
+        #expect(FileManager.default.fileExists(atPath: store.prevURL.path))
+    }
+
+    @Test func 予約した書き込みは0_5秒後にまとめて行う() async throws {
+        let store = StateStore(directory: directory)
+        var state = sampleState()
+        store.scheduleSave(state)
+        state.spaces[0].name = "最後"
+        store.scheduleSave(state)
+        #expect(!FileManager.default.fileExists(atPath: store.stateURL.path))
+        try await Task.sleep(for: .milliseconds(800))
+        store.waitForWrites()
+        #expect(StateStore(directory: directory).load().state.spaces[0].name == "最後")
+    }
+
+    @Test func 壊れたファイルなら控えから読む() throws {
+        let state = sampleState()
+        let store = StateStore(directory: directory)
+        store.saveNow(state)
+        _ = store.load() // prev を作る
+        try Data("{壊れた".utf8).write(to: store.stateURL)
+        let result = StateStore(directory: directory).load()
+        #expect(result.state == state)
+        #expect(result.notice != nil)
+    }
+
+    @Test func どれも読めなければ空で始め_元のファイルを改名して残す() throws {
+        let store = StateStore(directory: directory)
+        try Data("{壊れた".utf8).write(to: store.stateURL)
+        let result = store.load()
+        #expect(result.state.spaces.count == 1)
+        #expect(result.notice != nil)
+        #expect(!FileManager.default.fileExists(atPath: store.stateURL.path))
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(names.contains { $0.hasPrefix("state.broken-") })
+    }
+
+    @Test func その日の最初の書き込みの前に日ごとの控えを作る() throws {
+        let store = StateStore(directory: directory)
+        var state = sampleState()
+        store.saveNow(state)
+        #expect(!FileManager.default.fileExists(atPath: store.dailyURL.path)) // 最初の書き込みには写すものがない
+        state.spaces[0].name = "二回目"
+        store.saveNow(state)
+        let daily = try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL))
+        #expect(daily.spaces[0].name == sampleState().spaces[0].name)
+        state.spaces[0].name = "三回目"
+        store.saveNow(state)
+        let again = try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL))
+        #expect(again.spaces[0].name == daily.spaces[0].name) // 同じ日のうちは作り直さない
+    }
+
+    @Test func 版の移行は順に適用し_移行前に元の版を残す() throws {
+        var json = try JSONSerialization.jsonObject(with: StateCoding.encoder().encode(sampleState())) as! [String: Any]
+        json["formatVersion"] = 1
+        json["spaces"] = (json["spaces"] as! [[String: Any]]).map { var s = $0; s["title"] = s.removeValue(forKey: "name"); return s }
+        let old = try JSONSerialization.data(withJSONObject: json)
+        var kept: Int?
+        let steps: [Int: StateMigration.Step] = [
+            1: { json in
+                var json = json
+                json["spaces"] = (json["spaces"] as! [[String: Any]]).map { var s = $0; s["name"] = s.removeValue(forKey: "title"); return s }
+                return json
+            },
+        ]
+        let state = try StateMigration.decode(old, current: 2, steps: steps) { kept = $0 }
+        #expect(kept == 1)
+        #expect(state.spaces[0].name == "ホーム")
+        #expect(state.formatVersion == 2)
+    }
+
+    @Test func 新しい版のファイルは読まない() throws {
+        var json = try JSONSerialization.jsonObject(with: StateCoding.encoder().encode(sampleState())) as! [String: Any]
+        json["formatVersion"] = BrowserState.currentFormatVersion + 1
+        let data = try JSONSerialization.data(withJSONObject: json)
+        #expect(throws: StateMigration.Failure.self) { try StateMigration.decode(data) { _ in } }
+    }
+}
