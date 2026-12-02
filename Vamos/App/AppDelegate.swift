@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: MainWindowController?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
+    /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
+    private var pendingURLs: [URL] = []
 
     static func main() {
         let app = NSApplication.shared
@@ -83,6 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         windowController.showWindow(nil)
         NSApp.activate()
+        // 起動のきっかけになった URL を開く（F-19）
+        if !pendingURLs.isEmpty {
+            openExternal(pendingURLs)
+            pendingURLs = []
+        }
 
         if let notice = loaded.notice, let window = windowController.window {
             let alert = NSAlert()
@@ -203,6 +210,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             handler(alert.runModal())
         }
+    }
+
+    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。今の Space の新しいタブで開く
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let web = urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
+        guard !web.isEmpty else { return }
+        if browser == nil {
+            pendingURLs += web
+        } else {
+            openExternal(web)
+        }
+    }
+
+    private func openExternal(_ urls: [URL]) {
+        guard let browser else { return }
+        // 一度に開くのは 20 件まで。最後のものを選ぶ
+        let urls = Array(urls.prefix(20))
+        for (index, url) in urls.enumerated() {
+            browser.openTab(url: url, origin: .user, select: index == urls.count - 1)
+        }
+        windowController?.showWindow(nil)
+        NSApp.activate()
     }
 
     /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）

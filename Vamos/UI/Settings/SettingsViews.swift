@@ -9,6 +9,19 @@ struct GeneralSettingsView: View {
     var body: some View {
         Form {
             Section {
+                LabeledContent {
+                    if model.isDefaultBrowser {
+                        Label("使用中", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button("既定にする") { model.makeDefaultBrowser() }
+                    }
+                } label: {
+                    Text("既定のブラウザ")
+                    Text("ほかのアプリで開いたリンクを、今の Space の新しいタブで開きます")
+                }
+            }
+            Section {
                 Picker(selection: $model.sidebarPinned) {
                     Text("固定").tag(true)
                     Text("隠す").tag(false)
@@ -50,6 +63,10 @@ struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { model.refreshDefaultBrowser() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshDefaultBrowser()
+        }
     }
 }
 
