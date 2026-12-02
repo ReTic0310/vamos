@@ -18,6 +18,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private let edge = EdgeView()
     private let topEdge = EdgeView()
     private let toast = Toast()
+    private let findBar = FindBar()
+    /// 検索バーを開いたときのタブ（タブを替えたら閉じる）
+    private var findTabID: UUID?
     private var commandBar: CommandBarView?
 
     private var sidebarLeading: NSLayoutConstraint!
@@ -75,7 +78,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let window else { return }
         root.wantsLayer = true
         root.onAppearanceChange = { [weak self] in self?.render() }
-        for view in [background, webContainer, urlBar, sidebar, edge, topEdge, toast] as [NSView] {
+        for view in [background, webContainer, urlBar, findBar, sidebar, edge, topEdge, toast] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -116,6 +119,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             topEdge.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
             topEdge.topAnchor.constraint(equalTo: root.topAnchor),
             topEdge.bottomAnchor.constraint(equalTo: webContainer.topAnchor, constant: 6),
+            findBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -10),
+            findBar.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
             toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor),
             toast.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
         ])
@@ -139,6 +144,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.toggle.onClick = { [weak self] in self?.toggleSidebarPinned(nil) }
         urlBar.onEditURL = { [weak self] in self?.editURL(nil) }
         urlBar.onCopy = { [weak self] in self?.copyURL(nil) }
+        findBar.isHidden = true
+        findBar.onClose = { [weak self] in self?.closeFindBar(focusPage: true) }
 
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
         topEdge.onEnter = { [weak self] in self?.showURLBar() }
@@ -166,6 +173,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.show(browser.selectedTab?.url)
         // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）
         webContainer.show(browser.selectedTabID.flatMap(runtime.view(for:)))
+        findBar.render()
+        if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
         announceDomainIfHidden()
     }
@@ -431,6 +440,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         toast.show(NSAttributedString(string: "リンクをコピーしました", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
+    // MARK: - ページ内検索（F-17）
+
+    @objc func findInPage(_ sender: Any?) {
+        guard let webView = currentWebView else { return }
+        findBar.webView = webView
+        findTabID = browser.selectedTabID
+        if findBar.isHidden {
+            findBar.isHidden = false
+            findBar.alphaValue = 0
+            Theme.animate(Theme.quick) { self.findBar.animator().alphaValue = 1 }
+        }
+        findBar.focus()
+        if !findBar.text.isEmpty { findBar.find(backwards: false) }
+    }
+
+    @objc func findNext(_ sender: Any?) { findAgain(backwards: false) }
+    @objc func findPrevious(_ sender: Any?) { findAgain(backwards: true) }
+
+    private func findAgain(backwards: Bool) {
+        guard !findBar.isHidden, !findBar.text.isEmpty else { return findInPage(nil) }
+        findBar.find(backwards: backwards)
+    }
+
+    private func closeFindBar(focusPage: Bool) {
+        guard !findBar.isHidden else { return }
+        let hadFocus = findBar.isEditing
+        findBar.clearSelection()
+        findBar.isHidden = true
+        findTabID = nil
+        if focusPage || hadFocus, let webView = currentWebView { window?.makeFirstResponder(webView) }
+    }
+
     // MARK: - パスワードの自動入力（F-08）
 
     /// Apple パスワードのパネルを、入力中の欄に出す（9.7）。非公開 API（4.3）
@@ -499,7 +540,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(goForward(_:)): return webView?.canGoForward ?? false
         case #selector(stopLoading(_:)): return webView?.isLoading ?? false
         case #selector(reloadPage(_:)), #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)),
-             #selector(printPage(_:)):
+             #selector(printPage(_:)), #selector(findInPage(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)):
             return webView != nil
         case #selector(autofillPassword(_:)): return canAutofillPassword
         case #selector(copyURL(_:)): return browser.selectedTab != nil
