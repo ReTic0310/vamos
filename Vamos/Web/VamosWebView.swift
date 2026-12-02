@@ -36,12 +36,17 @@ enum WebViewSettings {
         return "Version/\(v.majorVersion).\(v.minorVersion) Safari/605.1.15"
     }
 
-    static func configuration(dataStore: WKWebsiteDataStore, passkeys: PasskeyService? = nil) -> WKWebViewConfiguration {
+    static func configuration(dataStore: WKWebsiteDataStore, passkeys: PasskeyService? = nil, linkHover: LinkHoverHandler? = nil) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         // パスキー（9.6）：ページの世界に差し替えのスクリプトと受け口を置く
         if let passkeys {
             configuration.userContentController.addScriptMessageHandler(passkeys, contentWorld: .page, name: PasskeyService.handlerName)
             configuration.userContentController.addUserScript(PasskeyScript.userScript)
+        }
+        // リンクの行き先（10.2）：隔離した世界にだけ受け口を置く
+        if let linkHover {
+            configuration.userContentController.add(linkHover, contentWorld: .defaultClient, name: LinkHover.handlerName)
+            configuration.userContentController.addUserScript(LinkHover.userScript)
         }
         configuration.websiteDataStore = dataStore
         configuration.applicationNameForUserAgent = applicationNameForUserAgent

@@ -9,6 +9,10 @@ final class TabView: NSView {
     private var errorView: NSView?
     private var current: PromptView?
     private var queue: [(PromptView.Spec, CheckedContinuation<PromptView.Answer, Never>)] = []
+    /// リンクの行き先の札。ふだんは左下、ポインタが重なるときは右下
+    private let linkStatus = LinkStatusView()
+    private var linkLeading: NSLayoutConstraint!
+    private var linkTrailing: NSLayoutConstraint!
 
     init(webView: VamosWebView) {
         self.webView = webView
@@ -21,6 +25,44 @@ final class TabView: NSView {
             webView.topAnchor.constraint(equalTo: topAnchor),
             webView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        linkStatus.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(linkStatus, positioned: .above, relativeTo: webView)
+        linkLeading = linkStatus.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.linkInset)
+        linkTrailing = linkStatus.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.linkInset)
+        NSLayoutConstraint.activate([
+            linkLeading,
+            linkStatus.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.linkInset),
+            linkStatus.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.6),
+        ])
+    }
+
+    private static let linkInset: CGFloat = 6
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { linkStatus.hideNow() }
+    }
+
+    // MARK: - リンクの行き先
+
+    /// 空なら消す。札がポインタの下に来るときは反対の隅へ寄せる
+    func showLink(_ href: String?, immediately: Bool = false) {
+        guard let href, !href.isEmpty, window != nil else {
+            if immediately { linkStatus.hideNow() } else { linkStatus.show(nil) }
+            return
+        }
+        linkStatus.show(href)
+        layoutSubtreeIfNeeded()
+        guard let window else { return }
+        let mouse = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let size = linkStatus.fittingSize
+        let leftFrame = NSRect(x: Self.linkInset, y: isFlipped ? bounds.height - Self.linkInset - size.height : Self.linkInset,
+                               width: min(size.width, bounds.width * 0.6), height: size.height)
+        let toRight = leftFrame.insetBy(dx: -12, dy: -12).contains(mouse)
+        if toRight != linkTrailing.isActive {
+            NSLayoutConstraint.deactivate([toRight ? linkLeading : linkTrailing])
+            NSLayoutConstraint.activate([toRight ? linkTrailing : linkLeading])
+        }
     }
 
     @available(*, unavailable)

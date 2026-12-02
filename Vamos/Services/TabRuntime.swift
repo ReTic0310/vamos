@@ -18,6 +18,10 @@ final class TabRuntime: NSObject {
     let downloads = DownloadManager()
     /// パスキー（9.6）
     let passkeys: PasskeyService
+    /// リンクの行き先の札（10.2）。WebKit が強く持つので 1 つを使い回す
+    private lazy var linkHover = LinkHoverHandler { [weak self] webView, href in
+        self?.tabView(of: webView)?.showLink(href)
+    }
     /// 一番上の枠でページが確定した（履歴に記録する。重みは 9.3）
     var onCommit: ((UUID, URL, Double) -> Void)?
     /// ページの題名が変わった（履歴の題名を更新する）
@@ -57,7 +61,7 @@ final class TabRuntime: NSObject {
     func view(for id: UUID) -> TabView? {
         if let view = views[id] { return view }
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
-        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys)
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, linkHover: linkHover)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         if let data = try? Data(contentsOf: stateURL(id)) {
@@ -331,6 +335,7 @@ extension TabRuntime: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let id = tabID(of: webView), let url = webView.url else { return }
         tabView(of: webView)?.hideError()
+        tabView(of: webView)?.showLink(nil, immediately: true)
         browser.pageCommitted(id, url: url)
         lastRecorded[id] = nil
         recordVisit(id, url, weight: pendingWeight.removeValue(forKey: id) ?? HistoryWeight.minor)
