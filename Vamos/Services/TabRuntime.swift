@@ -575,8 +575,9 @@ extension TabRuntime: WKUIDelegate {
     }
 
     /// カメラとマイク（F-15、9.9）。保存した決定があればそれに従い、なければタブの中で聞く。
-    /// 表示中でないタブからの要求は聞かずに断る。埋め込み（別オリジンの枠）からの要求は毎回聞き、保存しない
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+    /// 表示中でないタブからの要求は聞かずに断る。埋め込み（別オリジンの枠）からの要求は毎回聞き、保存しない。
+    /// Swift の async 版の名前はこれ（`requestMediaCapturePermissionFor` にすると WebKit から呼ばれない。WebKitDelegateTests で確かめる）
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
         guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView),
               let profileID = browser.state.profileID(ofTab: id) else { return .deny }
         let kinds: [SitePermission.Kind]

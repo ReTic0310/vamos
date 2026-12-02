@@ -94,7 +94,7 @@ final class SettingsModel {
 
     /// メニューの「Arc から取り込む…」と同じ処理（AppDelegate）へ送る
     func importFromArc() {
-        NSApp.sendAction(Selector(("importFromArc:")), to: nil, from: nil)
+        NSApp.sendAction(#selector(AppDelegate.importFromArc(_:)), to: nil, from: nil)
     }
 
     // MARK: プロファイル（全プロファイルで共通の設定）

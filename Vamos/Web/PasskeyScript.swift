@@ -4,7 +4,7 @@ import WebKit
 /// `navigator.credentials.create`・`get` のうち `publicKey` を伴うものを `vamosPasskey` へ渡し、
 /// 返ってきた値から `PublicKeyCredential` などのプロトタイプを持つオブジェクトを作る。ほかの呼び出しは元の関数へ
 enum PasskeyScript {
-    static var userScript: WKUserScript {
+    @MainActor static var userScript: WKUserScript {
         WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
     }
 

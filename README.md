@@ -17,6 +17,8 @@ xcodebuild -project Vamos.xcodeproj -scheme Vamos -destination 'platform=macOS' 
 xcodebuild -project Vamos.xcodeproj -scheme VamosUnit -destination 'platform=macOS' test   # 単体テストだけ
 ```
 
+普段使いには Release でビルドしたものを使う。`tools/build-app.sh` が `build/Vamos.app` を作る（`--open` で起動まで）。Debug と同じバンドル ID・署名なので、Space・タブ・ログインはそのまま引き継ぐ。既定のブラウザにするなら、これを「アプリケーション」フォルダへ移してから設定の「既定にする」を押す。
+
 単体テストは `VamosUnit` スキームで走らせる。`Vamos` スキームは UI テストを含むため、`-only-testing` を付けても macOS が「自動操作モード」の許可（Touch ID かパスワード）を求めることがある。
 
 ## 構成
