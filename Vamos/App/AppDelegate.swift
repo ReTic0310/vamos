@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runtime: TabRuntime?
     private var favicons: FaviconStore?
     private var windowController: MainWindowController?
+    private var settings: SettingsWindowController?
 
     static func main() {
         let app = NSApplication.shared
@@ -34,9 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
 
         browser.persist = { [weak store] in store?.scheduleSave($0) }
-        browser.onEvent = { [weak runtime, weak windowController] event in
+        browser.onEvent = { [weak self, weak runtime, weak windowController] event in
             switch event {
-            case .changed: windowController?.render()
+            case .changed:
+                windowController?.render()
+                self?.settings?.model.refresh()
             case .preload(let id): runtime?.preload(id)
             case .load(let id, let url): runtime?.load(url, in: id)
             case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
@@ -75,6 +78,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func saveEverything() {
         runtime?.saveAllInteractionStates()
         if let browser { store?.saveNow(browser.state) }
+    }
+
+    /// ⌘, とコマンドバーの「設定…」（10.4）
+    @objc func showSettings(_ sender: Any?) {
+        guard let browser, let runtime, let store else { return }
+        if settings == nil {
+            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, dataDirectory: store.directory))
+        }
+        settings?.model.refresh()
+        settings?.showWindow(nil)
     }
 
     /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）

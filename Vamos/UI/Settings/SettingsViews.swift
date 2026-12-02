@@ -1,0 +1,172 @@
+import SwiftUI
+
+// 設定ウィンドウの中身（10.4）。SwiftUI はここにだけ使う（6.2）。
+// 各行は「左に項目名、右に操作」、説明は項目名の下に小さく置く。変更はその場で保存する
+
+struct GeneralSettingsView: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(selection: $model.sidebarPinned) {
+                    Text("固定").tag(true)
+                    Text("隠す").tag(false)
+                } label: {
+                    Text("サイドバー")
+                    Text("隠すと、ポインタを窓の左端に寄せたときに重ねて出します。⌘S でも切り替えられます")
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct ProfileSettingsView: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.state.profiles) { profile in
+                    ProfileRow(model: model, profile: profile)
+                }
+            } header: {
+                Text("プロファイル")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 2) {
+                        Button { model.addProfile() } label: { Image(systemName: "plus").frame(width: 16, height: 16) }
+                            .help("新しいプロファイル")
+                        Button { model.deleteSelected() } label: { Image(systemName: "minus").frame(width: 16, height: 16) }
+                            .help("選んだプロファイルを削除")
+                            .disabled(!(model.selectedProfileID.map(model.canDelete) ?? false))
+                        Spacer()
+                    }
+                    .buttonStyle(.borderless)
+                    Text("ログインやお気に入りは、プロファイルごとに分かれます。Space のプロファイルは、Space の編集で変えられます。使っている Space があるプロファイルは削除できません。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let id = model.selectedProfileID, let profile = model.state.profile(id) {
+                Section("「\(profile.name)」のデータ") {
+                    LabeledContent {
+                        Button("すべて消す…") { model.clearSiteData() }
+                    } label: {
+                        Text("サイトのデータ")
+                        Text("Cookie、サイトが保存したデータ、キャッシュ")
+                    }
+                }
+            }
+
+            Section {
+                Picker("検索エンジン", selection: $model.searchEngine) {
+                    ForEach(SearchEngine.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                Toggle(isOn: $model.suggestions) {
+                    Text("検索候補を出す")
+                    Text("入力した文字を検索エンジンに送り、候補を受け取ります")
+                }
+            } header: {
+                Text("すべてのプロファイルに共通")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// 名前はその場で書き換えられる。行を押すと選ぶ
+private struct ProfileRow: View {
+    @Bindable var model: SettingsModel
+    let profile: Profile
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    private var isSelected: Bool { model.selectedProfileID == profile.id }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle")
+                .foregroundStyle(.secondary)
+            TextField("名前", text: $name)
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .fixedSize()
+                .focused($focused)
+                .onSubmit(commit)
+            Spacer(minLength: 8)
+            let spaces = model.spaceNames(using: profile.id)
+            Text(spaces.isEmpty ? "使っている Space はありません" : spaces.joined(separator: "、"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(isSelected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.horizontal, -8)
+        .padding(.vertical, -4)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectedProfileID = profile.id }
+        .onAppear { name = profile.name }
+        .onChange(of: profile.name) { name = $1 }
+        .onChange(of: focused) {
+            if $1 { model.selectedProfileID = profile.id } else { commit() }
+        }
+    }
+
+    private func commit() {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { name = profile.name; return }
+        if name != profile.name { model.rename(profile.id, to: name) }
+    }
+}
+
+struct ShortcutSettingsView: View {
+    let shortcuts: [SettingsModel.Shortcut]
+    @State private var filter = ""
+
+    private var shown: [SettingsModel.Shortcut] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return shortcuts }
+        return shortcuts.filter { ($0.title + " " + $0.menu + " " + $0.keys).lowercased().contains(q) }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(shown) { s in
+                    LabeledContent(s.title) {
+                        Text(s.keys).monospaced().foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                TextField("絞り込み", text: $filter, prompt: Text("絞り込み"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct AdvancedSettingsView: View {
+    let model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent {
+                    Button("Finder で表示") { model.revealDataDirectory() }
+                } label: {
+                    Text("データの保存場所")
+                    Text(model.dataDirectory.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

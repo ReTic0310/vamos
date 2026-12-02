@@ -141,6 +141,11 @@ final class TabRuntime: NSObject {
         }
     }
 
+    /// プロファイルのサイトのデータ（Cookie・ストレージ・キャッシュ）をすべて消す（10.4）
+    func removeAllWebsiteData(profileID: UUID) async {
+        await dataStore(for: profileID).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
     /// 終了時：読み込み済みのすべてのタブの状態を保存する
     func saveAllInteractionStates() {
         views.keys.forEach(saveInteractionState)

@@ -1,0 +1,152 @@
+import AppKit
+import Observation
+
+/// 設定ウィンドウが読む状態の写しと、操作の受け口（10.4）。
+/// 状態を変えるのは `Browser` だけなので、ここは写しを持って `Browser` に頼むだけにする
+@MainActor
+@Observable
+final class SettingsModel {
+    /// `Browser.Event.changed` のたびに差し替える
+    var state: BrowserState
+    /// 選んでいるプロファイル
+    var selectedProfileID: UUID?
+
+    @ObservationIgnored private let browser: Browser
+    @ObservationIgnored private let runtime: TabRuntime
+    @ObservationIgnored let dataDirectory: URL
+
+    init(browser: Browser, runtime: TabRuntime, dataDirectory: URL) {
+        self.browser = browser
+        self.runtime = runtime
+        self.dataDirectory = dataDirectory
+        self.state = browser.state
+        self.selectedProfileID = browser.state.profiles.first?.id
+    }
+
+    func refresh() {
+        state = browser.state
+        if selectedProfileID.map({ state.profile($0) == nil }) ?? true {
+            selectedProfileID = state.profiles.first?.id
+        }
+    }
+
+    // MARK: 一般
+
+    var sidebarPinned: Bool {
+        get { state.settings.sidebarPinned }
+        set { browser.setSidebarPinned(newValue) }
+    }
+
+    // MARK: プロファイル（全プロファイルで共通の設定）
+
+    var searchEngine: SearchEngine {
+        get { state.settings.searchEngine }
+        set { browser.updateSettings { $0.searchEngine = newValue } }
+    }
+
+    var suggestions: Bool {
+        get { state.settings.suggestions }
+        set { browser.updateSettings { $0.suggestions = newValue } }
+    }
+
+    /// プロファイルを使っている Space の名前
+    func spaceNames(using profileID: UUID) -> [String] {
+        state.spaces.filter { $0.profileID == profileID }.map(\.name)
+    }
+
+    func addProfile() {
+        let names = Set(state.profiles.map(\.name))
+        var name = "新しいプロファイル"
+        var n = 2
+        while names.contains(name) { name = "新しいプロファイル \(n)"; n += 1 }
+        selectedProfileID = browser.createProfile(name: name)
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        browser.renameProfile(id, name: name.trimmingCharacters(in: .whitespaces))
+    }
+
+    func canDelete(_ id: UUID) -> Bool {
+        browser.canDeleteProfile(id)
+    }
+
+    /// 確認してから消す。そのプロファイルのお気に入り・サイトのデータ・権限も消える
+    func deleteSelected() {
+        guard let id = selectedProfileID, canDelete(id), let profile = state.profile(id) else { return }
+        let alert = NSAlert()
+        alert.messageText = "プロファイル「\(profile.name)」を削除しますか？"
+        alert.informativeText = "このプロファイルのお気に入り、ログイン情報などのサイトのデータ、サイトの権限も消えます。元には戻せません。"
+        alert.addButton(withTitle: "削除")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        browser.deleteProfile(id)
+    }
+
+    /// 選んだプロファイルの Cookie などを消す
+    func clearSiteData() {
+        guard let id = selectedProfileID, let profile = state.profile(id) else { return }
+        let alert = NSAlert()
+        alert.messageText = "「\(profile.name)」のサイトのデータをすべて消しますか？"
+        alert.informativeText = "Cookie、サイトが保存したデータ、キャッシュを消します。このプロファイルで使っているサイトからはログアウトされます。"
+        alert.addButton(withTitle: "消す")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { await runtime.removeAllWebsiteData(profileID: id) }
+    }
+
+    // MARK: ショートカット
+
+    struct Shortcut: Identifiable, Hashable {
+        var id: String { menu + "/" + title }
+        var menu: String
+        var title: String
+        var keys: String
+    }
+
+    /// 定義はメインメニューにだけある（6.5）ので、メニューから集める
+    static func shortcuts(in menu: NSMenu? = NSApp.mainMenu) -> [Shortcut] {
+        guard let menu else { return [] }
+        var result: [Shortcut] = []
+        func walk(_ menu: NSMenu, top: String) {
+            for item in menu.items {
+                if let sub = item.submenu {
+                    walk(sub, top: top.isEmpty ? sub.title : top)
+                } else if !item.keyEquivalent.isEmpty, !item.isHidden, !item.isAlternate {
+                    result.append(Shortcut(menu: top, title: item.title, keys: keys(item)))
+                }
+            }
+        }
+        walk(menu, top: "")
+        return result
+    }
+
+    private static func keys(_ item: NSMenuItem) -> String {
+        let m = item.keyEquivalentModifierMask
+        var text = ""
+        if m.contains(.control) { text += "⌃" }
+        if m.contains(.option) { text += "⌥" }
+        if m.contains(.shift) { text += "⇧" }
+        if m.contains(.command) { text += "⌘" }
+        let key: String
+        switch item.keyEquivalent.unicodeScalars.first.map({ Int($0.value) }) {
+        case NSLeftArrowFunctionKey: key = "←"
+        case NSRightArrowFunctionKey: key = "→"
+        case NSUpArrowFunctionKey: key = "↑"
+        case NSDownArrowFunctionKey: key = "↓"
+        case 0x0D: key = "↩"
+        case 0x1B: key = "⎋"
+        case 0x09: key = "⇥"
+        case 0x08, 0x7F: key = "⌫"
+        default: key = item.keyEquivalent.uppercased()
+        }
+        return text + key
+    }
+
+    // MARK: 詳細
+
+    func revealDataDirectory() {
+        NSWorkspace.shared.activateFileViewerSelecting([dataDirectory])
+    }
+}
