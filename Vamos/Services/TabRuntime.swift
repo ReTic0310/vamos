@@ -10,6 +10,8 @@ final class TabRuntime: NSObject {
     private let stateDirectory: URL
     private var views: [UUID: TabView] = [:]
     private var observations: [UUID: [NSKeyValueObservation]] = [:]
+    /// 音が鳴り始めた・止まったの知らせ（PageAudio。非公開のキーなので、使えるときだけ付ける）
+    private var audioObservers: [UUID: KeyObserver] = [:]
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
     private var lastCrash: [UUID: Date] = [:]
@@ -41,6 +43,8 @@ final class TabRuntime: NSObject {
     var onFullscreenChange: ((UUID, Bool) -> Void)?
     /// 戻る・進むができるか、読み込み中かが変わった（サイドバーの上のボタンを描き直す）
     var onNavigationStateChange: ((UUID) -> Void)?
+    /// 音が鳴り始めた・止まった・消した（サイドバーの印を描き直す）
+    var onAudioChange: ((UUID) -> Void)?
 
     /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     init(browser: Browser, directory: URL) {
@@ -103,6 +107,20 @@ final class TabRuntime: NSObject {
                 view.webView.reload()
             }
         }
+    }
+
+    // MARK: - 音（Arc と同じく、鳴っているタブに印を出し、押すと消す）
+
+    /// 読み込んでいないタブは鳴らないので `.silent`
+    func audioState(of id: UUID) -> PageAudio.State {
+        views[id].map { PageAudio.state(of: $0.webView) } ?? .silent
+    }
+
+    /// そのタブの音を消す・戻す。消すのはそのタブの WebView だけで、ほかのタブや macOS の音量は変えない
+    func toggleMute(_ id: UUID) {
+        guard let webView = views[id]?.webView else { return }
+        PageAudio.setMuted(PageAudio.state(of: webView) != .muted, webView)
+        onAudioChange?(id)
     }
 
     /// 今のページで広告ブロックを切っているか（メニューの表示）
@@ -235,6 +253,9 @@ final class TabRuntime: NSObject {
         webView.uiDelegate = self
         let view = TabView(webView: webView)
         views[id] = view
+        if PageAudio.isAvailable {
+            audioObservers[id] = KeyObserver(webView, key: PageAudio.observedKey) { [weak self] in self?.onAudioChange?(id) }
+        }
         observations[id] = [
             webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
                 MainActor.assumeIsolated {
@@ -286,6 +307,7 @@ final class TabRuntime: NSObject {
             }
             guard let view = views.removeValue(forKey: id) else { continue }
             observations[id] = nil
+            audioObservers[id] = nil
             lastCrash[id] = nil
             pendingWeight[id] = nil
             lastRecorded[id] = nil

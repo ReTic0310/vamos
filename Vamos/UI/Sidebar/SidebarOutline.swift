@@ -15,6 +15,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         /// 「タブ」の区分の行（閉じるボタンを出す）
         var isTab = false
         var isOpen = false
+        /// 音が鳴っている・消してある（読み込み済みのタブだけ）
+        var audio: PageAudio.State = .silent
         var children: [Row] = []
 
         init(id: UUID, kind: Kind) {
@@ -36,6 +38,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     var sectionMenu: (() -> NSMenu?)?
     /// 横向きの 2 本指スワイプ（Space の切り替え）を外へ渡す
     var onHorizontalScroll: ((NSEvent) -> Bool)?
+    var audioState: ((UUID) -> PageAudio.State)?
+    var onToggleMute: ((UUID) -> Void)?
 
     private static let headerID = UUID(), dividerID = UUID(), newTabID = UUID()
 
@@ -149,6 +153,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
             r.url = isTab ? tab.url : (tab.savedURL ?? tab.url)
             r.isAway = !isTab && tab.savedURL.map { !Self.samePage($0, tab.url) } ?? false
             r.isTab = isTab
+            r.audio = audioState?(tab.id) ?? .silent
             r.children = []
             return r
         case .folder(let folder):
@@ -448,8 +453,13 @@ private final class Cell: NSTableCellView {
     let icon = NSImageView()
     let title = NSTextField(labelWithString: "")
     private let accessory = IconButton("xmark", "", size: 22)
+    /// 音の印（鳴っている・消してあるタブだけ）。押すとそのタブの音を消す・戻す
+    private let audioButton = IconButton("speaker.wave.2.fill", "", size: 22)
     private var row: SidebarOutline.Row?
     private var titleTrailing: NSLayoutConstraint!
+    private var titleBeforeAudio: NSLayoutConstraint!
+    private var audioAtEdge: NSLayoutConstraint!
+    private var audioBeforeAccessory: NSLayoutConstraint!
     private var titleCenter: NSLayoutConstraint!
     var isHovered = false { didSet { updateAccessory() } }
 
@@ -467,14 +477,25 @@ private final class Cell: NSTableCellView {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         accessory.symbolSize = 10.5
         accessory.onClick = { [weak self] in self?.accessoryClicked() }
+        audioButton.symbolSize = 10.5
+        audioButton.isHidden = true
+        audioButton.onClick = { [weak self] in
+            guard let self, let row = self.row else { return }
+            self.outline?.onToggleMute?(row.id)
+        }
+        audioButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         addSubview(title)
+        addSubview(audioButton)
         addSubview(accessory)
         imageView = icon
         textField = title
         let left = Theme.sidebarInset + 10
         titleTrailing = title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -(Theme.sidebarInset + 8))
         titleCenter = title.centerYAnchor.constraint(equalTo: centerYAnchor)
+        titleBeforeAudio = title.trailingAnchor.constraint(lessThanOrEqualTo: audioButton.leadingAnchor, constant: -2)
+        audioAtEdge = audioButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Theme.sidebarInset + 6))
+        audioBeforeAccessory = audioButton.trailingAnchor.constraint(equalTo: accessory.leadingAnchor)
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: left),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -485,6 +506,8 @@ private final class Cell: NSTableCellView {
             titleTrailing,
             accessory.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Theme.sidebarInset + 6)),
             accessory.centerYAnchor.constraint(equalTo: centerYAnchor),
+            audioButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            audioAtEdge,
         ])
     }
 
@@ -544,6 +567,21 @@ private final class Cell: NSTableCellView {
             accessory.isHidden = true
         }
         accessory.needsDisplay = true
+        updateAudio()
+    }
+
+    /// 音の印。× が出ているときはその左、出ていないときは右端に置く
+    private func updateAudio() {
+        let audio = row?.kind == .tab ? row?.audio ?? .silent : .silent
+        audioButton.isHidden = audio == .silent
+        titleBeforeAudio.isActive = audio != .silent
+        if audio != .silent {
+            audioButton.symbol = audio == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+            audioButton.toolTip = audio == .muted ? "このタブの音を戻す" : "このタブの音を消す"
+            audioAtEdge.isActive = accessory.isHidden
+            audioBeforeAccessory.isActive = !accessory.isHidden
+            audioButton.needsDisplay = true
+        }
     }
 
     private func accessoryClicked() {

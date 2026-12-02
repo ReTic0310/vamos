@@ -9,6 +9,8 @@ final class FavoritesGrid: NSView {
     private var tiles: [Tile] = []
     private var dropIndex: Int?
     var menuProvider: ((UUID) -> NSMenu?)?
+    var audioState: ((UUID) -> PageAudio.State)?
+    var onToggleMute: ((UUID) -> Void)?
 
     static let maxColumns = 4
     static let tileHeight: CGFloat = 48
@@ -47,6 +49,7 @@ final class FavoritesGrid: NSView {
             tile.image = favicons.image(for: tab.savedURL ?? tab.url)
             tile.toolTip = tab.customTitle ?? tab.title
             tile.isSelected = browser.selectedTabID == tab.id
+            tile.audio = audioState?(tab.id) ?? .silent
             tile.needsDisplay = true
         }
         isHidden = favorites.isEmpty && dropIndex == nil
@@ -72,6 +75,11 @@ final class FavoritesGrid: NSView {
     fileprivate func clicked(_ tile: Tile) {
         guard let id = tile.id else { return }
         browser.selectTab(id)
+    }
+
+    fileprivate func toggleMute(_ tile: Tile) {
+        guard let id = tile.id else { return }
+        onToggleMute?(id)
     }
 
     fileprivate func menu(for tile: Tile) -> NSMenu? {
@@ -113,7 +121,13 @@ final class FavoritesGrid: NSView {
         var id: UUID?
         var image: NSImage?
         var isSelected = false
+        var audio: PageAudio.State = .silent
         private var downEvent: NSEvent?
+
+        /// 音の印（右上）。鳴っている・消してあるときだけ出し、押すとそのタブの音を消す・戻す（Arc と同じ）
+        private var speakerRect: NSRect {
+            NSRect(x: bounds.maxX - 20, y: 3, width: 17, height: 17)
+        }
 
         override var wantsUpdateLayer: Bool { false }
 
@@ -146,6 +160,10 @@ final class FavoritesGrid: NSView {
             } else if let globe = Theme.symbol("globe", size: 16, weight: .regular)?.tinted(colors.fg2) {
                 globe.draw(in: NSRect(x: bounds.midX - globe.size.width / 2, y: bounds.midY - globe.size.height / 2, width: globe.size.width, height: globe.size.height))
             }
+            if audio != .silent, let speaker = Theme.symbol(audio == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 9.5, weight: .medium)?.tinted(colors.fg2) {
+                let box = speakerRect
+                speaker.draw(in: NSRect(x: box.midX - speaker.size.width / 2, y: box.midY - speaker.size.height / 2, width: speaker.size.width, height: speaker.size.height))
+            }
         }
 
         override func mouseDown(with event: NSEvent) { downEvent = event }
@@ -159,7 +177,13 @@ final class FavoritesGrid: NSView {
         }
 
         override func mouseUp(with event: NSEvent) {
-            if downEvent != nil { grid?.clicked(self) }
+            if downEvent != nil {
+                if audio != .silent, speakerRect.insetBy(dx: -3, dy: -3).contains(convert(event.locationInWindow, from: nil)) {
+                    grid?.toggleMute(self)
+                } else {
+                    grid?.clicked(self)
+                }
+            }
             downEvent = nil
         }
 

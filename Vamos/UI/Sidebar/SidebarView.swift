@@ -22,6 +22,13 @@ final class SidebarView: NSView {
     private var lastSpaceID: UUID?
 
     var onNewTab: (() -> Void)?
+    /// タブの音の状態（TabRuntime）と、消す・戻す
+    var audioState: ((UUID) -> PageAudio.State)? {
+        didSet { outline.audioState = audioState; favorites.audioState = audioState }
+    }
+    var onToggleMute: ((UUID) -> Void)? {
+        didSet { outline.onToggleMute = onToggleMute; favorites.onToggleMute = onToggleMute }
+    }
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
 
     /// 重ねて出すときの、窓の縁からの余白
@@ -205,6 +212,12 @@ final class SidebarView: NSView {
             menu.addItem(Action("登録したページに戻る") { [weak self] in self?.browser.returnToSaved(id) }.item)
             menu.addItem(Action("今のページを登録し直す") { [weak self] in self?.browser.saveCurrentURL(id) }.item)
             menu.addItem(.separator())
+        }
+        // 音が鳴っている・消してあるタブ
+        switch audioState?(id) ?? .silent {
+        case .playing: menu.addItem(Action("このタブの音を消す") { [weak self] in self?.onToggleMute?(id) }.item)
+        case .muted: menu.addItem(Action("このタブの音を戻す") { [weak self] in self?.onToggleMute?(id) }.item)
+        case .silent: break
         }
         menu.addItem(Action("名前を変更") { [weak self] in self?.rename(id) }.item)
         if let url = browser.state.tab(id).map({ $0.savedURL ?? $0.url }) {
