@@ -78,7 +78,6 @@ Roa（Chrome 拡張、ストア公開中）は公開を一旦止め、新規開�
 | YouTube の動画内広告のブロック | コンテンツブロックの規則だけでは消せず、維持の続くスクリプトが要る【文献】 |
 | アカウント登録、端末間の同期 | 単一端末で使う |
 | 利用状況の収集・送信、クラッシュレポートの送信 | N-08 による |
-| Web インスペクタなど開発者向けの機能 | 開発は Chrome で行う。ブラウジングに集中できるものにする |
 | iOS 版、Windows 版、多言語化 | 利用者が 1 名で macOS のみ。UI は日本語のみ |
 
 ---
@@ -785,7 +784,7 @@ Roa の設定にあって Vamos にない項目（メンバーカード、表示
 | `websiteDataStore` | タブの Space が使うプロファイルのもの | 9.2 |
 | `isElementFullscreenEnabled` | 有効 | 動画の全画面 |
 | `javaScriptCanOpenWindowsAutomatically` | 無効 | N-06 |
-| `isInspectable` | 既定（無効）のまま | 開発者向けの機能は持たない（3.2） |
+| `isInspectable` | 設定の詳細の「Web インスペクタを使う」に従う（既定は切） | 利用者の求め（2026-12-03）。右クリックの「要素の詳細を表示」で開ける。表示メニューの ⌥⌘I は非公開の `_inspector`・`show` を使い、名前と型が合わなければその項目だけ灰色になる |
 | `allowsBackForwardNavigationGestures` | 有効 | 2 本指スワイプで戻る・進む |
 | `allowsMagnification` | 有効 | ピンチと 2 本指のダブルタップで拡大（Safari と同じ。`pageZoom` とは別） |
 | `inactiveSchedulingPolicy` | 既定のまま | 裏のタブの扱いは WebKit に任せる |

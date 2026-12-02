@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser.onEvent = { [weak self, weak runtime, weak windowController] event in
             switch event {
             case .changed:
+                runtime?.applyInspectable()
                 windowController?.render()
                 self?.settings?.model.refresh()
             case .preload(let id): runtime?.preload(id)

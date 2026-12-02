@@ -104,6 +104,11 @@ final class SettingsModel {
         set { browser.updateSettings { $0.searchEngine = newValue } }
     }
 
+    var webInspector: Bool {
+        get { state.settings.webInspector }
+        set { browser.updateSettings { $0.webInspector = newValue } }
+    }
+
     var suggestions: Bool {
         get { state.settings.suggestions }
         set { browser.updateSettings { $0.suggestions = newValue } }

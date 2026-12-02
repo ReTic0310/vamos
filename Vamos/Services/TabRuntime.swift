@@ -80,6 +80,7 @@ final class TabRuntime: NSObject {
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
+        webView.isInspectable = browser.state.settings.webInspector
         if let data = try? Data(contentsOf: stateURL(id)) {
             // 戻る・進むの履歴が復元され、今のページが読み込み直される
             webView.interactionState = data
@@ -111,6 +112,12 @@ final class TabRuntime: NSObject {
                 view.webView.reload()
             }
         }
+    }
+
+    /// 設定の「Web インスペクタを使う」を、開いているタブにも当てる
+    func applyInspectable() {
+        let on = browser.state.settings.webInspector
+        for view in views.values where view.webView.isInspectable != on { view.webView.isInspectable = on }
     }
 
     // MARK: - 音（Arc と同じく、鳴っているタブに印を出し、押すと消す）

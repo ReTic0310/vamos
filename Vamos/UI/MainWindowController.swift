@@ -463,6 +463,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                                       attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
+    /// Web インスペクタを開く（設定で入れたときだけ）
+    @objc func showWebInspector(_ sender: Any?) {
+        guard let webView = currentWebView else { return }
+        WebInspector.show(webView)
+    }
+
     /// 今のタブの音を消す・戻す（鳴っているか消してあるときだけ選べる）
     @objc func toggleMute(_ sender: Any?) {
         guard let id = browser.selectedTabID, runtime.audioState(of: id) != .silent else { return }
@@ -595,6 +601,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             let disabled = ContentBlocker.isException(blockableHost, in: browser.state.blockerExceptions)
             item.title = disabled ? "このサイトで広告ブロックを入れる" : "このサイトで広告ブロックを切る"
             return blockableHost != nil
+        case #selector(showWebInspector(_:)):
+            // 設定で切っているときと、非公開の開き方が使えなくなったときは灰色（右クリックからは開ける）
+            item.isHidden = !browser.state.settings.webInspector
+            return browser.state.settings.webInspector && WebInspector.canShowDirectly && currentWebView != nil
         case #selector(toggleMute(_:)):
             let state = browser.selectedTabID.map(runtime.audioState(of:)) ?? .silent
             item.title = state == .muted ? "このタブの音を戻す" : "このタブの音を消す"

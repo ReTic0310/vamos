@@ -28,3 +28,18 @@ struct PageAudioTests {
         #expect(observer == nil && webView == nil)
     }
 }
+
+/// Web インスペクタ（⌥⌘I だけ非公開の開き方を使う）
+@MainActor
+struct WebInspectorTests {
+    @Test func 今のmacOSで直接開ける() {
+        #expect(WebInspector.canShowDirectly)
+    }
+
+    /// 設定で切っているときは開かない
+    @Test func 切っているときは開かない() {
+        let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        #expect(!webView.isInspectable)
+        #expect(!WebInspector.show(webView))
+    }
+}

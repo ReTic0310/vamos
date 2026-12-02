@@ -125,6 +125,8 @@ struct Settings: Codable, Equatable, Sendable {
     var sidebarPinned: Bool
     /// URL バーの出し方（10.2）
     var urlBar: URLBarMode = .hover
+    /// Web インスペクタを使う（既定は切。設定の詳細）
+    var webInspector = false
 
     static let `default` = Settings(
         searchEngine: .google,
@@ -136,7 +138,7 @@ struct Settings: Codable, Equatable, Sendable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar
+        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar, webInspector
     }
 
     init(searchEngine: SearchEngine, suggestions: Bool, archiveAfterHours: Int?, sidebarWidth: Double, sidebarPinned: Bool, urlBar: URLBarMode) {
@@ -158,6 +160,7 @@ struct Settings: Codable, Equatable, Sendable {
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? d.sidebarWidth
         sidebarPinned = try c.decodeIfPresent(Bool.self, forKey: .sidebarPinned) ?? d.sidebarPinned
         urlBar = (try? c.decodeIfPresent(URLBarMode.self, forKey: .urlBar)) ?? d.urlBar
+        webInspector = try c.decodeIfPresent(Bool.self, forKey: .webInspector) ?? false
     }
 }
 

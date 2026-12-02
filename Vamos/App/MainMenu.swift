@@ -97,6 +97,7 @@ enum MainMenu {
         // 分割（F-20、⌃⇧= / ⌃⇧-）と翻訳（F-21）は v0.3。使えない項目は置かない
         menu.addItem(item("このサイトで広告ブロックを切る", "toggleContentBlocker:"))            // F-18
         menu.addItem(item("このタブの音を消す", "toggleMute:", "m", [.control]))                // 音（Arc と同じ印）
+        menu.addItem(item("Web インスペクタを開く", "showWebInspector:", "i", [.command, .option])) // 設定で入れたときだけ出す
         menu.addItem(.separator())
         menu.addItem(standard("フルスクリーンにする", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
         return menu

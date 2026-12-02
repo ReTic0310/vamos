@@ -149,7 +149,7 @@ struct ProfileSettingsView: View {
                 } header: {
                     Text("サイトの権限")
                 } footer: {
-                    Text("サイトがカメラやマイクを求めたときの決定です。取り消すと、次に求められたときにまた聞きます。")
+                    Text("サイトがカメラ・マイク・通知を求めたときの決定です。取り消すと、次に求められたときにまた聞きます。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -294,6 +294,15 @@ struct AdvancedSettingsView: View {
                 Text(model.blockerFooter)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle(isOn: Binding(get: { model.webInspector }, set: { model.webInspector = $0 })) {
+                    Text("Web インスペクタを使う")
+                    Text("右クリックの「要素の詳細を表示」と、表示メニューの「Web インスペクタを開く」（⌥⌘I）で開きます")
+                }
+            } header: {
+                Text("開発")
             }
 
             Section {
