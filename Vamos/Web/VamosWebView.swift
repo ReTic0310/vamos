@@ -12,6 +12,8 @@ final class VamosWebView: WKWebView {
         super.init(frame: .zero, configuration: configuration)
         // 12 章
         allowsBackForwardNavigationGestures = true
+        // ピンチと 2 本指のダブルタップで拡大（Safari と同じ。pageZoom とは別の、見た目だけの拡大）
+        allowsMagnification = true
     }
 
     @available(*, unavailable)

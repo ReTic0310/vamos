@@ -776,6 +776,7 @@ Roa の設定にあって Vamos にない項目（メンバーカード、表示
 | `javaScriptCanOpenWindowsAutomatically` | 無効 | N-06 |
 | `isInspectable` | 既定（無効）のまま | 開発者向けの機能は持たない（3.2） |
 | `allowsBackForwardNavigationGestures` | 有効 | 2 本指スワイプで戻る・進む |
+| `allowsMagnification` | 有効 | ピンチと 2 本指のダブルタップで拡大（Safari と同じ。`pageZoom` とは別） |
 | `inactiveSchedulingPolicy` | 既定のまま | 裏のタブの扱いは WebKit に任せる |
 | `upgradeKnownHostsToHTTPS` | 既定（有効）のまま | |
 | `isFraudulentWebsiteWarningEnabled` | 既定（有効）のまま | |
