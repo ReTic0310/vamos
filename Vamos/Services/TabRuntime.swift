@@ -114,6 +114,20 @@ final class TabRuntime: NSObject {
         }
     }
 
+    /// プロファイルのデータストアを消す。そのプロファイルの WebView は先に破棄してある。
+    /// 「使用中」で失敗したら削除待ちのまま残り、次回の起動直後にやり直す（9.2）
+    func removeDataStore(_ dataStoreID: UUID) {
+        dataStores = dataStores.filter { $0.value.identifier != dataStoreID }
+        Task {
+            do {
+                try await WKWebsiteDataStore.remove(forIdentifier: dataStoreID)
+                browser.dataStoreRemoved(dataStoreID)
+            } catch {
+                logger.error("データストアを消せない（次回の起動でやり直す）：\(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
     /// 終了時：読み込み済みのすべてのタブの状態を保存する
     func saveAllInteractionStates() {
         views.keys.forEach(saveInteractionState)

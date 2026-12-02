@@ -15,6 +15,8 @@ final class Browser {
         case load(UUID, URL)
         /// WebView を破棄する。`removeSavedState` なら `tabs/<ID>.state` も消す
         case discard([UUID], removeSavedState: Bool)
+        /// このデータストアを消す。済んだら `dataStoreRemoved` を呼んでもらう（9.2）
+        case removeDataStore(UUID)
     }
 
     private(set) var state: BrowserState
@@ -27,7 +29,7 @@ final class Browser {
     /// ページが開いたタブ → 開いた元のタブ。`window.close()` で戻る先（保存しない）
     private var openers: [UUID: UUID] = [:]
     /// 選んだ順（新しいものが末尾）。「直前に見ていたタブ」に使う（保存しない）
-    private var visited: [UUID] = []
+    var visited: [UUID] = []
 
     init(state: BrowserState) {
         self.state = state.repaired()
@@ -82,7 +84,7 @@ final class Browser {
         selectTab(id, notify: true)
     }
 
-    private func selectTab(_ id: UUID, notify: Bool) {
+    func selectTab(_ id: UUID, notify: Bool) {
         guard state.reachableTabIDs(in: activeSpace).contains(id) else { return }
         let date = now()
         // 離れる側にも時刻を残す。「直前に見ていたタブ」と自動アーカイブの判定に使う
@@ -165,7 +167,7 @@ final class Browser {
     }
 
     /// 直前に見ていたタブ。なければ隣のタブ。それもなければなし（9.1）
-    private func nextSelection(afterClosing id: UUID, orderBefore: [UUID]) -> UUID? {
+    func nextSelection(afterClosing id: UUID, orderBefore: [UUID]) -> UUID? {
         let reachable = state.reachableTabIDs(in: activeSpace).subtracting([id])
         if let last = visited.last(where: { $0 != id && reachable.contains($0) }) {
             return last
@@ -202,12 +204,335 @@ final class Browser {
 
     // MARK: - 部品
 
-    private var activeSpaceIndex: Int {
+    var activeSpaceIndex: Int {
         state.spaces.firstIndex { $0.id == state.activeSpaceID } ?? 0
     }
 
-    private func commit() {
+    func commit() {
         persist?(state)
         onEvent?(.changed)
+    }
+}
+
+// MARK: - Space（F-03、9.2）
+
+extension Browser {
+    @discardableResult
+    func createSpace(name: String, color: String, profileID: UUID) -> UUID {
+        let profileID = state.profile(profileID) != nil ? profileID : state.profiles[0].id
+        let space = Space(id: UUID(), name: name, color: color, profileID: profileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)
+        state.spaces.insert(space, at: activeSpaceIndex + 1)
+        state.activeSpaceID = space.id
+        commit()
+        return space.id
+    }
+
+    /// プロファイルを変えたら、その Space のタブは新しいプロファイルで読み込み直す
+    func updateSpace(_ id: UUID, name: String? = nil, color: String? = nil, profileID: UUID? = nil) {
+        guard let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { state.spaces[s].name = name }
+        if let color { state.spaces[s].color = color }
+        if let profileID, profileID != state.spaces[s].profileID, state.profile(profileID) != nil {
+            let space = state.spaces[s]
+            let ids = space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
+            state.spaces[s].profileID = profileID
+            // 前のプロファイルのお気に入りを指していた選択と分割は外れる
+            state = state.repaired()
+            onEvent?(.discard(ids, removeSavedState: false))
+        }
+        commit()
+    }
+
+    /// Space とそのピン留めとタブを消す。最後の 1 つは消せない（確認は UI が出す）
+    func deleteSpace(_ id: UUID) {
+        guard state.spaces.count > 1, let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        let space = state.spaces.remove(at: s)
+        let ids = space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
+        visited.removeAll { ids.contains($0) }
+        onEvent?(.discard(ids, removeSavedState: true))
+        if state.activeSpaceID == id {
+            state.activeSpaceID = state.spaces[min(s, state.spaces.count - 1)].id
+        }
+        commit()
+    }
+
+    /// 戻ったときは、その Space で最後に選んでいたタブを表示する
+    func switchSpace(_ id: UUID) {
+        guard id != state.activeSpaceID, state.space(id) != nil else { return }
+        state.activeSpaceID = id
+        commit()
+    }
+
+    /// 次・前の Space。端では止まる
+    func switchSpace(offset: Int) {
+        let next = activeSpaceIndex + offset
+        guard state.spaces.indices.contains(next) else { return }
+        switchSpace(state.spaces[next].id)
+    }
+
+    /// n 番目（1 始まり）
+    func switchSpace(atIndex n: Int) {
+        guard n >= 1, n <= state.spaces.count else { return }
+        switchSpace(state.spaces[n - 1].id)
+    }
+
+    func moveSpace(_ id: UUID, to index: Int) {
+        guard let from = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        let space = state.spaces.remove(at: from)
+        let to = max(0, min(from < index ? index - 1 : index, state.spaces.count))
+        state.spaces.insert(space, at: to)
+        commit()
+    }
+}
+
+// MARK: - プロファイル（9.2）
+
+extension Browser {
+    @discardableResult
+    func createProfile(name: String) -> UUID {
+        let profile = Profile(id: UUID(), name: name, dataStoreID: UUID(), favorites: [])
+        state.profiles.append(profile)
+        commit()
+        return profile.id
+    }
+
+    func renameProfile(_ id: UUID, name: String) {
+        guard let p = state.profiles.firstIndex(where: { $0.id == id }), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        state.profiles[p].name = name
+        commit()
+    }
+
+    /// 使っている Space がないときだけ消せる。最後の 1 つは消せない
+    func canDeleteProfile(_ id: UUID) -> Bool {
+        state.profiles.count > 1 && !state.spaces.contains { $0.profileID == id }
+    }
+
+    /// WebView をすべて破棄 → データストアの削除を頼む。失敗しても削除待ちとして残り、次回の起動直後にやり直す
+    func deleteProfile(_ id: UUID) {
+        guard canDeleteProfile(id), let p = state.profiles.firstIndex(where: { $0.id == id }) else { return }
+        let profile = state.profiles.remove(at: p)
+        state.permissions.removeAll { $0.profileID == id }
+        state.pendingStoreRemovals.append(profile.dataStoreID)
+        onEvent?(.discard(profile.favorites.map(\.id), removeSavedState: true))
+        onEvent?(.removeDataStore(profile.dataStoreID))
+        commit()
+    }
+
+    func dataStoreRemoved(_ dataStoreID: UUID) {
+        state.pendingStoreRemovals.removeAll { $0 == dataStoreID }
+        commit()
+    }
+}
+
+// MARK: - 項目の整理（9.1）
+
+extension Browser {
+    /// 項目を置く先。index は置く前の並びでの位置（ドラッグで落とした位置）
+    enum Destination: Equatable {
+        /// 今の Space のプロファイルのお気に入り
+        case favorites(index: Int)
+        /// 今の Space のピン留め。`parent` はフォルダ
+        case pinned(parent: UUID?, index: Int)
+        /// 今の Space のタブ
+        case tabs(index: Int)
+        /// 別の Space。タブはその「タブ」の先頭へ、ほかはピン留めの末尾へ
+        case space(UUID)
+    }
+
+    /// 並べ替え、区分の移動、フォルダへの出し入れ、別の Space への移動
+    func move(_ id: UUID, to destination: Destination) {
+        let space = activeSpace
+        let sourcePlace = state.place(of: id)
+        let isFolder = space.pinned.folder(id) != nil
+        guard sourcePlace != nil || isFolder else { return }
+        // フォルダはピン留めか別の Space にだけ置ける。自分の中へは入れない
+        if isFolder {
+            switch destination {
+            case .pinned(let parent?, _):
+                if parent == id || space.pinned.folder(id)?.children.contains(id: parent) == true { return }
+            case .pinned, .space: break
+            default: return
+            }
+        }
+        if case .space(let target) = destination, target == space.id { return }
+        let fromProfile = isFolder ? space.profileID : state.profileID(ofTab: id)
+        let movedTabIDs = isFolder ? (space.pinned.folder(id).map { Node.folder($0).allTabs.map(\.id) } ?? []) : [id]
+
+        // 取り除く。同じ並びの中で後ろへ動かすときは、取り除いた分だけ位置を詰める
+        var adjust = 0
+        let node: Node
+        if isFolder {
+            if case .pinned(let parent, let index) = destination, let (p, i) = pinnedPosition(id), p == parent, i < index { adjust = 1 }
+            guard let removed = state.spaces[activeSpaceIndex].pinned.removeNode(id) else { return }
+            node = removed
+        } else {
+            guard let tab = state.tab(id) else { return }
+            switch (sourcePlace, destination) {
+            case (.favorite(let pid)?, .favorites(let index)) where pid == space.profileID:
+                if let i = state.profile(pid)?.favorites.firstIndex(where: { $0.id == id }), i < index { adjust = 1 }
+            case (.tab?, .tabs(let index)):
+                if let i = space.tabs.firstIndex(where: { $0.id == id }), i < index { adjust = 1 }
+            case (.pinned?, .pinned(let parent, let index)):
+                if let (p, i) = pinnedPosition(id), p == parent, i < index { adjust = 1 }
+            default: break
+            }
+            removeTab(id)
+            node = .tab(tab)
+        }
+
+        // 置く
+        let s = activeSpaceIndex
+        var toProfile = space.profileID
+        switch destination {
+        case .favorites(let index):
+            guard case .tab(var tab) = node, let p = state.profiles.firstIndex(where: { $0.id == space.profileID }) else { return }
+            tab.savedURL = tab.savedURL ?? tab.url
+            state.profiles[p].favorites.insert(tab, at: max(0, min(index - adjust, state.profiles[p].favorites.count)))
+        case .pinned(let parent, let index):
+            var node = node
+            if case .tab(var tab) = node { tab.savedURL = tab.savedURL ?? tab.url; node = .tab(tab) }
+            if !state.spaces[s].pinned.insertNode(node, parent: parent, at: index - adjust) {
+                state.spaces[s].pinned.append(node)
+            }
+        case .tabs(let index):
+            guard case .tab(var tab) = node else { return }
+            tab.savedURL = nil
+            state.spaces[s].tabs.insert(tab, at: max(0, min(index - adjust, state.spaces[s].tabs.count)))
+        case .space(let target):
+            guard let t = state.spaces.firstIndex(where: { $0.id == target }) else { return }
+            toProfile = state.spaces[t].profileID
+            if case .tab(var tab) = node, sourcePlace.map({ !$0.isSaved }) ?? false {
+                tab.savedURL = nil
+                state.spaces[t].tabs.insert(tab, at: 0)
+            } else {
+                var node = node
+                if case .tab(var tab) = node { tab.savedURL = tab.savedURL ?? tab.url; node = .tab(tab) }
+                state.spaces[t].pinned.append(node)
+            }
+            // 別の Space へ移したタブは、今の Space の選択と分割から外す
+            if let selected = state.spaces[s].selectedTabID, movedTabIDs.contains(selected) {
+                state.spaces[s].selectedTabID = nil
+                if let next = visited.last(where: { state.reachableTabIDs(in: activeSpace).contains($0) }) {
+                    selectTab(next, notify: false)
+                }
+            }
+            visited.removeAll { movedTabIDs.contains($0) }
+        }
+        // 分割の条件（9.13）と選択の行き先を直す
+        state = state.repaired()
+        // プロファイルの違う所へ移したタブは、移動先のプロファイルで読み込み直す
+        if fromProfile != toProfile {
+            onEvent?(.discard(movedTabIDs, removeSavedState: false))
+        }
+        commit()
+    }
+
+    /// ⌘D：タブをピン留めの末尾へ、ピン留めをタブの先頭へ。お気に入りには効かない
+    func togglePin(_ id: UUID) {
+        switch state.place(of: id) {
+        case .tab?: move(id, to: .pinned(parent: nil, index: activeSpace.pinned.count))
+        case .pinned?: move(id, to: .tabs(index: 0))
+        default: break
+        }
+    }
+
+    func togglePinSelected() {
+        guard let id = selectedTabID else { return }
+        togglePin(id)
+    }
+
+    /// サイドバーでの名前の変更。空なら元の題名に戻す
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if state.spaces[activeSpaceIndex].pinned.updateFolder(id, { if !name.isEmpty { $0.name = name } }) {
+            return commit()
+        }
+        state.updateTab(id) { $0.customTitle = name.isEmpty ? nil : name }
+        commit()
+    }
+
+    /// 「登録したページに戻る」
+    func returnToSaved(_ id: UUID) {
+        guard let saved = state.tab(id)?.savedURL else { return }
+        load(saved, inTab: id)
+    }
+
+    /// 「今のページを登録し直す」
+    func saveCurrentURL(_ id: UUID) {
+        guard state.place(of: id)?.isSaved == true else { return }
+        state.updateTab(id) { $0.savedURL = $0.url }
+        commit()
+    }
+
+    /// お気に入りとピン留めの「削除」。アーカイブには入れない
+    func deleteItem(_ id: UUID) {
+        guard state.place(of: id)?.isSaved == true else { return }
+        let wasSelected = selectedTabID == id
+        let orderBefore = state.sidebarOrder(spaceID: state.activeSpaceID)
+        removeTab(id)
+        visited.removeAll { $0 == id }
+        onEvent?(.discard([id], removeSavedState: true))
+        state = state.repaired()
+        if wasSelected, let next = nextSelection(afterClosing: id, orderBefore: orderBefore) {
+            selectTab(next, notify: false)
+        }
+        commit()
+    }
+
+    @discardableResult
+    func createFolder(name: String = "新しいフォルダ", parent: UUID? = nil) -> UUID {
+        let folder = Folder(id: UUID(), name: name, isOpen: true, children: [])
+        state.spaces[activeSpaceIndex].pinned.insertNode(.folder(folder), parent: parent, at: Int.max)
+        commit()
+        return folder.id
+    }
+
+    func setFolderOpen(_ id: UUID, _ isOpen: Bool) {
+        guard state.spaces[activeSpaceIndex].pinned.updateFolder(id, { $0.isOpen = isOpen }) else { return }
+        commit()
+    }
+
+    /// フォルダを削除すると、中身は 1 つ上の階層へ出る
+    func deleteFolder(_ id: UUID) {
+        guard state.spaces[activeSpaceIndex].pinned.dissolveFolder(id) else { return }
+        commit()
+    }
+
+    func setSidebarPinned(_ pinned: Bool) {
+        state.settings.sidebarPinned = pinned
+        commit()
+    }
+
+    func setSidebarWidth(_ width: Double) {
+        state.settings.sidebarWidth = min(400, max(200, width))
+        commit()
+    }
+
+    func updateSettings(_ body: (inout Settings) -> Void) {
+        body(&state.settings)
+        commit()
+    }
+
+    // MARK: 部品
+
+    /// どこにあるタブでも取り除く（選択は repaired() で外れる）
+    private func removeTab(_ id: UUID) {
+        for p in state.profiles.indices { state.profiles[p].favorites.removeAll { $0.id == id } }
+        for s in state.spaces.indices {
+            state.spaces[s].tabs.removeAll { $0.id == id }
+            _ = state.spaces[s].pinned.removeNode(id)
+        }
+    }
+
+    /// 今の Space のピン留めの中での（親フォルダ、位置）
+    private func pinnedPosition(_ id: UUID) -> (UUID?, Int)? {
+        func find(_ nodes: [Node], parent: UUID?) -> (UUID?, Int)? {
+            for (i, node) in nodes.enumerated() {
+                if node.id == id { return (parent, i) }
+                if case .folder(let folder) = node, let found = find(folder.children, parent: folder.id) { return found }
+            }
+            return nil
+        }
+        return find(activeSpace.pinned, parent: nil)
     }
 }

@@ -35,8 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .preload(let id): runtime?.preload(id)
             case .load(let id, let url): runtime?.load(url, in: id)
             case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
+            case .removeDataStore(let id): runtime?.removeDataStore(id)
             }
         }
+        // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
+        browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)
 
         self.store = store
         self.browser = browser

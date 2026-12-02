@@ -113,3 +113,96 @@ extension Array where Element == Node {
         return false
     }
 }
+
+// MARK: - 木の操作（ピン留めとフォルダ）
+
+extension Array where Element == Node {
+    /// どの深さにあっても取り除いて返す
+    mutating func removeNode(_ id: UUID) -> Node? {
+        if let i = firstIndex(where: { $0.id == id }) {
+            return remove(at: i)
+        }
+        for i in indices {
+            guard case .folder(var folder) = self[i] else { continue }
+            if let node = folder.children.removeNode(id) {
+                self[i] = .folder(folder)
+                return node
+            }
+        }
+        return nil
+    }
+
+    /// `parent` が nil なら一番上の階層。`index` は範囲に丸める
+    @discardableResult
+    mutating func insertNode(_ node: Node, parent: UUID?, at index: Int) -> Bool {
+        guard let parent else {
+            insert(node, at: Swift.max(0, Swift.min(index, count)))
+            return true
+        }
+        for i in indices {
+            guard case .folder(var folder) = self[i] else { continue }
+            if folder.id == parent {
+                folder.children.insert(node, at: Swift.max(0, Swift.min(index, folder.children.count)))
+                self[i] = .folder(folder)
+                return true
+            }
+            if folder.children.insertNode(node, parent: parent, at: index) {
+                self[i] = .folder(folder)
+                return true
+            }
+        }
+        return false
+    }
+
+    @discardableResult
+    mutating func updateFolder(_ id: UUID, _ body: (inout Folder) -> Void) -> Bool {
+        for i in indices {
+            guard case .folder(var folder) = self[i] else { continue }
+            if folder.id == id {
+                body(&folder)
+                self[i] = .folder(folder)
+                return true
+            }
+            if folder.children.updateFolder(id, body) {
+                self[i] = .folder(folder)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// フォルダを消し、中身をその場所（1 つ上の階層）へ出す
+    @discardableResult
+    mutating func dissolveFolder(_ id: UUID) -> Bool {
+        if let i = firstIndex(where: { $0.id == id }), case .folder(let folder) = self[i] {
+            replaceSubrange(i...i, with: folder.children)
+            return true
+        }
+        for i in indices {
+            guard case .folder(var folder) = self[i] else { continue }
+            if folder.children.dissolveFolder(id) {
+                self[i] = .folder(folder)
+                return true
+            }
+        }
+        return false
+    }
+
+    func folder(_ id: UUID) -> Folder? {
+        for node in self {
+            guard case .folder(let folder) = node else { continue }
+            if folder.id == id { return folder }
+            if let found = folder.children.folder(id) { return found }
+        }
+        return nil
+    }
+
+    /// `id` を中に含むか（フォルダを自分の中へ入れないための確認）
+    func contains(id: UUID) -> Bool {
+        contains { node in
+            if node.id == id { return true }
+            if case .folder(let folder) = node { return folder.children.contains(id: id) }
+            return false
+        }
+    }
+}
