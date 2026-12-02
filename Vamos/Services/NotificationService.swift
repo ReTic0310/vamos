@@ -20,6 +20,8 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     var webViewForTab: ((UUID) -> WKWebView?)?
     var onActivateTab: ((UUID) -> Void)?
     private var delivered: [String: Delivered] = [:]
+    /// macOS で切られている案内は、起動ごとに 1 回だけ（通知のたびに出さない）
+    private var explainedThisLaunch = false
     private let center: UNUserNotificationCenter?
     private let logger = Logger(subsystem: "Vamos", category: "Notifications")
 
@@ -84,7 +86,13 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     /// 保存した決定があればそれを返す。なければ表示中のタブで聞く（裏のタブからは聞かずに default を返す）
     private func request(tabID: UUID, profileID: UUID, origin: String) async -> String {
         let stored = browser.permission(profileID: profileID, origin: origin, kinds: [.notifications])
-        guard stored == .ask else { return Self.pageValue(stored) }
+        if stored == .deny { return "denied" }
+        if stored == .allow {
+            // サイトは許可済み。macOS 側で切られていたら、表示中のタブで案内する
+            if await authorizeSystem() { return "granted" }
+            if browser.selectedTabID == tabID, let view = promptHost?(tabID) { await explainSystemDenied(view, origin: origin) }
+            return "default"
+        }
         guard browser.selectedTabID == tabID, let view = promptHost?(tabID) else { return "default" }
         let answer = await view.ask(.init(
             origin: origin,
@@ -97,7 +105,22 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         browser.setPermission(profileID: profileID, origin: origin, kinds: [.notifications], decision: allowed ? .allow : .deny)
         guard allowed else { return "denied" }
         // macOS の許可（初回だけ macOS が聞く）。得られなければ、サイトの決定は保存したまま、ページには default を返す
-        return await authorizeSystem() ? "granted" : "default"
+        if await authorizeSystem() { return "granted" }
+        await explainSystemDenied(view, origin: origin)
+        return "default"
+    }
+
+    /// macOS の設定で Vamos の通知が切られている（一度断ると macOS はもう聞かない）。黙って失敗させず、設定の場所を示す
+    private func explainSystemDenied(_ view: TabView, origin: String) async {
+        let answer = await view.ask(.init(
+            origin: origin,
+            message: "macOS の設定で、Vamos の通知が切られています。\n「システム設定」の「通知」で Vamos の「通知を許可」を入れると届きます。",
+            buttons: ["閉じる", "設定を開く"],
+            cancelIndex: 0
+        ))
+        if answer.button == 1, let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "com.reticlab.vamos")") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func authorizeSystem() async -> Bool {
@@ -117,7 +140,14 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private func show(tabID: UUID, pageID: String, origin: String, host: String, title: String, body: String, tag: String, silent: Bool) async -> Bool {
-        guard let center, await authorizeSystem() else { return false }
+        guard let center else { return false }
+        guard await authorizeSystem() else {
+            if browser.selectedTabID == tabID, !explainedThisLaunch, let view = promptHost?(tabID) {
+                explainedThisLaunch = true
+                await explainSystemDenied(view, origin: origin)
+            }
+            return false
+        }
         let content = UNMutableNotificationContent()
         content.title = String(title.prefix(200))
         // 副題にサイトのホスト名（どのサイトからか分かるように。N-04）
