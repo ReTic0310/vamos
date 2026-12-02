@@ -11,7 +11,6 @@ final class VamosWebView: WKWebView {
         self.tabID = tabID
         super.init(frame: .zero, configuration: configuration)
         // 12 章
-        isInspectable = true
         allowsBackForwardNavigationGestures = true
     }
 

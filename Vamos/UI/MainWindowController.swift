@@ -156,12 +156,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     // MARK: - パスワードの自動入力（F-08）
 
     /// Apple パスワードのパネルを、入力中の欄に出す（9.7）。非公開 API（4.3）
+    /// macOS の更新でこの API が消えたら、呼ばずに項目を押せなくする（P-6）。代替はパスワードアプリからのコピーと貼り付け
+    private static let passwordsCommand = Selector(("_handleInsertFromPasswordsCommand:"))
+
+    private var canAutofillPassword: Bool {
+        guard let webView = currentWebView else { return false }
+        return NSApp.target(forAction: Self.passwordsCommand, to: webView, from: nil) != nil
+    }
+
     @objc func autofillPassword(_ sender: Any?) {
-        guard let webView = currentWebView, let window else { return }
+        guard let webView = currentWebView, let window, canAutofillPassword else { return }
         if !((window.firstResponder as? NSView)?.isDescendant(of: webView) ?? false) {
             window.makeFirstResponder(webView)
         }
-        NSApp.sendAction(Selector(("_handleInsertFromPasswordsCommand:")), to: nil, from: nil)
+        NSApp.sendAction(Self.passwordsCommand, to: nil, from: nil)
     }
 
     // MARK: - Chrome で開く（F-09）
@@ -186,8 +194,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(goForward(_:)): return webView?.canGoForward ?? false
         case #selector(stopLoading(_:)): return webView?.isLoading ?? false
         case #selector(reloadPage(_:)), #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)),
-             #selector(printPage(_:)), #selector(autofillPassword(_:)):
+             #selector(printPage(_:)):
             return webView != nil
+        case #selector(autofillPassword(_:)): return canAutofillPassword
         case #selector(copyURL(_:)): return browser.selectedTab != nil
         case #selector(closeTab(_:)): return commandBar != nil || browser.selectedTabID != nil
         case #selector(openInChrome(_:)): return browser.selectedTab != nil && chromeURL != nil

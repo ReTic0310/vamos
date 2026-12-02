@@ -92,7 +92,6 @@ enum MainMenu {
         menu.addItem(item("分割を解く", "unsplitTabs:", "-", [.control, .shift]))
         menu.addItem(.separator())
         menu.addItem(item("このページを翻訳", "translatePage:"))                              // F-21
-        menu.addItem(item("Web インスペクタ", "showWebInspector:", "i", [.command, .option])) // F-10
         menu.addItem(.separator())
         menu.addItem(standard("フルスクリーンにする", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
         return menu
