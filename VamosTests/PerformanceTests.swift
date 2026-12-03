@@ -4,13 +4,15 @@ import Testing
 import WebKit
 @testable import Vamos
 
-/// 速さの見張り。測った値を出し、余裕を大きく取った上限を超えたら落とす（遅い機械や並行実行でも揺れないように）
+/// 速さの見張り。測った値を出し、余裕を大きく取った上限を超えたら落とす（遅い機械や並行実行でも揺れないように）。
+/// メインを長く占めると、並んで動く WebKit のテストが待ちくたびれるので、測る合間と重い準備の途中でメインを譲る
 @MainActor
 struct PerformanceTests {
     /// 中央値（ミリ秒）
-    static func measure(_ label: String, runs: Int = 5, _ body: () throws -> Void) rethrows -> Double {
+    static func measure(_ label: String, runs: Int = 5, _ body: () throws -> Void) async rethrows -> Double {
         var samples: [Double] = []
         for _ in 0..<runs {
+            await Task.yield()
             let start = ContinuousClock.now
             try body()
             let elapsed = ContinuousClock.now - start
@@ -75,12 +77,22 @@ struct PerformanceTests {
         }
     }
 
-    @Test func 状態の保存_1千と1万のタブ() throws {
+    /// 10 万件の履歴のファイルを作る。途中でメインを譲る
+    static func makeHistoryFile(_ file: URL, profile: UUID, now: Date) async {
+        let store = HistoryStore(file: file, now: now)
+        for (i, entry) in history(100_000, now: now).enumerated() {
+            store.record(profileID: profile, url: entry.url, title: entry.title, weight: 1, at: entry.lastVisit)
+            if i % 2_000 == 0 { await Task.yield() }
+        }
+        store.flush()
+    }
+
+    @Test func 状態の保存_1千と1万のタブ() async throws {
         for n in [1_000, 10_000] {
             let state = Self.bigState(tabs: n)
             var data = Data()
-            let encode = try Self.measure("state encode \(n) tabs") { data = try StateCoding.encoder().encode(state) }
-            let decode = try Self.measure("state decode \(n) tabs (\(data.count / 1024) KB)") {
+            let encode = try await Self.measure("state encode \(n) tabs") { data = try StateCoding.encoder().encode(state) }
+            let decode = try await Self.measure("state decode \(n) tabs (\(data.count / 1024) KB)") {
                 _ = try StateMigration.decode(data) { _ in }
             }
             #expect(encode < Double(n) * 0.2)
@@ -89,12 +101,12 @@ struct PerformanceTests {
     }
 
     /// 保存の予約が来たとき、メインで待つ時間（エンコードは書き込みのキューで行う）
-    @Test func 状態の保存でメインを止めない_1万のタブ() throws {
+    @Test func 状態の保存でメインを止めない_1万のタブ() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfSave-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = StateStore(directory: dir)
         let state = Self.bigState(tabs: 10_000)
-        let main = Self.measure("state save main-thread cost 10k tabs") {
+        let main = await Self.measure("state save main-thread cost 10k tabs") {
             store.scheduleSave(state)
             store.flush(sync: false)
         }
@@ -103,24 +115,24 @@ struct PerformanceTests {
         #expect(main < 20)
     }
 
-    @Test func コマンドバーの候補_10万件の履歴() {
+    @Test func コマンドバーの候補_10万件の履歴() async {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let history = Self.history(100_000, now: now)
         let state = Self.bigState(tabs: 1_000)
         var keys: [CommandBarModel.HistoryKey] = []
-        let index = Self.measure("history keys 100k (once per command bar)", runs: 3) { keys = history.map(CommandBarModel.historyKey) }
+        let index = await Self.measure("history keys 100k (once per command bar)", runs: 3) { keys = history.map(CommandBarModel.historyKey) }
         let context = CommandBarModel.Context(state: state, spaceID: state.activeSpaceID, selectedTabID: nil, actions: [], history: history, historyKeys: keys, now: now)
         var rows: [Suggestion] = []
-        let typed = Self.measure("suggestions 100k history ('exam')") { rows = CommandBarModel.suggestions(for: "exam", context) }
+        let typed = await Self.measure("suggestions 100k history ('exam')") { rows = CommandBarModel.suggestions(for: "exam", context) }
         #expect(rows.count == CommandBarModel.maxRows)
-        let words = Self.measure("suggestions 100k history ('記事 99')") { rows = CommandBarModel.suggestions(for: "記事 99", context) }
-        let recent = Self.measure("recent 100k history") { rows = CommandBarModel.recent(context) }
-        let inline = Self.measure("completion 100k history") { _ = CommandBarModel.completion(for: "host12", history: history, now: now) }
+        let words = await Self.measure("suggestions 100k history ('記事 99')") { rows = CommandBarModel.suggestions(for: "記事 99", context) }
+        let recent = await Self.measure("recent 100k history") { rows = CommandBarModel.recent(context) }
+        let inline = await Self.measure("completion 100k history") { _ = CommandBarModel.completion(for: "host12", history: history, now: now) }
         #expect(typed < 2_000 && words < 2_000 && recent < 1_000 && inline < 1_000 && index < 3_000)
     }
 
     /// 速くした履歴の候補が、前の作り（全件を小文字にして contains し、重みで並べ替える）と同じ結果になる
-    @Test func 履歴の候補は前の作りと同じ() {
+    @Test func 履歴の候補は前の作りと同じ() async {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var history = Self.history(3_000, now: now)
         history += [
@@ -153,19 +165,13 @@ struct PerformanceTests {
         #expect(recent == Array(expectedRecent))
     }
 
-    @Test func 履歴の読み込み_10万件() throws {
+    @Test func 履歴の読み込み_10万件() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfHistory-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "history.sqlite")
         let profile = UUID()
         let now = Date()
-        do {
-            let store = HistoryStore(file: file, now: now)
-            for entry in Self.history(100_000, now: now) {
-                store.record(profileID: profile, url: entry.url, title: entry.title, weight: 1, at: entry.lastVisit)
-            }
-            store.flush()
-        }
+        await Self.makeHistoryFile(file, profile: profile, now: now)
         let before = Self.footprintMB()
         var kept: HistoryStore? = HistoryStore(file: file, now: now)
         _ = kept?.all(profileID: profile).count
@@ -174,10 +180,10 @@ struct PerformanceTests {
         var count = 0
         // 起動の道筋で待つのは、ファイルを開くところまで（読み込みは裏で進む）
         var stores: [HistoryStore] = []
-        let open = Self.measure("history init on launch path 100k", runs: 3) { stores.append(HistoryStore(file: file, now: now)) }
+        let open = await Self.measure("history init on launch path 100k", runs: 3) { stores.append(HistoryStore(file: file, now: now)) }
         stores.forEach { $0.flush() }
         #expect(open < 1_000)
-        let load = Self.measure("history load 100k (init + first use)", runs: 3) {
+        let load = await Self.measure("history load 100k (init + first use)", runs: 3) {
             let store = HistoryStore(file: file, now: now)
             count = store.all(profileID: profile).count
         }
@@ -186,7 +192,7 @@ struct PerformanceTests {
     }
 
     /// 起動の道筋（最初の窓を出す前）：状態の読み込み、Browser・TabRuntime・履歴の組み立て。タブ 1 千、履歴 10 万件
-    @Test func 起動の道筋_1千のタブと10万件の履歴() throws {
+    @Test func 起動の道筋_1千のタブと10万件の履歴() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfLaunch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -194,15 +200,9 @@ struct PerformanceTests {
         try StateCoding.encoder().encode(state).write(to: dir.appending(path: "state.json"))
         let profile = state.profiles[0].id
         let now = Date()
-        do {
-            let history = HistoryStore(file: dir.appending(path: "history.sqlite"), now: now)
-            for entry in Self.history(100_000, now: now) {
-                history.record(profileID: profile, url: entry.url, title: entry.title, weight: 1, at: entry.lastVisit)
-            }
-            history.flush()
-        }
+        await Self.makeHistoryFile(dir.appending(path: "history.sqlite"), profile: profile, now: now)
         var sessions: [AppSession] = []
-        let launch = Self.measure("launch path AppSession 1k tabs + 100k history", runs: 3) {
+        let launch = await Self.measure("launch path AppSession 1k tabs + 100k history", runs: 3) {
             sessions.append(AppSession(directory: dir, dataStores: .memory, passwordService: "VamosPerfTests"))
         }
         // 裏の読み込みを済ませてから片付ける
@@ -210,21 +210,21 @@ struct PerformanceTests {
         #expect(launch < 3_000)
     }
 
-    @Test func サイドバーの描き直し_500のタブ() {
+    @Test func サイドバーの描き直し_500のタブ() async {
         let state = Self.bigState(tabs: 5_000)
         let browser = Browser(state: state)
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfIcons-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let favicons = FaviconStore(directory: dir)
         var outline = SidebarOutline(browser: browser, favicons: favicons)
-        let first = Self.measure("sidebar first render 500 tabs", runs: 5) {
+        let first = await Self.measure("sidebar first render 500 tabs", runs: 5) {
             outline = SidebarOutline(browser: browser, favicons: favicons)
             outline.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
             outline.render()
         }
         let tabID = browser.activeSpace.tabs[3].id
         var i = 0
-        let again = Self.measure("sidebar re-render after title change", runs: 9) {
+        let again = await Self.measure("sidebar re-render after title change", runs: 9) {
             i += 1
             browser.pageTitleChanged(tabID, title: "新しい題名 \(i)")
             outline.render()
@@ -233,7 +233,7 @@ struct PerformanceTests {
     }
 
     /// ポインタが動くたびの、重なりの下のページの判定（窓の中の見えているビューと、表示中の WebView 1 つ）
-    @Test func ポインタの移動ごとの重なりの判定() {
+    @Test func ポインタの移動ごとの重なりの判定() async {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -254,7 +254,7 @@ struct PerformanceTests {
         while let view = stack.popLast() { count += 1; stack.append(contentsOf: view.subviews) }
         let event = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 600, y: 400), modifierFlags: [], timestamp: 0,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
-        let cost = Self.measure("coverage per mouse move (\(count) views), x100") {
+        let cost = await Self.measure("coverage per mouse move (\(count) views), x100") {
             for _ in 0..<100 { VamosWebView.updateCoverage(in: window, event: event) }
         }
         #expect(!webView.isPointerCovered)
@@ -269,11 +269,11 @@ struct PerformanceTests {
         #expect(!webView.isPointerCovered)
     }
 
-    @Test func 題名の変更_1万のタブ() {
+    @Test func 題名の変更_1万のタブ() async {
         let browser = Browser(state: Self.bigState(tabs: 10_000))
         let tabID = browser.state.spaces[9].tabs.last!.id
         var i = 0
-        let change = Self.measure("pageTitleChanged 10k tabs", runs: 9) {
+        let change = await Self.measure("pageTitleChanged 10k tabs", runs: 9) {
             i += 1
             browser.pageTitleChanged(tabID, title: "題名 \(i)")
         }
