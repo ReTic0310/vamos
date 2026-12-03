@@ -54,8 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let directory = StateStore.defaultDirectory()
         guard let lock = InstanceLock(directory: directory) else {
             let alert = NSAlert()
-            alert.messageText = "Vamos はすでに起動しています"
-            alert.informativeText = "同じデータを 2 つの Vamos で同時に開くと、片方の変更が失われます。先に起動した Vamos を使ってください。"
+            alert.messageText = String(localized: "Vamos はすでに起動しています")
+            alert.informativeText = String(localized: "同じデータを 2 つの Vamos で同時に開くと、片方の変更が失われます。先に起動した Vamos を使ってください。")
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -135,10 +135,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Web エンジンのセキュリティ更新が入った：再起動すると効く。開いていたタブは元に戻る
     private func askRestartForWebKitUpdate() {
         let alert = NSAlert()
-        alert.messageText = "Web エンジンの更新が入りました"
-        alert.informativeText = "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻ります。"
-        alert.addButton(withTitle: "今すぐ再起動")
-        alert.addButton(withTitle: "あとで")
+        alert.messageText = String(localized: "Web エンジンの更新が入りました")
+        alert.informativeText = String(localized: "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻ります。")
+        alert.addButton(withTitle: String(localized: "今すぐ再起動"))
+        alert.addButton(withTitle: String(localized: "あとで"))
         let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
             self?.relaunch()
@@ -228,8 +228,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func importFromArc(_ sender: Any?) {
         guard let browser, let store else { return }
         let panel = NSOpenPanel()
-        panel.message = "Arc の StorableSidebar.json を選んでください"
-        panel.prompt = "選ぶ"
+        panel.message = String(localized: "Arc の StorableSidebar.json を選んでください")
+        panel.prompt = String(localized: "選ぶ")
         panel.allowedContentTypes = [.json]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -253,21 +253,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             result = try ArcImport.parse(Data(contentsOf: url))
         } catch {
             alert.alertStyle = .warning
-            alert.messageText = "取り込めませんでした"
+            alert.messageText = String(localized: "取り込めませんでした")
             alert.informativeText = (error as? ArcImport.Failure) == .notSidebar
-                ? "Space の一覧が見つかりません。Arc の StorableSidebar.json を選んでください。"
-                : "ファイルを JSON として読めません。"
+                ? String(localized: "Space の一覧が見つかりません。Arc の StorableSidebar.json を選んでください。")
+                : String(localized: "ファイルを JSON として読めません。")
             present(alert) { _ in }
             return
         }
-        alert.messageText = "Arc から取り込みますか？"
-        var lines = ["Space \(result.spaces.count) 個、ピン留め \(result.pinnedCount) 件、お気に入り \(result.favoriteCount) 件"]
-        if !result.customProfiles.isEmpty { lines.append("プロファイル：" + result.customProfiles.joined(separator: "、")) }
+        alert.messageText = String(localized: "Arc から取り込みますか？")
+        var lines = [String(localized: "Space \(result.spaces.count) 個、ピン留め \(result.pinnedCount) 件、お気に入り \(result.favoriteCount) 件")]
+        if !result.customProfiles.isEmpty { lines.append(String(localized: "プロファイル：\(L10n.list(result.customProfiles))")) }
         lines.append("")
-        lines.append("いまの Space と項目は残したまま、後ろに追加します。ピン留めしていないタブは取り込みません。")
+        lines.append(String(localized: "いまの Space と項目は残したまま、後ろに追加します。ピン留めしていないタブは取り込みません。"))
         alert.informativeText = lines.joined(separator: "\n")
-        alert.addButton(withTitle: "取り込む")
-        alert.addButton(withTitle: "キャンセル")
+        alert.addButton(withTitle: String(localized: "取り込む"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         present(alert) { response in
             guard response == .alertFirstButtonReturn else { return }
             Self.backup(url, into: directory)

@@ -91,7 +91,7 @@ enum StateSalvage {
                 if let t = node["tab"] { return tab(t).map { ["tab": $0] } }
                 guard var folder = node["folder"] as? [String: Any] else { dropped += 1; return nil }
                 fixID(&folder, "id")
-                if !(folder["name"] is String) { folder["name"] = "フォルダ" }
+                if !(folder["name"] is String) { folder["name"] = String(localized: "フォルダ") }
                 if !decodes(Bool.self, folder["isOpen"] as Any) { folder["isOpen"] = true }
                 folder["children"] = nodes(array(folder, "children"))
                 return ["folder": folder]
@@ -105,7 +105,7 @@ enum StateSalvage {
                 guard var profile = value as? [String: Any] else { dropped += 1; continue }
                 fixID(&profile, "id")
                 fixID(&profile, "dataStoreID")
-                if !(profile["name"] is String) { profile["name"] = "プロファイル" }
+                if !(profile["name"] is String) { profile["name"] = String(localized: "プロファイル") }
                 profile["favorites"] = tabs(array(profile, "favorites"))
                 guard decodes(Profile.self, profile) else { dropped += 1; continue }
                 profiles.append(profile)

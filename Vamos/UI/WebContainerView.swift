@@ -102,7 +102,7 @@ final class WebContainerView: NSView {
             let text = NSMutableAttributedString(string: "⌘T", attributes: [
                 .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: colors.fg2,
             ])
-            text.append(NSAttributedString(string: "  で新しいタブを開く", attributes: [
+            text.append(NSAttributedString(string: String(localized: "  で新しいタブを開く"), attributes: [
                 .font: NSFont.systemFont(ofSize: 13), .foregroundColor: colors.fg3,
             ]))
             hint.attributedStringValue = text
@@ -136,7 +136,7 @@ final class WebContainerView: NSView {
 /// 落とす先の半分を示す面（Space の色の濃い色で淡く塗り、細い枠と案内の文字）
 @MainActor
 private final class DropHint: NSView {
-    private let label = NSTextField(labelWithString: "ここに並べる")
+    private let label = NSTextField(labelWithString: String(localized: "ここに並べる"))
 
     override init(frame: NSRect) {
         super.init(frame: frame)

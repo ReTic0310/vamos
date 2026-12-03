@@ -7,9 +7,9 @@ import WebKit
 final class FindBar: CardView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let status = NSTextField(labelWithString: "")
-    private let previous = IconButton("chevron.up", "前を検索（⌘⇧G）", size: 24)
-    private let next = IconButton("chevron.down", "次を検索（⌘G）", size: 24)
-    private let close = IconButton("xmark", "閉じる（Esc）", size: 24)
+    private let previous = IconButton("chevron.up", String(localized: "前を検索（⌘⇧G）"), size: 24)
+    private let next = IconButton("chevron.down", String(localized: "次を検索（⌘G）"), size: 24)
+    private let close = IconButton("xmark", String(localized: "閉じる（Esc）"), size: 24)
     /// 検索する相手（表示中のタブ）
     weak var webView: WKWebView?
     var onClose: (() -> Void)?
@@ -24,7 +24,7 @@ final class FindBar: CardView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: Theme.textSize)
-        field.placeholderString = "ページ内を検索"
+        field.placeholderString = String(localized: "ページ内を検索")
         field.setAccessibilityIdentifier("findBar.field")
         field.delegate = self
         field.cell?.isScrollable = true
@@ -90,7 +90,7 @@ final class FindBar: CardView, NSTextFieldDelegate {
                 webView.find(string, configuration: configuration) { continuation.resume(returning: $0.matchFound) }
             }
             guard let self, !Task.isCancelled, self.field.stringValue == string else { return }
-            self.status.stringValue = found ? "" : "見つかりません"
+            self.status.stringValue = found ? "" : String(localized: "見つかりません")
             self.updateButtons()
         }
     }

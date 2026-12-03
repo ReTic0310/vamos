@@ -121,9 +121,9 @@ final class SettingsModel {
 
     func addProfile() {
         let names = Set(state.profiles.map(\.name))
-        var name = "新しいプロファイル"
+        var name = String(localized: "新しいプロファイル")
         var n = 2
-        while names.contains(name) { name = "新しいプロファイル \(n)"; n += 1 }
+        while names.contains(name) { name = String(localized: "新しいプロファイル \(n)"); n += 1 }
         selectedProfileID = browser.createProfile(name: name)
     }
 
@@ -139,10 +139,10 @@ final class SettingsModel {
     func deleteSelected() {
         guard let id = selectedProfileID, canDelete(id), let profile = state.profile(id) else { return }
         let alert = NSAlert()
-        alert.messageText = "プロファイル「\(profile.name)」を削除しますか？"
-        alert.informativeText = "このプロファイルのお気に入り、ログイン情報などのサイトのデータ、サイトの権限も消えます。元には戻せません。"
-        alert.addButton(withTitle: "削除")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "プロファイル「\(profile.name)」を削除しますか？")
+        alert.informativeText = String(localized: "このプロファイルのお気に入り、ログイン情報などのサイトのデータ、サイトの権限も消えます。元には戻せません。")
+        alert.addButton(withTitle: String(localized: "削除"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         browser.deleteProfile(id)
@@ -175,10 +175,10 @@ final class SettingsModel {
     /// 学習した内容を消す
     func clearRouting() {
         let alert = NSAlert()
-        alert.messageText = "外部リンクの振り分けで学習した内容を消しますか？"
-        alert.informativeText = "どのリンクをどの Space で使うかの記録を消します。ピン留めや保存したパスワードからの判断は残ります。"
-        alert.addButton(withTitle: "消す")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "外部リンクの振り分けで学習した内容を消しますか？")
+        alert.informativeText = String(localized: "どのリンクをどの Space で使うかの記録を消します。ピン留めや保存したパスワードからの判断は残ります。")
+        alert.addButton(withTitle: String(localized: "消す"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         router?.clear()
@@ -188,10 +188,10 @@ final class SettingsModel {
     func clearSiteData() {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let alert = NSAlert()
-        alert.messageText = "「\(profile.name)」のサイトのデータをすべて消しますか？"
-        alert.informativeText = "Cookie、サイトが保存したデータ、キャッシュを消します。このプロファイルで使っているサイトからはログアウトされます。"
-        alert.addButton(withTitle: "消す")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "「\(profile.name)」のサイトのデータをすべて消しますか？")
+        alert.informativeText = String(localized: "Cookie、サイトが保存したデータ、キャッシュを消します。このプロファイルで使っているサイトからはログアウトされます。")
+        alert.addButton(withTitle: String(localized: "消す"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { await runtime.removeAllWebsiteData(profileID: id) }
@@ -201,10 +201,10 @@ final class SettingsModel {
     func clearHistory() {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let alert = NSAlert()
-        alert.messageText = "「\(profile.name)」の履歴を消しますか？"
-        alert.informativeText = "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。元には戻せません。"
-        alert.addButton(withTitle: "消す")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "「\(profile.name)」の履歴を消しますか？")
+        alert.informativeText = String(localized: "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。元には戻せません。")
+        alert.addButton(withTitle: String(localized: "消す"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         history?.clear(profileID: id)
@@ -223,7 +223,7 @@ final class SettingsModel {
         var id: String { origin }
         /// 「カメラ：許可・マイク：許可」
         var summary: String {
-            entries.map { "\($0.kind.label)：\($0.decision == .allow ? "許可" : "許可しない")" }.joined(separator: "・")
+            L10n.list(entries.map { $0.decision == .allow ? String(localized: "\($0.kind.label)：許可") : String(localized: "\($0.kind.label)：許可しない") })
         }
     }
 
@@ -262,7 +262,7 @@ final class SettingsModel {
 
     /// 切ったサイトは、コマンドバーかメニューの「このサイトで広告ブロックを切る」で足す
     var blockerFooter: String {
-        "広告とトラッカーを止めます。サイトが正しく動かないときは、そのページでコマンドバーから「このサイトで広告ブロックを切る」を選んでください。"
+        String(localized: "広告とトラッカーを止めます。サイトが正しく動かないときは、そのページでコマンドバーから「このサイトで広告ブロックを切る」を選んでください。")
     }
 
     // MARK: 広告ブロックのリスト（9.10）
@@ -289,7 +289,7 @@ final class SettingsModel {
         if let date = updater?.state.lastUpdate, blocker.manifest?.generation.hasPrefix("u") == true {
             status.updated = date.formatted(date: .abbreviated, time: .shortened)
         } else if let built = blocker.manifest?.built {
-            status.updated = "同梱の版（\(built.formatted(date: .abbreviated, time: .omitted))）"
+            status.updated = String(localized: "同梱の版（\(built.formatted(date: .abbreviated, time: .omitted))）")
         }
         status.updating = updater?.isUpdating ?? false
         status.error = updater?.state.lastError
@@ -308,7 +308,7 @@ final class SettingsModel {
         switch name {
         case "easylist": "EasyList"
         case "easyprivacy": "EasyPrivacy"
-        case "adguard-japanese": "AdGuard 日本語フィルタ"
+        case "adguard-japanese": String(localized: "AdGuard 日本語フィルタ")
         case "ublock-filters": "uBlock filters"
         case "ublock-privacy": "uBlock filters – Privacy"
         case "ublock-unbreak": "uBlock filters – Unbreak"
@@ -333,10 +333,10 @@ final class SettingsModel {
     func deletePasskey(_ record: PasskeyRecord) {
         let alert = NSAlert()
         let account = record.userName.isEmpty ? record.userDisplayName : record.userName
-        alert.messageText = "\(record.rpID) のパスキーを削除しますか？"
-        alert.informativeText = (account.isEmpty ? "" : "アカウント：\(account)\n") + "削除すると、このパスキーではログインできなくなります。サイトのアカウント設定に残る登録は、サイトの側で消してください。"
-        alert.addButton(withTitle: "削除")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "\(record.rpID) のパスキーを削除しますか？")
+        alert.informativeText = (account.isEmpty ? "" : String(localized: "アカウント：\(account)\n")) + String(localized: "削除すると、このパスキーではログインできなくなります。サイトのアカウント設定に残る登録は、サイトの側で消してください。")
+        alert.addButton(withTitle: String(localized: "削除"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         runtime.passkeys.store.delete(record.id)
@@ -357,13 +357,13 @@ final class SettingsModel {
 
     /// 本人確認を通したときだけ読む（5 分は聞き直さない）
     func revealPassword(_ entry: PasswordEntry) async -> String? {
-        guard let context = await runtime.passwords.authenticate("\(entry.host) のパスワードを表示", nil) else { return nil }
+        guard let context = await runtime.passwords.authenticate(String(localized: "\(entry.displayHost) のパスワードを表示"), nil) else { return nil }
         return runtime.passwords.store.password(of: entry.id, context: context)
     }
 
     /// 本人確認を通したら、クリップボードへ写す（クリップボードの履歴アプリには残さない印を付ける）
     func copyPassword(_ entry: PasswordEntry) async {
-        guard let context = await runtime.passwords.authenticate("\(entry.host) のパスワードをコピー", nil),
+        guard let context = await runtime.passwords.authenticate(String(localized: "\(entry.displayHost) のパスワードをコピー"), nil),
               let password = runtime.passwords.store.password(of: entry.id, context: context) else { return }
         let pasteboard = NSPasteboard.general
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
@@ -380,10 +380,10 @@ final class SettingsModel {
 
     func deletePassword(_ entry: PasswordEntry) {
         let alert = NSAlert()
-        alert.messageText = "\(entry.host) のパスワードを削除しますか？"
-        alert.informativeText = (entry.username.isEmpty ? "" : "ユーザー名：\(entry.username)\n") + "キーチェーンからも消えます。元には戻せません。"
-        alert.addButton(withTitle: "削除")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = String(localized: "\(entry.displayHost) のパスワードを削除しますか？")
+        alert.informativeText = (entry.username.isEmpty ? "" : String(localized: "ユーザー名：\(entry.username)\n")) + String(localized: "キーチェーンからも消えます。元には戻せません。")
+        alert.addButton(withTitle: String(localized: "削除"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         runtime.passwords.store.delete(entry.id)
@@ -397,8 +397,8 @@ final class SettingsModel {
     func importPasswordsCSV() {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let panel = NSOpenPanel()
-        panel.message = "パスワードアプリで書き出した CSV を選んでください"
-        panel.prompt = "読み込む"
+        panel.message = String(localized: "パスワードアプリで書き出した CSV を選んでください")
+        panel.prompt = String(localized: "読み込む")
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -408,14 +408,14 @@ final class SettingsModel {
             let text = try String(contentsOf: url, encoding: .utf8)
             let parsed = try PasswordCSV.parse(text)
             let result = runtime.passwords.store.importCSV(parsed, into: id)
-            alert.messageText = "「\(profile.name)」に \(result.added) 件を読み込みました"
-            alert.informativeText = "すでにあったもの・重なったもの \(result.duplicates) 件、URL かパスワードのない行 \(result.skipped) 件は飛ばしました。\n読み込んだ CSV にはパスワードがそのまま書かれています。不要になったら削除してください。"
+            alert.messageText = String(localized: "「\(profile.name)」に \(result.added) 件を読み込みました")
+            alert.informativeText = String(localized: "すでにあったもの・重なったもの \(result.duplicates) 件、URL かパスワードのない行 \(result.skipped) 件は飛ばしました。\n読み込んだ CSV にはパスワードがそのまま書かれています。不要になったら削除してください。")
         } catch {
             alert.alertStyle = .warning
-            alert.messageText = "読み込めませんでした"
+            alert.messageText = String(localized: "読み込めませんでした")
             alert.informativeText = (error as? PasswordCSV.Failure) == .missingColumns
-                ? "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。"
-                : "ファイルを UTF-8 の CSV として読めません。"
+                ? String(localized: "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。")
+                : String(localized: "ファイルを UTF-8 の CSV として読めません。")
         }
         alert.runModal()
     }
@@ -498,10 +498,10 @@ enum DefaultBrowser {
                 done(isDefault)
                 if error != nil, !isDefault {
                     let alert = NSAlert()
-                    alert.messageText = "既定のブラウザにできませんでした"
-                    alert.informativeText = "システム設定の「デスクトップと Dock」にある「デフォルトの Web ブラウザ」で、Vamos を選んでください。"
-                    alert.addButton(withTitle: "システム設定を開く")
-                    alert.addButton(withTitle: "閉じる")
+                    alert.messageText = String(localized: "既定のブラウザにできませんでした")
+                    alert.informativeText = String(localized: "システム設定の「デスクトップと Dock」にある「デフォルトの Web ブラウザ」で、Vamos を選んでください。")
+                    alert.addButton(withTitle: String(localized: "システム設定を開く"))
+                    alert.addButton(withTitle: String(localized: "閉じる"))
                     if alert.runModal() == .alertFirstButtonReturn,
                        let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
                         NSWorkspace.shared.open(url)

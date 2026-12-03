@@ -53,10 +53,10 @@ struct SiteSearch: Equatable, Sendable {
     static let all: [SiteSearch] = [
         .init(name: "YouTube", aliases: ["youtube", "yt", "ユーチューブ"], template: "https://www.youtube.com/results?search_query=%s"),
         .init(name: "Google", aliases: ["google", "ぐーぐる"], template: "https://www.google.com/search?q=%s"),
-        .init(name: "Google 画像", aliases: ["images", "画像"], template: "https://www.google.com/search?tbm=isch&q=%s"),
-        .init(name: "Google マップ", aliases: ["maps", "地図", "マップ"], template: "https://www.google.com/maps/search/%s"),
+        .init(name: String(localized: "Google 画像"), aliases: ["images", "画像"], template: "https://www.google.com/search?tbm=isch&q=%s"),
+        .init(name: String(localized: "Google マップ"), aliases: ["maps", "地図", "マップ"], template: "https://www.google.com/maps/search/%s"),
         .init(name: "Gmail", aliases: ["gmail", "mail", "メール"], template: "https://mail.google.com/mail/u/0/#search/%s"),
-        .init(name: "Google ドライブ", aliases: ["drive", "ドライブ"], template: "https://drive.google.com/drive/search?q=%s"),
+        .init(name: String(localized: "Google ドライブ"), aliases: ["drive", "ドライブ"], template: "https://drive.google.com/drive/search?q=%s"),
         .init(name: "Wikipedia", aliases: ["wikipedia", "wiki", "ウィキペディア"], template: "https://ja.wikipedia.org/w/index.php?search=%s"),
         .init(name: "GitHub", aliases: ["github", "gh"], template: "https://github.com/search?q=%s"),
         .init(name: "Amazon", aliases: ["amazon", "アマゾン"], template: "https://www.amazon.co.jp/s?k=%s"),
@@ -176,10 +176,10 @@ enum CommandBarModel {
             rows.append(Suggestion(kind: .open(url), title: input, detail: nil, url: url))
         }
         // 2. 入力そのものの検索
-        rows.append(Suggestion(kind: .search(input), title: input, detail: "\(engine.name) で検索", url: nil))
+        rows.append(Suggestion(kind: .search(input), title: input, detail: String(localized: "\(engine.name) で検索"), url: nil))
         // 3. サイト内検索
         if let site = SiteSearch.match(input) {
-            rows.append(Suggestion(kind: .enterSite(site), title: "\(site.name) で検索", detail: "Tab", url: URL(string: site.template.replacingOccurrences(of: "%s", with: ""))))
+            rows.append(Suggestion(kind: .enterSite(site), title: String(localized: "\(site.name) で検索"), detail: "Tab", url: URL(string: site.template.replacingOccurrences(of: "%s", with: ""))))
         }
         let words = input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         func matches(_ title: String, _ url: URL?) -> Bool {
@@ -208,7 +208,7 @@ enum CommandBarModel {
         }.map { historyRow($0.0) }
         // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
         rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
-            Suggestion(kind: .open($0.url), title: $0.title, detail: "アーカイブ・" + shortURL($0.url), url: $0.url)
+            Suggestion(kind: .open($0.url), title: $0.title, detail: String(localized: "アーカイブ・") + shortURL($0.url), url: $0.url)
         }
         // 9. 検索候補（入力と同じ語は除く）
         rows += context.suggestions.filter { $0.lowercased() != input.lowercased() }.prefix(4).map {

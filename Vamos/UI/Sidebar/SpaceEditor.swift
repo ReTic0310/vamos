@@ -185,12 +185,12 @@ private final class ThemeCanvas: NSView {
     private var points: [CGPoint] = []
     private var dragging: Int?
     private let modeButtons: [CardButton]
-    private let minus = CardButton("minus", "色を減らす", symbolSize: 13, weight: .regular)
-    private let plus = CardButton("plus", "色を足す", symbolSize: 13, weight: .regular)
+    private let minus = CardButton("minus", String(localized: "色を減らす"), symbolSize: 13, weight: .regular)
+    private let plus = CardButton("plus", String(localized: "色を足す"), symbolSize: 13, weight: .regular)
     private static let modes: [(SpaceTheme.Mode, String, String)] = [
-        (.auto, "sparkles", "自動（macOS の外観に合わせる）"),
-        (.light, "sun.max", "ライト"),
-        (.dark, "moon", "ダーク"),
+        (.auto, "sparkles", String(localized: "自動（macOS の外観に合わせる）")),
+        (.light, "sun.max", String(localized: "ライト")),
+        (.dark, "moon", String(localized: "ダーク")),
     ]
     private static let inset: CGFloat = 22
 
@@ -202,7 +202,7 @@ private final class ThemeCanvas: NSView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         setAccessibilityRole(.colorWell)
-        setAccessibilityLabel("Space の色")
+        setAccessibilityLabel(String(localized: "Space の色"))
         for (button, mode) in zip(modeButtons, Self.modes) {
             button.onClick = { [weak self] in self?.onMode?(mode.0) }
             addSubview(button)
@@ -388,8 +388,8 @@ private final class SwatchRow: NSView {
     ]
     private var page = 0
     private var selected: [String] = []
-    private let previous = CardButton("chevron.left", "前の色", symbolSize: 15, weight: .semibold, size: 26)
-    private let next = CardButton("chevron.right", "次の色", symbolSize: 15, weight: .semibold, size: 26)
+    private let previous = CardButton("chevron.left", String(localized: "前の色"), symbolSize: 15, weight: .semibold, size: 26)
+    private let next = CardButton("chevron.right", String(localized: "次の色"), symbolSize: 15, weight: .semibold, size: 26)
     private var dots: [SwatchDot] = []
 
     override init(frame: NSRect) {
@@ -457,7 +457,7 @@ private final class SwatchRow: NSView {
 
 @MainActor
 private final class SwatchDot: HoverView {
-    var colors: [String] = [] { didSet { needsDisplay = true; setAccessibilityLabel("色 " + colors.joined(separator: "・")) } }
+    var colors: [String] = [] { didSet { needsDisplay = true; setAccessibilityLabel(String(localized: "色 \(L10n.list(colors))")) } }
     var isSelected = false { didSet { needsDisplay = true } }
     var onPick: (() -> Void)?
 
@@ -520,9 +520,9 @@ private final class WaveSlider: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = "粒子の量"
+        toolTip = String(localized: "粒子の量")
         setAccessibilityRole(.slider)
-        setAccessibilityLabel("粒子の量")
+        setAccessibilityLabel(String(localized: "粒子の量"))
     }
 
     @available(*, unavailable)
@@ -590,9 +590,9 @@ private final class IntensityDial: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = "色の濃さ"
+        toolTip = String(localized: "色の濃さ")
         setAccessibilityRole(.slider)
-        setAccessibilityLabel("色の濃さ")
+        setAccessibilityLabel(String(localized: "色の濃さ"))
     }
 
     @available(*, unavailable)

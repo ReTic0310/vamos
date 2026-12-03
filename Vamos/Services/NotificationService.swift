@@ -114,8 +114,8 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         guard browser.isDisplayed(tabID), let view = promptHost?(tabID) else { return "default" }
         let answer = await view.ask(.init(
             origin: origin,
-            message: "通知を出す許可を求めています。\n許可すると、タブが裏にあっても macOS の通知として届きます。",
-            buttons: ["許可しない", "許可"],
+            message: String(localized: "通知を出す許可を求めています。\n許可すると、タブが裏にあっても macOS の通知として届きます。"),
+            buttons: [String(localized: "許可しない"), String(localized: "許可")],
             cancelIndex: 0
         ))
         guard let button = answer.button else { return "default" }
@@ -132,8 +132,8 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     private func explainSystemDenied(_ view: TabView, origin: String) async {
         let answer = await view.ask(.init(
             origin: origin,
-            message: "macOS の設定で、Vamos の通知が切られています。\n「システム設定」の「通知」で Vamos の「通知を許可」を入れると届きます。",
-            buttons: ["閉じる", "設定を開く"],
+            message: String(localized: "macOS の設定で、Vamos の通知が切られています。\n「システム設定」の「通知」で Vamos の「通知を許可」を入れると届きます。"),
+            buttons: [String(localized: "閉じる"), String(localized: "設定を開く")],
             cancelIndex: 0
         ))
         if answer.button == 1, let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "com.reticlab.vamos")") {

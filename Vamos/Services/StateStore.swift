@@ -75,7 +75,7 @@ final class StateStore {
         }
 
         if let state = readMirror() {
-            return LoadResult(state: state.repaired(), notice: "前回の状態ファイルを読めなかったため、同じ中身の写しから読みました。元のファイルは保存場所に残してあります。")
+            return LoadResult(state: state.repaired(), notice: String(localized: "前回の状態ファイルを読めなかったため、同じ中身の写しから読みました。元のファイルは保存場所に残してあります。"))
         }
 
         // 一部だけ読めない：落としたものが少なければ、控え（古い）よりこちらを使う。元のファイルは残す
@@ -92,7 +92,7 @@ final class StateStore {
                 // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが控えへ写して、
                 // 読める控えを壊れたもので上書きしてしまう（N-14）
                 DurableFile.moveAside(stateURL, now: now())
-                return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。元のファイルは保存場所に残してあります。")
+                return LoadResult(state: state.repaired(), notice: String(localized: "前回の状態を読めなかったため、控えから復元しました。元のファイルは保存場所に残してあります。"))
             }
         }
 
@@ -106,10 +106,10 @@ final class StateStore {
         // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
         for url in [stateURL, prevURL, dailyURL] { DurableFile.moveAside(url, now: stamp) }
         logger.error("状態ファイルをどれも読めなかった")
-        return LoadResult(state: .initial(), notice: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。")
+        return LoadResult(state: .initial(), notice: String(localized: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。"))
     }
 
-    nonisolated static let partialNotice = "前回の状態の一部を読めなかったため、読めたところから復元しました。元のファイルは保存場所に残してあります。"
+    nonisolated static let partialNotice = String(localized: "前回の状態の一部を読めなかったため、読めたところから復元しました。元のファイルは保存場所に残してあります。")
 
     private func read(_ url: URL) -> BrowserState? {
         guard let data = try? Data(contentsOf: url) else { return nil }

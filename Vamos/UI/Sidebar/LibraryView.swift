@@ -11,9 +11,9 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
         var title: String {
             switch self {
-            case .archive: "アーカイブ"
-            case .history: "履歴"
-            case .downloads: "ダウンロード"
+            case .archive: String(localized: "アーカイブ")
+            case .history: String(localized: "履歴")
+            case .downloads: String(localized: "ダウンロード")
             }
         }
 
@@ -55,7 +55,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
     private let column = NSStackView()
     private var categoryButtons: [CategoryButton] = []
-    private let back = IconButton("arrow.left", "ライブラリを閉じる（Esc）")
+    private let back = IconButton("arrow.left", String(localized: "ライブラリを閉じる（Esc）"))
     private let searchBox = NSView()
     private let searchIcon = NSImageView()
     private let search = NSTextField()
@@ -180,7 +180,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         searchBox.layer?.backgroundColor = colors.field.cgColor
         searchIcon.contentTintColor = colors.fg2
         search.textColor = colors.fg
-        search.placeholderAttributedString = NSAttributedString(string: "\(category.title)を検索…", attributes: [
+        search.placeholderAttributedString = NSAttributedString(string: String(localized: "\(category.title)を検索…"), attributes: [
             .foregroundColor: colors.fg3, .font: NSFont.systemFont(ofSize: Theme.textSize, weight: .medium),
         ])
         empty.textColor = colors.fg3
@@ -235,7 +235,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         items = items.filter(matches)
         if category == .history { items = Array(items.prefix(Self.historyLimit)) }
         lines = Self.group(items, now: Date())
-        empty.stringValue = query.isEmpty ? "\(category.title)はまだありません" : "見つかりません"
+        empty.stringValue = query.isEmpty ? String(localized: "\(category.title)はまだありません") : String(localized: "見つかりません")
         empty.isHidden = !items.isEmpty
         table.reloadData()
     }
@@ -258,24 +258,24 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     nonisolated static func section(for date: Date, now: Date, calendar: Calendar = .current) -> String {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
         switch days {
-        case ..<1: return "今日"
-        case 1: return "昨日"
-        case 2..<7: return "\(days) 日前"
-        case 7..<30: return "\(days / 7) 週間前"
-        case 30..<365: return "\(max(1, days / 30)) か月前"
-        default: return "\(days / 365) 年前"
+        case ..<1: return String(localized: "今日")
+        case 1: return String(localized: "昨日")
+        case 2..<7: return String(localized: "\(days) 日前")
+        case 7..<30: return String(localized: "\(days / 7) 週間前")
+        case 30..<365: return String(localized: "\(max(1, days / 30)) か月前")
+        default: return String(localized: "\(days / 365) 年前")
         }
     }
 
     private static func status(_ item: DownloadManager.Item) -> String {
         switch item.status {
         case .running:
-            if let fraction = item.fraction { return "ダウンロード中… \(Int(fraction * 100))%" }
-            return "ダウンロード中…"
+            if let fraction = item.fraction { return String(localized: "ダウンロード中… \(Int(fraction * 100))%") }
+            return String(localized: "ダウンロード中…")
         case .finished:
             return ByteCountFormatter.string(fromByteCount: max(item.completed, item.total), countStyle: .file)
-        case .failed(let message): return "失敗：\(message)"
-        case .cancelled: return "中止しました"
+        case .failed(let message): return String(localized: "失敗：\(message)")
+        case .cancelled: return String(localized: "中止しました")
         }
     }
 
@@ -309,11 +309,11 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         switch item.payload {
         case .archive(let entry):
             return [
-                ("trash", "アーカイブから消す", { [weak self] in self?.browser.deleteArchived(entry); self?.reload() }),
-                ("arrow.uturn.backward", "タブに戻す", { [weak self] in self?.open(item) }),
+                ("trash", String(localized: "アーカイブから消す"), { [weak self] in self?.browser.deleteArchived(entry); self?.reload() }),
+                ("arrow.uturn.backward", String(localized: "タブに戻す"), { [weak self] in self?.open(item) }),
             ]
         case .history(let entry):
-            return [("trash", "履歴から消す", { [weak self] in
+            return [("trash", String(localized: "履歴から消す"), { [weak self] in
                 guard let self else { return }
                 self.history.remove(profileID: self.browser.activeSpace.profileID, url: entry.url)
                 self.reload()
@@ -321,9 +321,9 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         case .download(let id):
             guard let download = downloads.items.first(where: { $0.id == id }) else { return [] }
             if download.status == .running {
-                return [("xmark", "中止", { [weak self] in self?.downloads.cancel(id) })]
+                return [("xmark", String(localized: "中止"), { [weak self] in self?.downloads.cancel(id) })]
             }
-            return [("magnifyingglass", "Finder で表示", { [weak self] in self?.downloads.reveal(id) })]
+            return [("magnifyingglass", String(localized: "Finder で表示"), { [weak self] in self?.downloads.reveal(id) })]
         }
     }
 

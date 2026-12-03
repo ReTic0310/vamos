@@ -18,7 +18,7 @@ final class PasswordAuthenticator {
     func authenticate(reason: String, scope: String?) async -> LAContext? {
         if let scope, let cached, cached.scope == scope, now().timeIntervalSince(cached.at) < Self.grace { return cached.context }
         let context = LAContext()
-        context.localizedCancelTitle = "キャンセル"
+        context.localizedCancelTitle = String(localized: "キャンセル")
         do {
             guard try await evaluate(context, reason) else { return nil }
             if let scope { cached = (context, scope, now()) }
@@ -49,8 +49,8 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
         guard let tabID = field.tabID, let view = self?.promptHost?(tabID) else { return false }
         let answer = await view.ask(.init(
             origin: field.origin.description,
-            message: "\(entry.host) で保存したパスワードを、\(field.origin.host) に入れますか？\n別のサブドメインです。同じ会社のログイン画面だと分かっているときだけ入れてください。",
-            buttons: ["入れない", "入れる"],
+            message: String(localized: "\(entry.host) で保存したパスワードを、\(field.origin.host) に入れますか？\n別のサブドメインです。同じ会社のログイン画面だと分かっているときだけ入れてください。"),
+            buttons: [String(localized: "入れない"), String(localized: "入れる")],
             cancelIndex: 0
         ))
         return answer.button == 1
@@ -238,7 +238,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
         // 明示して確かめ、本人確認も毎回にする
         if rank == .sameSite, await !confirmOtherHost(field, entry) { return false }
         let scope = rank == .exact ? field.origin.description : nil
-        guard let context = await authenticate("\(field.origin.host) のパスワードを入力", scope),
+        guard let context = await authenticate(String(localized: "\(field.origin.host) のパスワードを入力"), scope),
               let password = store.password(of: entry.id, context: context) else { return false }
         // 本人確認の間にページが移っていないか、もう一度（枠の中では、スクリプトがその時点のオリジンと比べる）
         guard webView.url.flatMap(PasswordOrigin.init(url:)).map({ PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: $0) }) == true
@@ -260,7 +260,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
         guard let current = menu, let tabID = current.field.tabID, let host = promptHost?(tabID), let webView = current.field.webView,
               webView === host.webView else { return }
         let view = menuView ?? PasswordMenuView()
-        view.rows = current.entries.prefix(PasswordMenuView.maxRows).map { .init(title: $0.username.isEmpty ? "（ユーザー名なし）" : $0.username, detail: $0.host) }
+        view.rows = current.entries.prefix(PasswordMenuView.maxRows).map { .init(title: $0.username.isEmpty ? String(localized: "（ユーザー名なし）") : $0.username, detail: $0.host) }
         view.selected = current.selected
         view.onChoose = { [weak self] in self?.choose($0) }
         view.onManage = { [weak self] in
@@ -314,15 +314,15 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             sameAsStored: { [store] entry, given in store.isSame(entry.id, password: given) })
         onDecision?(decision)
         guard decision != .none, let tabID = context.tabID, let view = promptHost?(tabID) else { return }
-        let account = username.isEmpty ? "（ユーザー名なし）" : username
+        let account = username.isEmpty ? String(localized: "（ユーザー名なし）") : username
         switch decision {
         case .none:
             return
         case .save:
             let answer = await view.ask(.init(
                 origin: origin.description,
-                message: "\(origin.host) のパスワードを保存しますか？\nユーザー名：\(account)\nパスワードはこの Mac のキーチェーンに保存します。",
-                buttons: ["このサイトでは保存しない", "今回はしない", "保存する"],
+                message: String(localized: "\(origin.host) のパスワードを保存しますか？\nユーザー名：\(account)\nパスワードはこの Mac のキーチェーンに保存します。"),
+                buttons: [String(localized: "このサイトでは保存しない"), String(localized: "今回はしない"), String(localized: "保存する")],
                 cancelIndex: 1
             ))
             switch answer.button {
@@ -333,8 +333,8 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
         case .update(let id):
             let answer = await view.ask(.init(
                 origin: origin.description,
-                message: "パスワードを更新しますか？\n\(origin.host)・ユーザー名：\(account)",
-                buttons: ["今回はしない", "更新する"],
+                message: String(localized: "パスワードを更新しますか？\n\(origin.host)・ユーザー名：\(account)"),
+                buttons: [String(localized: "今回はしない"), String(localized: "更新する")],
                 cancelIndex: 0
             ))
             if answer.button == 1 { store.update(id, password: password) }

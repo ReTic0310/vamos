@@ -76,7 +76,7 @@ enum ArcImport {
                 return [Item(kind: .tab(url: url, title: saved ?? title ?? raw, customTitle: title))]
             }
             if data["list"] != nil {
-                return [Item(kind: .folder(name: title ?? "フォルダ", children: childIDs.flatMap { build($0, depth + 1) }))]
+                return [Item(kind: .folder(name: title ?? String(localized: "フォルダ"), children: childIDs.flatMap { build($0, depth + 1) }))]
             }
             // splitView などの入れ物は中身だけを展開する（URL を持たないものは落ちる）
             return childIDs.flatMap { build($0, depth + 1) }

@@ -62,8 +62,8 @@ final class DownloadManager: NSObject {
 
     func add(_ download: WKDownload) {
         download.delegate = self
-        let name = download.originalRequest?.url?.lastPathComponent ?? "ダウンロード"
-        let item = Item(download: download, filename: name.isEmpty ? "ダウンロード" : name)
+        let name = download.originalRequest?.url?.lastPathComponent ?? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名")
+        let item = Item(download: download, filename: name.isEmpty ? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名") : name)
         let id = item.id
         item.observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
             let completed = progress.completedUnitCount
@@ -140,7 +140,7 @@ final class DownloadManager: NSObject {
         var name = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespacesAndNewlines)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.count > 200 { name = String(name.prefix(200)) }
-        return name.isEmpty ? "ダウンロード" : name
+        return name.isEmpty ? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名") : name
     }
 
     /// 同じ名前があれば「名前 (2).拡張子」のように連番を付ける
@@ -165,7 +165,7 @@ extension DownloadManager: WKDownloadDelegate {
             item.filename = destination.lastPathComponent
             item.destination = destination
             if response.expectedContentLength > 0 { item.total = response.expectedContentLength }
-            onNotice?("ダウンロード中：\(item.filename)")
+            onNotice?(String(localized: "ダウンロード中：\(item.filename)"))
             onChange?()
         }
         return destination
@@ -181,7 +181,7 @@ extension DownloadManager: WKDownloadDelegate {
             item.completed = size
         }
         if let destination = item.destination { Self.ensureQuarantine(destination, source: download.originalRequest?.url) }
-        onNotice?("ダウンロードしました：\(item.filename)")
+        onNotice?(String(localized: "ダウンロードしました：\(item.filename)"))
         onChange?()
     }
 
@@ -190,7 +190,7 @@ extension DownloadManager: WKDownloadDelegate {
         item.status = .failed(error.localizedDescription)
         release(item)
         logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .public)")
-        onNotice?("ダウンロードできませんでした：\(item.filename)")
+        onNotice?(String(localized: "ダウンロードできませんでした：\(item.filename)"))
         onChange?()
     }
 

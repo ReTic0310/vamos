@@ -29,7 +29,7 @@ final class PasswordMenuView: CardView {
         super.init(frame: frame)
         radius = Theme.cardRadius
         setAccessibilityRole(.menu)
-        setAccessibilityLabel("保存したパスワード")
+        setAccessibilityLabel(String(localized: "保存したパスワード"))
     }
 
     @available(*, unavailable)
@@ -82,7 +82,7 @@ final class PasswordMenuView: CardView {
             colors.hover.setFill()
             NSBezierPath(roundedRect: footer.insetBy(dx: 0, dy: 2), xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
         }
-        NSAttributedString(string: "パスワードを管理…", attributes: [
+        NSAttributedString(string: String(localized: "パスワードを管理…"), attributes: [
             .font: NSFont.systemFont(ofSize: 12), .foregroundColor: colors.fg2,
         ]).draw(at: NSPoint(x: footer.minX + 10, y: footer.midY - 8))
     }

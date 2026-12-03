@@ -96,7 +96,7 @@ final class WindowBrowser {
     func saveCurrentURL(_ id: UUID) { focus().saveCurrentURL(id) }
     func deleteItem(_ id: UUID) { focus().deleteItem(id) }
     @discardableResult
-    func createFolder(name: String = "新しいフォルダ", parent: UUID? = nil) -> UUID { focus().createFolder(name: name, parent: parent) }
+    func createFolder(name: String = String(localized: "新しいフォルダ"), parent: UUID? = nil) -> UUID { focus().createFolder(name: name, parent: parent) }
     func setFolderOpen(_ id: UUID, _ isOpen: Bool) { focus().setFolderOpen(id, isOpen) }
     func deleteFolder(_ id: UUID) { focus().deleteFolder(id) }
     func setSidebarPinned(_ pinned: Bool) { focus().setSidebarPinned(pinned) }

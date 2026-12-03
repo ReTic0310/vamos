@@ -121,11 +121,11 @@ struct SettingsRootView: View {
 
         var title: String {
             switch self {
-            case .general: "一般"
-            case .profiles: "プロファイル"
-            case .passwords: "パスワード"
-            case .shortcuts: "ショートカット"
-            case .advanced: "詳細"
+            case .general: String(localized: "一般")
+            case .profiles: String(localized: "プロファイル")
+            case .passwords: String(localized: "パスワード")
+            case .shortcuts: String(localized: "ショートカット")
+            case .advanced: String(localized: "詳細")
             }
         }
 
@@ -209,11 +209,13 @@ private struct TabButton: View {
 
 struct GeneralSettingsView: View {
     @Bindable var model: SettingsModel
+    /// 表示の言語（このアプリの AppleLanguages。次の起動から効く）
+    @State private var language = L10n.choice()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Panel {
-                SettingRow(title: "既定のブラウザ", note: "ほかのアプリで開いたリンクを、新しいタブで開きます") {
+                SettingRow(title: String(localized: "既定のブラウザ"), note: String(localized: "ほかのアプリで開いたリンクを、新しいタブで開きます")) {
                     if model.isDefaultBrowser {
                         Label("使用中", systemImage: "checkmark.circle.fill")
                             .font(.system(size: 12.5))
@@ -223,19 +225,19 @@ struct GeneralSettingsView: View {
                     }
                 }
                 if model.hasRouting {
-                    SettingRow(title: "リンクを合う Space で開く", note: "ほかのアプリで開いたリンクを、ふだんそのリンクを使う Space（ログインしているプロファイル）で開きます。はっきりしないときは今の Space で開きます。学んだ内容はこの Mac の中だけに置きます") {
+                    SettingRow(title: String(localized: "リンクを合う Space で開く"), note: String(localized: "ほかのアプリで開いたリンクを、ふだんそのリンクを使う Space（ログインしているプロファイル）で開きます。はっきりしないときは今の Space で開きます。学んだ内容はこの Mac の中だけに置きます")) {
                         SmallToggle(isOn: $model.routingEnabled)
                     }
-                    SettingRow(title: "会議のリンクに予定を使う", note: "Google Meet・Zoom のリンクを、その会議の予定があるカレンダーのアカウントで開きます（カレンダーは読むだけ）") {
+                    SettingRow(title: String(localized: "会議のリンクに予定を使う"), note: String(localized: "Google Meet・Zoom のリンクを、その会議の予定があるカレンダーのアカウントで開きます（カレンダーは読むだけ）")) {
                         SmallToggle(isOn: $model.routingCalendar)
                     }
-                    SettingRow(title: "学習した内容", note: "どのリンクをどの Space で使うかの記録を消します") {
+                    SettingRow(title: String(localized: "学習した内容"), note: String(localized: "どのリンクをどの Space で使うかの記録を消します")) {
                         Button("消す…") { model.clearRouting() }
                     }
                 }
             }
             Panel {
-                SettingRow(title: "サイドバー", note: "⌘S・サイドバーの左上のボタンでも切り替えられます。幅は右の縁をドラッグして変えます") {
+                SettingRow(title: String(localized: "サイドバー"), note: String(localized: "⌘S・サイドバーの左上のボタンでも切り替えられます。幅は右の縁をドラッグして変えます")) {
                     Picker("", selection: $model.sidebarPinned) {
                         Text("隠す（左端に寄せたら出す）").tag(false)
                         Text("固定（出しっぱなし）").tag(true)
@@ -243,7 +245,7 @@ struct GeneralSettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                SettingRow(title: "上の URL バー", note: "常に出すと、バーの高さだけページを下げます。⌘⇧S でも切り替えられます") {
+                SettingRow(title: String(localized: "上の URL バー"), note: String(localized: "常に出すと、バーの高さだけページを下げます。⌘⇧S でも切り替えられます")) {
                     Picker("", selection: $model.urlBar) {
                         Text("上端に寄せたら出す").tag(URLBarMode.hover)
                         Text("常に出す").tag(URLBarMode.toolbar)
@@ -253,7 +255,7 @@ struct GeneralSettingsView: View {
                 }
             }
             Panel {
-                SettingRow(title: "タブをアーカイブするまで", note: "最後に見てから時間の過ぎたタブを閉じ、ライブラリのアーカイブへ移します。ピン留めとお気に入りは対象外です") {
+                SettingRow(title: String(localized: "タブをアーカイブするまで"), note: String(localized: "最後に見てから時間の過ぎたタブを閉じ、ライブラリのアーカイブへ移します。ピン留めとお気に入りは対象外です")) {
                     Picker("", selection: $model.archiveAfterHours) {
                         Text("12 時間（既定）").tag(12)
                         Text("24 時間").tag(24)
@@ -266,11 +268,23 @@ struct GeneralSettingsView: View {
                 }
             }
             Panel {
-                SettingRow(title: "Arc から引っ越す", note: "Arc の Space・ピン留め・お気に入り・プロファイルを、今の内容に足します。Arc の StorableSidebar.json を選んでください") {
+                SettingRow(title: String(localized: "言語"), note: String(localized: "メニューや設定などの表示の言語です。次に Vamos を起動したときから変わります")) {
+                    Picker("", selection: $language) {
+                        Text("システムに合わせる").tag(L10n.Choice.system)
+                        Text(verbatim: "日本語").tag(L10n.Choice.ja)
+                        Text(verbatim: "English").tag(L10n.Choice.en)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .onChange(of: language) { _, choice in L10n.setChoice(choice) }
+                }
+            }
+            Panel {
+                SettingRow(title: String(localized: "Arc から引っ越す"), note: String(localized: "Arc の Space・ピン留め・お気に入り・プロファイルを、今の内容に足します。Arc の StorableSidebar.json を選んでください")) {
                     Button("インポート…") { model.importFromArc() }
                 }
-                SettingRow(title: "はじめの案内", note: "初めて起動したときの案内を、もう一度見ます") {
-                    Button("表示") { NSApp.sendAction(#selector(AppDelegate.showWelcome(_:)), to: nil, from: nil) }
+                SettingRow(title: String(localized: "はじめの案内"), note: String(localized: "初めて起動したときの案内を、もう一度見ます")) {
+                    Button(String(localized: "settings.welcome.show", defaultValue: "表示")) { NSApp.sendAction(#selector(AppDelegate.showWelcome(_:)), to: nil, from: nil) }
                 }
             }
         }
@@ -289,7 +303,7 @@ struct ProfileSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Lead(text: "プロファイルを使うと、ログインやお気に入りなどのデータを Space ごとに分けられます。1 つのプロファイルを複数の Space で使えます。Space のプロファイルは、Space の右クリック →「プロファイルを設定」で変えられます。")
+            Lead(text: String(localized: "プロファイルを使うと、ログインやお気に入りなどのデータを Space ごとに分けられます。1 つのプロファイルを複数の Space で使えます。Space のプロファイルは、Space の右クリック →「プロファイルを設定」で変えられます。"))
             HStack(alignment: .top, spacing: 14) {
                 profileBox
                     .frame(width: 210)
@@ -297,16 +311,16 @@ struct ProfileSettingsView: View {
                     if let id = model.selectedProfileID, let profile = model.state.profile(id) {
                         selectedProfile(profile)
                     }
-                    BoxHead(text: "すべてのプロファイルに共通")
+                    BoxHead(text: String(localized: "すべてのプロファイルに共通"))
                     Panel {
-                        SettingRow(title: "検索エンジン") {
+                        SettingRow(title: String(localized: "検索エンジン")) {
                             Picker("", selection: $model.searchEngine) {
                                 ForEach(SearchEngine.allCases, id: \.self) { Text($0.name).tag($0) }
                             }
                             .labelsHidden()
                             .fixedSize()
                         }
-                        SettingRow(title: "検索候補を出す", note: "入力した文字を検索エンジンに送り、候補を受け取ります") {
+                        SettingRow(title: String(localized: "検索候補を出す"), note: String(localized: "入力した文字を検索エンジンに送り、候補を受け取ります")) {
                             SmallToggle(isOn: $model.suggestions)
                         }
                     }
@@ -334,13 +348,13 @@ struct ProfileSettingsView: View {
             .padding(.bottom, 8)
             Rectangle().fill(SettingsStyle.rowLine).frame(height: 1)
             HStack(spacing: 2) {
-                MiniButton(symbol: "plus", help: "新しいプロファイル") {
+                MiniButton(symbol: "plus", help: String(localized: "新しいプロファイル")) {
                     model.addProfile()
                     renaming = model.selectedProfileID
                 }
-                MiniButton(symbol: "minus", help: "選んだプロファイルを削除（使っている Space があると削除できません）") { model.deleteSelected() }
+                MiniButton(symbol: "minus", help: String(localized: "選んだプロファイルを削除（使っている Space があると削除できません）")) { model.deleteSelected() }
                     .disabled(!(model.selectedProfileID.map(model.canDelete) ?? false))
-                MiniButton(symbol: "pencil", help: "名前を変更") { renaming = model.selectedProfileID }
+                MiniButton(symbol: "pencil", help: String(localized: "名前を変更")) { renaming = model.selectedProfileID }
                 Spacer()
             }
             .padding(4)
@@ -351,43 +365,43 @@ struct ProfileSettingsView: View {
 
     @ViewBuilder
     private func selectedProfile(_ profile: Profile) -> some View {
-        BoxHead(text: "「\(profile.name)」のデータ")
+        BoxHead(text: String(localized: "「\(profile.name)」のデータ"))
         Panel {
-            SettingRow(title: "履歴", note: "コマンドバーとライブラリに出る、見たページの記録", tile: ("clock.arrow.circlepath", .indigo)) {
+            SettingRow(title: String(localized: "履歴"), note: String(localized: "コマンドバーとライブラリに出る、見たページの記録"), tile: ("clock.arrow.circlepath", .indigo)) {
                 Button("消す…") { model.clearHistory() }
             }
-            SettingRow(title: "サイトのデータ", note: "Cookie・サイトが保存したデータ・キャッシュ。ログインも外れます", tile: ("trash.fill", Color(red: 0.925, green: 0.294, blue: 0.27))) {
+            SettingRow(title: String(localized: "サイトのデータ"), note: String(localized: "Cookie・サイトが保存したデータ・キャッシュ。ログインも外れます"), tile: ("trash.fill", Color(red: 0.925, green: 0.294, blue: 0.27))) {
                 Button("すべて消す…") { model.clearSiteData() }
             }
         }
-        BoxHead(text: "パスキー")
+        BoxHead(text: String(localized: "パスキー"))
         Panel {
             if model.selectedPasskeys.isEmpty {
-                SettingRow(title: "まだありません", note: "サイトで「パスキーを作成」を選ぶと、この Mac に鍵を作って保存します。ログインのたびに Touch ID で確認します") { EmptyView() }
+                SettingRow(title: String(localized: "まだありません"), note: String(localized: "サイトで「パスキーを作成」を選ぶと、この Mac に鍵を作って保存します。ログインのたびに Touch ID で確認します")) { EmptyView() }
             }
             ForEach(model.selectedPasskeys) { record in
                 PasskeyRow(record: record) { model.deletePasskey(record) }
             }
         }
-        BoxHead(text: "サイトの権限")
+        BoxHead(text: String(localized: "サイトの権限"))
         Panel {
             if model.selectedPermissionSites.isEmpty {
-                SettingRow(title: "まだありません", note: "サイトがカメラ・マイク・通知を求めたときの決定がここに並びます") { EmptyView() }
+                SettingRow(title: String(localized: "まだありません"), note: String(localized: "サイトがカメラ・マイク・通知を求めたときの決定がここに並びます")) { EmptyView() }
             }
             ForEach(model.selectedPermissionSites) { site in
                 SettingRow(title: site.origin, note: site.summary) {
-                    MiniButton(symbol: "xmark.circle.fill", help: "取り消す（次にまた聞きます）") { model.removePermissions(site) }
+                    MiniButton(symbol: "xmark.circle.fill", help: String(localized: "取り消す（次にまた聞きます）")) { model.removePermissions(site) }
                 }
             }
         }
-        BoxHead(text: "サイトごとの拡大率")
+        BoxHead(text: String(localized: "サイトごとの拡大率"))
         Panel {
             if model.selectedZoomSites.isEmpty {
-                SettingRow(title: "まだありません", note: "ページで ⌘+ / ⌘- を押すと、そのサイトの拡大率を覚えます。⌘0 で 100% に戻します") { EmptyView() }
+                SettingRow(title: String(localized: "まだありません"), note: String(localized: "ページで ⌘+ / ⌘- を押すと、そのサイトの拡大率を覚えます。⌘0 で 100% に戻します")) { EmptyView() }
             }
             ForEach(model.selectedZoomSites, id: \.host) { site in
                 SettingRow(title: site.host, note: SiteZoom.percent(site.zoom)) {
-                    MiniButton(symbol: "xmark.circle.fill", help: "100% に戻す") { model.removeZoom(site.host) }
+                    MiniButton(symbol: "xmark.circle.fill", help: String(localized: "100% に戻す")) { model.removeZoom(site.host) }
                 }
             }
         }
@@ -424,14 +438,14 @@ private struct PasskeyRow: View {
 
     var body: some View {
         SettingRow(title: record.rpID, note: detail, tile: ("key.fill", Color(red: 0.204, green: 0.78, blue: 0.349))) {
-            MiniButton(symbol: "trash", help: "このパスキーを削除", action: delete)
+            MiniButton(symbol: "trash", help: String(localized: "このパスキーを削除"), action: delete)
         }
     }
 
     private var detail: String {
         let account = record.userName.isEmpty ? record.userDisplayName : record.userName
         let date = record.createdAt.formatted(date: .abbreviated, time: .omitted)
-        return account.isEmpty ? "\(date) に作成" : "\(account)・\(date) に作成"
+        return account.isEmpty ? String(localized: "\(date) に作成") : String(localized: "\(account)・\(date) に作成")
     }
 }
 
@@ -461,7 +475,7 @@ private struct ProfileRow: View {
                     Text(profile.name).lineLimit(1)
                 }
                 let spaces = model.spaceNames(using: profile.id)
-                Text(spaces.isEmpty ? "使っている Space なし" : spaces.joined(separator: "、"))
+                Text(spaces.isEmpty ? String(localized: "使っている Space なし") : L10n.list(spaces))
                     .font(.system(size: 11))
                     .foregroundStyle(isSelected ? Color.white.opacity(0.75) : SettingsStyle.fg2)
                     .lineLimit(1)
@@ -520,7 +534,7 @@ struct ShortcutSettingsView: View {
                 }
             }
             if shown.isEmpty {
-                Lead(text: "見つかりません")
+                Lead(text: String(localized: "見つかりません"))
             }
         }
     }
@@ -553,29 +567,29 @@ struct AdvancedSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Panel {
-                SettingRow(title: "Web インスペクタを使う", note: "右クリックの「要素の詳細を表示」と、表示メニューの「Web インスペクタを開く」（⌥⌘I）で開きます",
+                SettingRow(title: String(localized: "Web インスペクタを使う"), note: String(localized: "右クリックの「要素の詳細を表示」と、表示メニューの「Web インスペクタを開く」（⌥⌘I）で開きます"),
                            tile: ("terminal.fill", Color(red: 0.557, green: 0.361, blue: 0.965))) {
                     SmallToggle(isOn: Binding(get: { model.webInspector }, set: { model.webInspector = $0 }))
                 }
             }
-            BoxHead(text: "広告ブロック")
+            BoxHead(text: String(localized: "広告ブロック"))
             Panel {
                 if model.state.blockerExceptions.isEmpty {
-                    SettingRow(title: "広告ブロックを切ったサイトはありません", note: model.blockerFooter, tile: ("hand.raised.fill", Color(red: 0.184, green: 0.482, blue: 0.965))) { EmptyView() }
+                    SettingRow(title: String(localized: "広告ブロックを切ったサイトはありません"), note: model.blockerFooter, tile: ("hand.raised.fill", Color(red: 0.184, green: 0.482, blue: 0.965))) { EmptyView() }
                 }
                 ForEach(model.state.blockerExceptions, id: \.self) { host in
-                    SettingRow(title: host, note: "このサイトでは広告ブロックを切っています") {
-                        MiniButton(symbol: "xmark.circle.fill", help: "広告ブロックを入れ直す") { model.removeBlockerException(host) }
+                    SettingRow(title: host, note: String(localized: "このサイトでは広告ブロックを切っています")) {
+                        MiniButton(symbol: "xmark.circle.fill", help: String(localized: "広告ブロックを入れ直す")) { model.removeBlockerException(host) }
                     }
                 }
             }
             if !model.state.blockerExceptions.isEmpty {
                 Lead(text: model.blockerFooter)
             }
-            BoxHead(text: "フィルタリスト")
+            BoxHead(text: String(localized: "フィルタリスト"))
             Panel {
-                SettingRow(title: "最終更新：\(model.blockerStatus.updated)",
-                           note: model.blockerStatus.error ?? "1 日に 1 回、裏で取り直します",
+                SettingRow(title: String(localized: "最終更新：\(model.blockerStatus.updated)"),
+                           note: model.blockerStatus.error ?? String(localized: "1 日に 1 回、裏で取り直します"),
                            tile: ("arrow.triangle.2.circlepath", Color(red: 0.204, green: 0.78, blue: 0.349))) {
                     if model.blockerStatus.updating {
                         ProgressView().controlSize(.small)
@@ -590,7 +604,7 @@ struct AdvancedSettingsView: View {
                 }
             }
             Panel {
-                SettingRow(title: "データの保存場所",
+                SettingRow(title: String(localized: "データの保存場所"),
                            note: model.dataDirectory.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~"),
                            tile: ("folder.fill", Color(red: 0.231, green: 0.6, blue: 0.886))) {
                     Button("Finder で表示") { model.revealDataDirectory() }

@@ -64,7 +64,7 @@ final class TabSwitcherPanel: NSView {
             return shadow
         }()
         setAccessibilityRole(.list)
-        setAccessibilityLabel("最近使ったタブ")
+        setAccessibilityLabel(String(localized: "最近使ったタブ"))
     }
 
     @available(*, unavailable)

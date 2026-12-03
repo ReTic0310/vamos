@@ -23,9 +23,9 @@ final class NavigationButtons: NSStackView {
     /// `compact`：URL バー用の小さなボタン
     init(compact: Bool = false) {
         let size: CGFloat = compact ? 24 : 28
-        back = IconButton("arrow.left", "戻る（⌘[）", size: size)
-        forward = IconButton("arrow.right", "進む（⌘]）", size: size)
-        reload = IconButton("arrow.clockwise", "再読み込み（⌘R）", size: size)
+        back = IconButton("arrow.left", String(localized: "戻る（⌘[）"), size: size)
+        forward = IconButton("arrow.right", String(localized: "進む（⌘]）"), size: size)
+        reload = IconButton("arrow.clockwise", String(localized: "再読み込み（⌘R）"), size: size)
         super.init(frame: .zero)
         if compact { for button in [back, forward, reload] { button.symbolSize = 12.5 } }
         orientation = .horizontal
@@ -49,7 +49,7 @@ final class NavigationButtons: NSStackView {
         reload.isEnabled = state.hasPage
         isLoading = state.isLoading
         reload.symbol = state.isLoading ? "xmark" : "arrow.clockwise"
-        reload.toolTip = state.isLoading ? "読み込みを中止（⌘.）" : "再読み込み（⌘R）"
+        reload.toolTip = state.isLoading ? String(localized: "読み込みを中止（⌘.）") : String(localized: "再読み込み（⌘R）")
     }
 
     func redraw() {
@@ -62,7 +62,7 @@ final class NavigationButtons: NSStackView {
 @MainActor
 final class SidebarHeader: NSView {
     let controls = WindowControls()
-    let toggle = IconButton("sidebar.left", "サイドバーを隠す（⌘S）")
+    let toggle = IconButton("sidebar.left", String(localized: "サイドバーを隠す（⌘S）"))
     let navigation = NavigationButtons()
     private let leftGroup = NSStackView()
 
@@ -231,11 +231,11 @@ final class WindowControls: NSView {
 @MainActor
 final class URLBar: NSView {
     let controls = WindowControls()
-    let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）", size: 24)
+    let toggle = IconButton("sidebar.left", String(localized: "サイドバーを出す（⌘S）"), size: 24)
     let navigation = NavigationButtons(compact: true)
-    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 22)
+    private let copy = IconButton("link", String(localized: "リンクをコピー（⌘⇧C）"), size: 22)
     /// 翻訳（日本語以外のページだけ出す。9.14）
-    private let translate = IconButton("translate", "日本語に翻訳", size: 22)
+    private let translate = IconButton("translate", String(localized: "日本語に翻訳"), size: 22)
     /// 拡大率（100% でないときだけ出す。押すと 100% に戻す。9.0）
     private let zoomBadge = ZoomBadge()
     private let right = NSStackView()
@@ -265,7 +265,7 @@ final class URLBar: NSView {
     /// 翻訳のボタン。訳している間は押すと原文に戻す
     func showTranslate(_ visible: Bool, translated: Bool) {
         translate.isHidden = !visible
-        translate.toolTip = translated ? "原文に戻す" : "日本語に翻訳"
+        translate.toolTip = translated ? String(localized: "原文に戻す") : String(localized: "日本語に翻訳")
         translate.restingAlpha = translated ? 1 : 0.75
         translate.needsDisplay = true
     }
@@ -375,9 +375,9 @@ final class ZoomBadge: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = "拡大率を 100% に戻す（⌘0）"
+        toolTip = String(localized: "拡大率を 100% に戻す（⌘0）")
         setAccessibilityRole(.button)
-        setAccessibilityLabel("拡大率を 100% に戻す")
+        setAccessibilityLabel(String(localized: "拡大率を 100% に戻す"))
     }
 
     @available(*, unavailable)
@@ -429,7 +429,7 @@ private final class URLLabel: HoverView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = "URL を編集（⌘L）"
+        toolTip = String(localized: "URL を編集（⌘L）")
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         setContentHuggingPriority(.defaultHigh, for: .horizontal)
     }
@@ -471,7 +471,7 @@ enum URLText {
         paragraph.lineBreakMode = .byTruncatingTail
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
         guard let url, var host = url.host(percentEncoded: true), !host.isEmpty else {
-            return NSAttributedString(string: url?.absoluteString ?? "検索するか URL を入力", attributes: base)
+            return NSAttributedString(string: url?.absoluteString ?? String(localized: "検索するか URL を入力"), attributes: base)
         }
         // IPv6 のアドレスは角かっこで囲む（ポートと区別するため）
         if host.contains(":") { host = "[\(host)]" }
@@ -512,8 +512,8 @@ enum URLText {
         paragraph.lineBreakMode = .byTruncatingTail
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
         guard let url, var host = url.host(percentEncoded: true), !host.isEmpty else {
-            let text = url.map { $0.scheme == "about" ? "" : $0.absoluteString } ?? "検索するか URL を入力"
-            return NSAttributedString(string: text.isEmpty ? "検索するか URL を入力" : text, attributes: base)
+            let text = url.map { $0.scheme == "about" ? "" : $0.absoluteString } ?? String(localized: "検索するか URL を入力")
+            return NSAttributedString(string: text.isEmpty ? String(localized: "検索するか URL を入力") : text, attributes: base)
         }
         if host.contains(":") { host = "[\(host)]" }
         if host.lowercased().hasPrefix("www."), host.count > 4 { host = String(host.dropFirst(4)) }

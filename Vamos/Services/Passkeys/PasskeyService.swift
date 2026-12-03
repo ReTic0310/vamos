@@ -68,13 +68,13 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         let account = request.userName.isEmpty ? request.userDisplayName : request.userName
         let answer = await view.ask(.init(
             origin: origin,
-            message: "\(rpID) 用のパスキーを作成します。\nアカウント：\(account.isEmpty ? "（名前なし）" : account)\n鍵はこの Mac に保存され、ほかの端末では使えません。",
-            buttons: ["キャンセル", "作成"],
+            message: String(localized: "\(rpID) 用のパスキーを作成します。\nアカウント：\(account.isEmpty ? String(localized: "（名前なし）") : account)\n鍵はこの Mac に保存され、ほかの端末では使えません。"),
+            buttons: [String(localized: "キャンセル"), String(localized: "作成")],
             cancelIndex: 0
         ))
         guard answer.button == 1 else { return PasskeyFailure.notAllowed.reply }
         let context = LAContext()
-        guard await authenticate(context, reason: "\(rpID) のパスキーを作成") else { return PasskeyFailure.notAllowed.reply }
+        guard await authenticate(context, reason: String(localized: "\(rpID) のパスキーを作成")) else { return PasskeyFailure.notAllowed.reply }
 
         var credentialID = Data(count: 16)
         _ = credentialID.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
@@ -100,8 +100,8 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
             // 手持ちがないことを、すぐの失敗でページに悟らせない。利用者にも理由を伝える（9.6）
             _ = await view.ask(.init(
                 origin: origin,
-                message: "\(request.rpID ?? host) で使える Vamos のパスキーはありません。\nほかの方法でログインしてください。",
-                buttons: ["閉じる"],
+                message: String(localized: "\(request.rpID ?? host) で使える Vamos のパスキーはありません。\nほかの方法でログインしてください。"),
+                buttons: [String(localized: "閉じる")],
                 cancelIndex: 0
             ))
             return PasskeyFailure.notAllowed.reply
@@ -110,19 +110,19 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         }
         // 複数あれば、確認の画面で選ばせる（ボタンは 4 件まで。新しい順）
         let choices = Array(found.sorted { $0.createdAt > $1.createdAt }.prefix(4))
-        let names = choices.map { $0.userName.isEmpty ? ($0.userDisplayName.isEmpty ? "（名前なし）" : $0.userDisplayName) : $0.userName }
+        let names = choices.map { $0.userName.isEmpty ? ($0.userDisplayName.isEmpty ? String(localized: "（名前なし）") : $0.userDisplayName) : $0.userName }
         let answer = await view.ask(.init(
             origin: origin,
             message: choices.count == 1
-                ? "\(rpID) にパスキーでログインします。\nアカウント：\(names[0])"
-                : "\(rpID) にパスキーでログインします。\n使うアカウントを選んでください。",
-            buttons: ["キャンセル"] + (choices.count == 1 ? ["ログイン"] : names),
+                ? String(localized: "\(rpID) にパスキーでログインします。\nアカウント：\(names[0])")
+                : String(localized: "\(rpID) にパスキーでログインします。\n使うアカウントを選んでください。"),
+            buttons: [String(localized: "キャンセル")] + (choices.count == 1 ? [String(localized: "ログイン")] : names),
             cancelIndex: 0
         ))
         guard let button = answer.button, button >= 1, button <= choices.count else { return PasskeyFailure.notAllowed.reply }
         let record = choices[button - 1]
         let context = LAContext()
-        guard await authenticate(context, reason: "\(rpID) にログイン") else { return PasskeyFailure.notAllowed.reply }
+        guard await authenticate(context, reason: String(localized: "\(rpID) にログイン")) else { return PasskeyFailure.notAllowed.reply }
         let service = store.keychainService
         do {
             return try PasskeyCeremony.assertionReply(rpID: rpID, origin: origin, challenge: request.challenge, record: record) { data in
@@ -136,7 +136,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
 
     /// Touch ID かパスワードでの本人確認
     private func authenticate(_ context: LAContext, reason: String) async -> Bool {
-        context.localizedCancelTitle = "キャンセル"
+        context.localizedCancelTitle = String(localized: "キャンセル")
         do {
             return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch {

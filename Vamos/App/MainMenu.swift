@@ -37,118 +37,118 @@ enum MainMenu {
 
     private static func appMenu() -> NSMenu {
         let menu = NSMenu(title: "Vamos")
-        menu.addItem(standard("Vamos について", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(standard(String(localized: "Vamos について"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
         menu.addItem(.separator())
-        menu.addItem(item("設定…", "showSettings:", ","))
-        menu.addItem(item("はじめの案内を表示", "showWelcome:"))
+        menu.addItem(item(String(localized: "設定…"), "showSettings:", ","))
+        menu.addItem(item(String(localized: "はじめの案内を表示"), "showWelcome:"))
         menu.addItem(.separator())
-        let services = NSMenu(title: "サービス")
+        let services = NSMenu(title: String(localized: "サービス"))
         menu.addItem(submenu(services))
         NSApp.servicesMenu = services
         menu.addItem(.separator())
-        menu.addItem(standard("Vamos を隠す", #selector(NSApplication.hide(_:)), "h"))
-        menu.addItem(standard("ほかを隠す", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
-        menu.addItem(standard("すべてを表示", #selector(NSApplication.unhideAllApplications(_:))))
+        menu.addItem(standard(String(localized: "Vamos を隠す"), #selector(NSApplication.hide(_:)), "h"))
+        menu.addItem(standard(String(localized: "ほかを隠す"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        menu.addItem(standard(String(localized: "すべてを表示"), #selector(NSApplication.unhideAllApplications(_:))))
         menu.addItem(.separator())
-        menu.addItem(standard("Vamos を終了", #selector(NSApplication.terminate(_:)), "q"))
+        menu.addItem(standard(String(localized: "Vamos を終了"), #selector(NSApplication.terminate(_:)), "q"))
         return menu
     }
 
     private static func fileMenu() -> NSMenu {
-        let menu = NSMenu(title: "ファイル")
-        menu.addItem(item("新しいタブ", "newTab:", "t"))                                    // F-04
-        menu.addItem(item("新しいウィンドウ", "newWindow:", "n"))                             // 9.16
-        menu.addItem(item("新しいプライベートウィンドウ", "newPrivateWindow:", "n", [.command, .shift])) // 9.17
-        menu.addItem(item("URL を編集", "editURL:", "l"))                                   // F-04
+        let menu = NSMenu(title: String(localized: "ファイル"))
+        menu.addItem(item(String(localized: "新しいタブ"), "newTab:", "t"))                                    // F-04
+        menu.addItem(item(String(localized: "新しいウィンドウ"), "newWindow:", "n"))                             // 9.16
+        menu.addItem(item(String(localized: "新しいプライベートウィンドウ"), "newPrivateWindow:", "n", [.command, .shift])) // 9.17
+        menu.addItem(item(String(localized: "URL を編集"), "editURL:", "l"))                                   // F-04
         menu.addItem(.separator())
-        menu.addItem(item("タブを閉じる", "closeTab:", "w"))                                 // F-02
-        menu.addItem(standard("ウィンドウを閉じる", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])) // 9.16
-        menu.addItem(item("閉じたタブを復元", "reopenClosedTab:", "t", [.command, .shift]))     // F-12
-        menu.addItem(item("ピン留めを切り替え", "togglePin:", "d"))                           // F-02
-        menu.addItem(item("新しいフォルダ", "newFolder:"))
+        menu.addItem(item(String(localized: "タブを閉じる"), "closeTab:", "w"))                                 // F-02
+        menu.addItem(standard(String(localized: "ウィンドウを閉じる"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift])) // 9.16
+        menu.addItem(item(String(localized: "閉じたタブを復元"), "reopenClosedTab:", "t", [.command, .shift]))     // F-12
+        menu.addItem(item(String(localized: "ピン留めを切り替え"), "togglePin:", "d"))                           // F-02
+        menu.addItem(item(String(localized: "新しいフォルダ"), "newFolder:"))
         menu.addItem(.separator())
-        menu.addItem(item("新しい Space…", "newSpace:"))                                    // F-03
-        menu.addItem(item("テーマカラーを編集…", "editSpace:"))
+        menu.addItem(item(String(localized: "新しい Space…"), "newSpace:"))                                    // F-03
+        menu.addItem(item(String(localized: "テーマカラーを編集…"), "editSpace:"))
         menu.addItem(.separator())
-        menu.addItem(item("Chrome で開く", "openInChrome:", "o", [.command, .option]))       // F-09
-        menu.addItem(item("Arc から取り込む…", "importFromArc:"))                            // F-06
+        menu.addItem(item(String(localized: "Chrome で開く"), "openInChrome:", "o", [.command, .option]))       // F-09
+        menu.addItem(item(String(localized: "Arc から取り込む…"), "importFromArc:"))                            // F-06
         menu.addItem(.separator())
-        menu.addItem(item("印刷…", "printPage:", "p"))                                      // F-01
+        menu.addItem(item(String(localized: "印刷…"), "printPage:", "p"))                                      // F-01
         return menu
     }
 
     private static func editMenu() -> NSMenu {
-        let menu = NSMenu(title: "編集")
+        let menu = NSMenu(title: String(localized: "編集"))
         // ⌘Z・⌘C・⌘V・⌘X・⌘A は標準の項目とし、フォーカスのある欄（ページ内を含む）へ届ける
-        menu.addItem(standard("取り消す", Selector(("undo:")), "z"))
-        menu.addItem(standard("やり直す", Selector(("redo:")), "z", [.command, .shift]))
+        menu.addItem(standard(String(localized: "取り消す"), Selector(("undo:")), "z"))
+        menu.addItem(standard(String(localized: "やり直す"), Selector(("redo:")), "z", [.command, .shift]))
         menu.addItem(.separator())
-        menu.addItem(standard("カット", #selector(NSText.cut(_:)), "x"))
-        menu.addItem(standard("コピー", #selector(NSText.copy(_:)), "c"))
-        menu.addItem(standard("ペースト", #selector(NSText.paste(_:)), "v"))
-        menu.addItem(standard("すべてを選択", #selector(NSText.selectAll(_:)), "a"))
+        menu.addItem(standard(String(localized: "カット"), #selector(NSText.cut(_:)), "x"))
+        menu.addItem(standard(String(localized: "コピー"), #selector(NSText.copy(_:)), "c"))
+        menu.addItem(standard(String(localized: "ペースト"), #selector(NSText.paste(_:)), "v"))
+        menu.addItem(standard(String(localized: "すべてを選択"), #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())
-        menu.addItem(item("URL をコピー", "copyURL:", "c", [.command, .shift]))              // F-01
-        menu.addItem(item("パスワードを自動入力", "autofillPassword:", "p", [.command, .shift])) // F-08（Apple パスワードのパネル）
-        menu.addItem(item("パスワードを管理…", "showPasswords:"))                              // F-08（Vamos の保管庫）
+        menu.addItem(item(String(localized: "URL をコピー"), "copyURL:", "c", [.command, .shift]))              // F-01
+        menu.addItem(item(String(localized: "パスワードを自動入力"), "autofillPassword:", "p", [.command, .shift])) // F-08（Apple パスワードのパネル）
+        menu.addItem(item(String(localized: "パスワードを管理…"), "showPasswords:"))                              // F-08（Vamos の保管庫）
         menu.addItem(.separator())
-        let find = NSMenu(title: "検索")
-        find.addItem(item("ページ内を検索…", "findInPage:", "f"))                           // F-17
-        find.addItem(item("次を検索", "findNext:", "g"))
-        find.addItem(item("前を検索", "findPrevious:", "g", [.command, .shift]))
+        let find = NSMenu(title: String(localized: "検索"))
+        find.addItem(item(String(localized: "ページ内を検索…"), "findInPage:", "f"))                           // F-17
+        find.addItem(item(String(localized: "次を検索"), "findNext:", "g"))
+        find.addItem(item(String(localized: "前を検索"), "findPrevious:", "g", [.command, .shift]))
         menu.addItem(submenu(find))
         return menu
     }
 
     private static func viewMenu() -> NSMenu {
-        let menu = NSMenu(title: "表示")
-        menu.addItem(item("サイドバーの固定を切り替え", "toggleSidebarPinned:", "s"))          // F-02
-        menu.addItem(item("URL バーを常に表示", "toggleURLBarMode:", "s", [.command, .shift]))  // 10.2
+        let menu = NSMenu(title: String(localized: "表示"))
+        menu.addItem(item(String(localized: "サイドバーの固定を切り替え"), "toggleSidebarPinned:", "s"))          // F-02
+        menu.addItem(item(String(localized: "URL バーを常に表示"), "toggleURLBarMode:", "s", [.command, .shift]))  // 10.2
         menu.addItem(.separator())
-        menu.addItem(item("アーカイブを表示", "showArchive:"))                                  // ライブラリ
-        menu.addItem(item("履歴を表示", "showHistory:", "y"))
-        menu.addItem(item("ダウンロードを表示", "showDownloads:", "l", [.command, .option]))
+        menu.addItem(item(String(localized: "アーカイブを表示"), "showArchive:"))                                  // ライブラリ
+        menu.addItem(item(String(localized: "履歴を表示"), "showHistory:", "y"))
+        menu.addItem(item(String(localized: "ダウンロードを表示"), "showDownloads:", "l", [.command, .option]))
         menu.addItem(.separator())
-        menu.addItem(item("再読み込み", "reloadPage:", "r"))                                 // F-01
-        menu.addItem(item("読み込みを中止", "stopLoading:", "."))
-        menu.addItem(item("拡大", "zoomIn:", "+"))
-        menu.addItem(item("縮小", "zoomOut:", "-"))
-        menu.addItem(item("実寸", "actualSize:", "0"))
+        menu.addItem(item(String(localized: "再読み込み"), "reloadPage:", "r"))                                 // F-01
+        menu.addItem(item(String(localized: "読み込みを中止"), "stopLoading:", "."))
+        menu.addItem(item(String(localized: "拡大"), "zoomIn:", "+"))
+        menu.addItem(item(String(localized: "縮小"), "zoomOut:", "-"))
+        menu.addItem(item(String(localized: "実寸"), "actualSize:", "0"))
         menu.addItem(.separator())
-        menu.addItem(item("このサイトで広告ブロックを切る", "toggleContentBlocker:"))            // F-18
-        menu.addItem(item("直前のタブと並べる", "toggleSplit:", "=", [.control, .shift]))         // F-20
+        menu.addItem(item(String(localized: "このサイトで広告ブロックを切る"), "toggleContentBlocker:"))            // F-18
+        menu.addItem(item(String(localized: "直前のタブと並べる"), "toggleSplit:", "=", [.control, .shift]))         // F-20
         // ⌃⇧− はキーだけ効かせる（分割中は上の項目が「分割を解く」になるので、同じ名前を 2 つ並べない）
-        let unsplit = item("分割を解く", "unsplit:", "-", [.control, .shift])
+        let unsplit = item(String(localized: "分割を解く"), "unsplit:", "-", [.control, .shift])
         unsplit.isHidden = true
         unsplit.allowsKeyEquivalentWhenHidden = true
         menu.addItem(unsplit)
-        menu.addItem(item("このページを翻訳", "translatePage:"))                               // F-21
-        menu.addItem(item("このタブの音を消す", "toggleMute:", "m", [.control]))                // 音（Arc と同じ印）
-        menu.addItem(item("Web インスペクタを開く", "showWebInspector:", "i", [.command, .option])) // 設定で入れたときだけ出す
+        menu.addItem(item(String(localized: "このページを翻訳"), "translatePage:"))                               // F-21
+        menu.addItem(item(String(localized: "このタブの音を消す"), "toggleMute:", "m", [.control]))                // 音（Arc と同じ印）
+        menu.addItem(item(String(localized: "Web インスペクタを開く"), "showWebInspector:", "i", [.command, .option])) // 設定で入れたときだけ出す
         menu.addItem(.separator())
-        menu.addItem(standard("フルスクリーンにする", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
+        menu.addItem(standard(String(localized: "フルスクリーンにする"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
         return menu
     }
 
     private static func goMenu() -> NSMenu {
-        let menu = NSMenu(title: "移動")
-        menu.addItem(item("戻る", "goBack:", "["))                                          // F-01
-        menu.addItem(item("進む", "goForward:", "]"))
+        let menu = NSMenu(title: String(localized: "移動"))
+        menu.addItem(item(String(localized: "戻る"), "goBack:", "["))                                          // F-01
+        menu.addItem(item(String(localized: "進む"), "goForward:", "]"))
         menu.addItem(.separator())
         // ⌃Tab・⌃⇧Tab は最近使った順の切り替え（9.18）。キーはウィンドウが先に受け取り、ここは表示とメニューから選んだとき用
-        menu.addItem(item("直前のタブ", "selectRecentTab:", "\t", [.control]))              // F-02
-        menu.addItem(item("次のタブ", "selectNextTab:", arrow(NSDownArrowFunctionKey), [.command, .option]))
-        menu.addItem(item("前のタブ", "selectPreviousTab:", arrow(NSUpArrowFunctionKey), [.command, .option]))
+        menu.addItem(item(String(localized: "直前のタブ"), "selectRecentTab:", "\t", [.control]))              // F-02
+        menu.addItem(item(String(localized: "次のタブ"), "selectNextTab:", arrow(NSDownArrowFunctionKey), [.command, .option]))
+        menu.addItem(item(String(localized: "前のタブ"), "selectPreviousTab:", arrow(NSUpArrowFunctionKey), [.command, .option]))
         for n in 1...9 {
-            let tab = item("\(n) 番目のタブ", "selectTabAtIndex:", "\(n)")
+            let tab = item(String(localized: "\(n) 番目のタブ"), "selectTabAtIndex:", "\(n)")
             tab.tag = n
             menu.addItem(tab)
         }
         menu.addItem(.separator())
-        menu.addItem(item("次の Space", "selectNextSpace:", arrow(NSRightArrowFunctionKey), [.command, .option])) // F-03
-        menu.addItem(item("前の Space", "selectPreviousSpace:", arrow(NSLeftArrowFunctionKey), [.command, .option]))
+        menu.addItem(item(String(localized: "次の Space"), "selectNextSpace:", arrow(NSRightArrowFunctionKey), [.command, .option])) // F-03
+        menu.addItem(item(String(localized: "前の Space"), "selectPreviousSpace:", arrow(NSLeftArrowFunctionKey), [.command, .option]))
         for n in 1...9 {
-            let space = item("\(n) 番目の Space", "selectSpaceAtIndex:", "\(n)", [.control])
+            let space = item(String(localized: "\(n) 番目の Space"), "selectSpaceAtIndex:", "\(n)", [.control])
             space.tag = n
             menu.addItem(space)
         }
@@ -156,12 +156,12 @@ enum MainMenu {
     }
 
     private static func windowMenu() -> NSMenu {
-        let menu = NSMenu(title: "ウインドウ")
+        let menu = NSMenu(title: String(localized: "ウインドウ"))
         // ⌘W はタブを閉じるに使うため、ウィンドウを閉じるのは ⌘⇧W（ファイルのメニュー）
-        menu.addItem(standard("しまう", #selector(NSWindow.performMiniaturize(_:)), "m"))
-        menu.addItem(standard("拡大／縮小", #selector(NSWindow.performZoom(_:))))
+        menu.addItem(standard(String(localized: "しまう"), #selector(NSWindow.performMiniaturize(_:)), "m"))
+        menu.addItem(standard(String(localized: "拡大／縮小"), #selector(NSWindow.performZoom(_:))))
         menu.addItem(.separator())
-        menu.addItem(standard("すべてを手前に移動", #selector(NSApplication.arrangeInFront(_:))))
+        menu.addItem(standard(String(localized: "すべてを手前に移動"), #selector(NSApplication.arrangeInFront(_:))))
         return menu
     }
 

@@ -8,7 +8,7 @@ final class SpaceIconPicker: NSViewController {
     private let onPick: (SpaceIcon?) -> Void
     var onDone: (() -> Void)?
     private var showsEmoji: Bool
-    private let tabs = PillTabs(["絵文字", "アイコン"])
+    private let tabs = PillTabs([String(localized: "絵文字"), String(localized: "アイコン")])
     private let grid = NSView()
     private static let columns = 8
     private static let cell: CGFloat = 34
@@ -45,7 +45,7 @@ final class SpaceIconPicker: NSViewController {
             grid.heightAnchor.constraint(equalToConstant: Self.cell * 8),
         ]
         if current != nil {
-            let remove = NSButton(title: "アイコンを外す", target: self, action: #selector(removeIcon))
+            let remove = NSButton(title: String(localized: "アイコンを外す"), target: self, action: #selector(removeIcon))
             remove.isBordered = false
             remove.font = .systemFont(ofSize: 12, weight: .medium)
             remove.contentTintColor = .secondaryLabelColor

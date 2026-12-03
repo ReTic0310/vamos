@@ -109,7 +109,7 @@ final class VamosWebView: WKWebView {
         super.willOpenMenu(menu, with: event)
         guard let scheme = url?.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return }
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "日本語に翻訳", action: #selector(MainWindowController.translatePage(_:)), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "日本語に翻訳"), action: #selector(MainWindowController.translatePage(_:)), keyEquivalent: ""))
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

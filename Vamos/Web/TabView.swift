@@ -236,14 +236,14 @@ private final class ErrorView: NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 34, weight: .light)
         icon.contentTintColor = .tertiaryLabelColor
-        let title = NSTextField(labelWithString: "ページを開けませんでした")
+        let title = NSTextField(labelWithString: String(localized: "ページを開けませんでした"))
         title.font = .systemFont(ofSize: 17, weight: .semibold)
         let detail = NSTextField(wrappingLabelWithString: message)
         detail.font = .systemFont(ofSize: 13)
         detail.preferredMaxLayoutWidth = 400
         detail.alignment = .center
         detail.textColor = .secondaryLabelColor
-        let button = NSButton(title: "再読み込み", target: self, action: #selector(reload))
+        let button = NSButton(title: String(localized: "再読み込み"), target: self, action: #selector(reload))
         button.controlSize = .large
         let stack = NSStackView(views: [icon, title, detail, button])
         stack.orientation = .vertical

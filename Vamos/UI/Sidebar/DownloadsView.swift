@@ -11,9 +11,9 @@ final class DownloadsButton: HoverView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = "ダウンロード"
+        toolTip = String(localized: "ダウンロード")
         setAccessibilityRole(.button)
-        setAccessibilityLabel("ダウンロード")
+        setAccessibilityLabel(String(localized: "ダウンロード"))
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 30), heightAnchor.constraint(equalToConstant: 30)])
     }
 
@@ -80,7 +80,7 @@ final class DownloadsButton: HoverView {
 private final class DownloadsListController: NSViewController {
     private let downloads: DownloadManager
     private let stack = NSStackView()
-    private let clear = NSButton(title: "終わったものを消す", target: nil, action: nil)
+    private let clear = NSButton(title: String(localized: "終わったものを消す"), target: nil, action: nil)
 
     init(downloads: DownloadManager) {
         self.downloads = downloads
@@ -96,7 +96,7 @@ private final class DownloadsListController: NSViewController {
         stack.alignment = .leading
         stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let title = NSTextField(labelWithString: "ダウンロード")
+        let title = NSTextField(labelWithString: String(localized: "ダウンロード"))
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         clear.bezelStyle = .accessoryBarAction
         clear.controlSize = .small
@@ -150,7 +150,7 @@ private final class DownloadRow: HoverView {
     private let name = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
-    private let action = IconButton("magnifyingglass", "Finder で表示", size: 26)
+    private let action = IconButton("magnifyingglass", String(localized: "Finder で表示"), size: 26)
     private var isFinished = false
 
     init(downloads: DownloadManager) {
@@ -223,16 +223,16 @@ private final class DownloadRow: HoverView {
                 detail.stringValue = formatter.string(fromByteCount: item.completed)
             }
             action.symbol = "xmark"
-            action.toolTip = "中止"
+            action.toolTip = String(localized: "中止")
         case .finished:
             let size = max(item.total, item.completed)
-            detail.stringValue = size > 0 ? "完了・\(formatter.string(fromByteCount: size))" : "完了"
+            detail.stringValue = size > 0 ? String(localized: "完了・\(formatter.string(fromByteCount: size))") : String(localized: "完了")
             action.symbol = "magnifyingglass"
-            action.toolTip = "Finder で表示"
+            action.toolTip = String(localized: "Finder で表示")
         case .failed(let message):
-            detail.stringValue = "失敗：\(message)"
+            detail.stringValue = String(localized: "失敗：\(message)")
         case .cancelled:
-            detail.stringValue = "中止しました"
+            detail.stringValue = String(localized: "中止しました")
         }
         needsDisplay = true
     }

@@ -953,7 +953,7 @@ extension Browser {
     }
 
     @discardableResult
-    func createFolder(name: String = "新しいフォルダ", parent: UUID? = nil) -> UUID {
+    func createFolder(name: String = String(localized: "新しいフォルダ"), parent: UUID? = nil) -> UUID {
         let folder = Folder(id: UUID(), name: name, isOpen: true, children: [])
         // 入れ子の上限に達したフォルダの中には作らず、同じ階層に作る
         var parent = parent

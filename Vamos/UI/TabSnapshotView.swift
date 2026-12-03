@@ -35,7 +35,7 @@ final class TabSnapshotView: NSView {
         tint.frame = bounds
         tint.autoresizingMask = [.width, .height]
         addSubview(tint)
-        setAccessibilityLabel("ほかのウィンドウで表示中のページ")
+        setAccessibilityLabel(String(localized: "ほかのウィンドウで表示中のページ"))
     }
 
     @available(*, unavailable)

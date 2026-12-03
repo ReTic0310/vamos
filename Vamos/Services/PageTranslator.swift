@@ -18,7 +18,8 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
         var again = false
     }
 
-    static let target = Locale.Language(identifier: "ja")
+    /// 訳す先は、画面の言語（日本語か英語）
+    static var target: Locale.Language { Locale.Language(identifier: L10n.language) }
     private var jobs: [UUID: Job] = [:]
     var webViewForTab: ((UUID) -> WKWebView?)?
     var promptHost: ((UUID) -> TabView?)?
@@ -37,7 +38,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
     func suggests(_ tabID: UUID) -> Bool {
         if jobs[tabID] != nil { return true }
         guard let lang = declared[tabID]?.lowercased(), !lang.isEmpty else { return false }
-        return !lang.hasPrefix("ja")
+        return !lang.hasPrefix(L10n.language)
     }
 
     /// 読み込みが終わったら、宣言した言語を読む（隔離した世界で読むだけ。判定そのものは訳すときに NLLanguageRecognizer で行う）
@@ -60,25 +61,25 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             jobs[tabID] = nil
             _ = try? await call(webView, "window.__vamosTranslate && window.__vamosTranslate.restore(); return true")
             onChange?(tabID)
-            onNotice?("原文に戻しました")
+            onNotice?(String(localized: "原文に戻しました"))
             return
         }
         do {
             _ = try await call(webView, TranslationScript.install)
             let sample = try await call(webView, "return window.__vamosTranslate.sample()") as? String ?? ""
             guard let detected = Self.detect(sample) else {
-                onNotice?("ページの言語を判定できませんでした")
+                onNotice?(String(localized: "ページの言語を判定できませんでした"))
                 return
             }
-            guard detected != .japanese else {
-                onNotice?("このページは日本語です")
+            guard !detected.rawValue.hasPrefix(L10n.language) else {
+                onNotice?(String(localized: "このページは日本語です"))
                 return
             }
             let source = Locale.Language(identifier: detected.rawValue)
             let name = Self.languageName(source)
             switch await LanguageAvailability().status(from: source, to: Self.target) {
             case .unsupported:
-                onNotice?("\(name)からの翻訳には対応していません")
+                onNotice?(String(localized: "\(name)からの翻訳には対応していません"))
                 return
             case .supported:
                 // 端末にまだない。入れてよいか聞き、macOS の取り込みの確認を出す
@@ -92,7 +93,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             jobs[tabID] = Job(session: SessionBox(TranslationSession(installedSource: source, target: Self.target)), source: source)
             _ = try await call(webView, "window.__vamosTranslate.start(); return true")
             onChange?(tabID)
-            onNotice?("\(name)から日本語に翻訳しています")
+            onNotice?(String(localized: "\(name)から日本語に翻訳しています"))
             await run(tabID)
         } catch {
             fail(tabID, error)
@@ -139,19 +140,19 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             return
         }
         logger.error("翻訳できない：\(String(describing: error), privacy: .public)")
-        onNotice?("翻訳できませんでした")
+        onNotice?(String(localized: "翻訳できませんでした"))
     }
 
     /// 言語のデータを入れるか聞く。入れたら true
     private func offerDownload(_ tabID: UUID, source: Locale.Language, name: String) async -> Bool {
         guard let view = promptHost?(tabID), let window = view.window else {
-            onNotice?("翻訳の言語が入っていません")
+            onNotice?(String(localized: "翻訳の言語が入っていません"))
             return false
         }
         let answer = await view.ask(.init(
             origin: "Vamos",
-            message: "\(name)から日本語への翻訳のデータが、この Mac にまだありません。\n入れると、以後はページの文を外へ送らず、この Mac の中だけで翻訳します。",
-            buttons: ["やめる", "入れる"],
+            message: String(localized: "\(name)から日本語への翻訳のデータが、この Mac にまだありません。\n入れると、以後はページの文を外へ送らず、この Mac の中だけで翻訳します。"),
+            buttons: [String(localized: "やめる"), String(localized: "入れる")],
             cancelIndex: 0
         ))
         guard answer.button == 1 else { return false }
@@ -163,14 +164,14 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
     /// 言語の訳のデータが端末にない。入れる場所を示す（端末内だけで訳すので、ここで勝手に取りには行かない）
     private func explainNotInstalled(_ tabID: UUID, name: String?) async {
         guard let view = promptHost?(tabID) else {
-            onNotice?("翻訳の言語が入っていません")
+            onNotice?(String(localized: "翻訳の言語が入っていません"))
             return
         }
-        let language = name.map { "\($0)と日本語" } ?? "この言語"
+        let language = name.map { String(localized: "\($0)と日本語") } ?? String(localized: "この言語")
         let answer = await view.ask(.init(
             origin: "Vamos",
-            message: "\(language)の翻訳のデータが、この Mac に入っていません。\n「システム設定」の「一般 → 言語と地域 → 翻訳言語」で入れると、端末の中だけで翻訳できます。",
-            buttons: ["閉じる", "設定を開く"],
+            message: String(localized: "\(language)の翻訳のデータが、この Mac に入っていません。\n「システム設定」の「一般 → 言語と地域 → 翻訳言語」で入れると、端末の中だけで翻訳できます。"),
+            buttons: [String(localized: "閉じる"), String(localized: "設定を開く")],
             cancelIndex: 0
         ))
         if answer.button == 1, let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
@@ -240,7 +241,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
     }
 
     nonisolated static func languageName(_ language: Locale.Language) -> String {
-        Locale(identifier: "ja").localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
+        L10n.locale.localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
     }
 
     /// ページから受け取った [[番号, 文], …]

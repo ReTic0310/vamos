@@ -18,6 +18,9 @@ struct PasswordEntry: Codable, Equatable, Identifiable, Sendable {
 
     /// 表示用のホスト名
     var host: String { PasswordOrigin(origin)?.host ?? origin }
+
+    /// 画面に出す名前（持ち主の分からない項目は、画面の言語で「不明なサイト」と出す）
+    var displayHost: String { origin == PasswordStore.unknownOrigin ? String(localized: "不明なサイト") : host }
 }
 
 /// 「このサイトでは保存しない」の 1 件（プロファイルごと）
@@ -85,7 +88,7 @@ final class PasswordStore {
             guard let contents = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode(Contents.self, from: $0) }) else { continue }
             entries = contents.entries
             neverSave = contents.neverSave
-            notice = "パスワードの記録を読めなかったため、控えから戻しました。"
+            notice = String(localized: "パスワードの記録を読めなかったため、控えから戻しました。")
             logger.error("パスワードの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
             if !isReadOnly { persist() }
             return
@@ -347,7 +350,8 @@ final class PasswordStore {
     }
 
     /// 手がかりのない項目のサイト。本物のオリジンとは一致しないので、自動入力には使われない
-    static let unknownOrigin = "不明なサイト"
+    /// 保存する印（言語によらず同じ値。画面には displayHost で出す）
+    nonisolated static let unknownOrigin = "不明なサイト"
 
     /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルへ移す。消さない
     func adoptOrphans(profiles: [UUID]) {

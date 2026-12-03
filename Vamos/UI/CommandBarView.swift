@@ -95,7 +95,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 17)
-        field.placeholderString = "検索するか URL を入力"
+        field.placeholderString = String(localized: "検索するか URL を入力")
         field.setAccessibilityIdentifier("commandBar.field")
         field.delegate = self
         field.cell?.usesSingleLineMode = true
@@ -212,7 +212,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         if let menu = NSApp.mainMenu { walk(menu) }
         // Space「（名前）」へ切り替え
         for space in browser.state.spaces where space.id != browser.state.activeSpaceID {
-            actions.append(.init(id: "space#\(space.id.uuidString)", title: "Space「\(space.name)」へ切り替え"))
+            actions.append(.init(id: "space#\(space.id.uuidString)", title: String(localized: "Space「\(space.name)」へ切り替え")))
         }
     }
 
@@ -484,7 +484,7 @@ private final class RowView: NSView {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var views: [NSView] = [iconBox, title]
         if row.isOpenTab {
-            let hint = NSTextField(labelWithString: "タブに切り替え")
+            let hint = NSTextField(labelWithString: String(localized: "タブに切り替え"))
             hint.textColor = selected ? .secondaryLabelColor : .tertiaryLabelColor
             hint.font = .systemFont(ofSize: 12, weight: .semibold)
             hint.setContentHuggingPriority(.required, for: .horizontal)

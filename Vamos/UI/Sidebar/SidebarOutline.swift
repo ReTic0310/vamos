@@ -622,14 +622,14 @@ private final class Divider: HoverView, NSTextFieldDelegate {
 @MainActor
 private final class ClearButton: HoverView {
     var onClick: (() -> Void)?
-    private let label = NSTextField(labelWithString: "クリア")
+    private let label = NSTextField(labelWithString: String(localized: "クリア"))
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         isHidden = true
-        toolTip = "この Space のタブをすべて閉じる（⌘⇧T で戻せる）"
+        toolTip = String(localized: "この Space のタブをすべて閉じる（⌘⇧T で戻せる）")
         setAccessibilityRole(.button)
-        setAccessibilityLabel("タブをクリア")
+        setAccessibilityLabel(String(localized: "タブをクリア"))
         label.font = .systemFont(ofSize: 11, weight: .semibold)
         addSubview(label)
     }
@@ -769,7 +769,7 @@ private final class Cell: NSTableCellView {
             icon.isHidden = true
             titleCenter.constant = 5
         case .newTab:
-            title.stringValue = "新しいタブ"
+            title.stringValue = String(localized: "新しいタブ")
             title.font = .systemFont(ofSize: Theme.textSize, weight: .medium)
             title.textColor = colors.fg2
             icon.isHidden = false
@@ -795,15 +795,15 @@ private final class Cell: NSTableCellView {
         guard let row else { return accessory.isHidden = true }
         if row.kind == .tab && row.isAway {
             accessory.symbol = "arrow.uturn.backward"
-            accessory.toolTip = "登録したページに戻る"
+            accessory.toolTip = String(localized: "登録したページに戻る")
             accessory.isHidden = false
         } else if row.kind == .tab && row.isTab && isHovered {
             accessory.symbol = "xmark"
-            accessory.toolTip = "タブを閉じる（⌘W）"
+            accessory.toolTip = String(localized: "タブを閉じる（⌘W）")
             accessory.isHidden = false
         } else if row.kind == .header && isHovered {
             accessory.symbol = "ellipsis"
-            accessory.toolTip = "Space のメニュー"
+            accessory.toolTip = String(localized: "Space のメニュー")
             accessory.isHidden = false
         } else {
             accessory.isHidden = true
@@ -820,7 +820,7 @@ private final class Cell: NSTableCellView {
         titleBeforeAudio.isActive = audio != .silent
         if audio != .silent {
             audioButton.symbol = audio == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-            audioButton.toolTip = audio == .muted ? "このタブの音を戻す" : "このタブの音を消す"
+            audioButton.toolTip = audio == .muted ? String(localized: "このタブの音を戻す") : String(localized: "このタブの音を消す")
             audioAtEdge.isActive = accessory.isHidden
             audioBeforeAccessory.isActive = !accessory.isHidden
             audioButton.needsDisplay = true

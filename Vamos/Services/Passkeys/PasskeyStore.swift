@@ -71,7 +71,7 @@ final class PasskeyStore {
         for snapshot in snapshots?.list() ?? [] {
             guard let records = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode([PasskeyRecord].self, from: $0) }) else { continue }
             self.records = records
-            notice = "パスキーの記録を読めなかったため、控えから戻しました。"
+            notice = String(localized: "パスキーの記録を読めなかったため、控えから戻しました。")
             logger.error("パスキーの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
             if !isReadOnly { save() }
             return

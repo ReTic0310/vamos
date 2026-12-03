@@ -90,7 +90,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.minSize = NSSize(width: 640, height: 400)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        if isPrivate { window.title = "プライベート" }
+        if isPrivate { window.title = String(localized: "プライベート") }
         // 位置と大きさはウィンドウごとに保存する（9.16）。前の版の 1 枚だけのウィンドウは、macOS が覚えていた位置を使う
         if let text = browser.model.window(browser.windowID)?.frame, case let frame = NSRectFromString(text), frame.width >= 200, frame.height >= 200 {
             window.setFrame(frame, display: false)
@@ -657,7 +657,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hideURLBar()
         let host = browser.selectedTab?.url.host(percentEncoded: true) ?? ""
         let domain = PublicSuffixList.shared.registrableDomain(of: host) ?? host
-        FullscreenNotice.show("\(domain) が全画面で表示中。Esc で解除", for: 3)
+        FullscreenNotice.show(String(localized: "\(domain) が全画面で表示中。Esc で解除"), for: 3)
     }
 
     // MARK: - コマンドバー（F-04）
@@ -739,7 +739,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let url = currentWebView?.url ?? browser.selectedTab?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        toast.show(NSAttributedString(string: "リンクをコピーしました", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
+        toast.show(NSAttributedString(string: String(localized: "リンクをコピーしました"), attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
     // MARK: - 広告ブロック（F-18）
@@ -749,7 +749,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let host = blockableHost else { return }
         let disabled = browser.toggleBlockerException(host: host)
         let name = ContentBlocker.exceptionHost(host) ?? host
-        toast.show(NSAttributedString(string: disabled ? "\(name) で広告ブロックを切りました" : "\(name) で広告ブロックを入れました",
+        toast.show(NSAttributedString(string: disabled ? String(localized: "\(name) で広告ブロックを切りました") : String(localized: "\(name) で広告ブロックを入れました"),
                                       attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
@@ -1038,25 +1038,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             return true
         case #selector(toggleContentBlocker(_:)):
             let disabled = ContentBlocker.isException(blockableHost, in: browser.state.blockerExceptions)
-            item.title = disabled ? "このサイトで広告ブロックを入れる" : "このサイトで広告ブロックを切る"
+            item.title = disabled ? String(localized: "このサイトで広告ブロックを入れる") : String(localized: "このサイトで広告ブロックを切る")
             return blockableHost != nil
         case #selector(showWebInspector(_:)):
             // 設定で切っているときと、非公開の開き方が使えなくなったときは灰色（右クリックからは開ける）
             item.isHidden = !browser.state.settings.webInspector
             return browser.state.settings.webInspector && WebInspector.canShowDirectly && currentWebView != nil
         case #selector(toggleSplit(_:)):
-            item.title = browser.displayedSplit != nil ? "分割を解く" : "直前のタブと並べる"
+            item.title = browser.displayedSplit != nil ? String(localized: "分割を解く") : String(localized: "直前のタブと並べる")
             return browser.selectedTabID != nil
         case #selector(unsplit(_:)):
             return browser.displayedSplit != nil
         case #selector(translatePage(_:)):
             let translated = browser.selectedTabID.map(runtime.translator.isTranslated) ?? false
-            item.title = translated ? "原文に戻す" : "このページを翻訳"
+            item.title = translated ? String(localized: "原文に戻す") : String(localized: "このページを翻訳")
             guard let scheme = currentWebView?.url?.scheme?.lowercased() else { return false }
             return scheme == "http" || scheme == "https" || scheme == "file"
         case #selector(toggleMute(_:)):
             let state = browser.selectedTabID.map(runtime.audioState(of:)) ?? .silent
-            item.title = state == .muted ? "このタブの音を戻す" : "このタブの音を消す"
+            item.title = state == .muted ? String(localized: "このタブの音を戻す") : String(localized: "このタブの音を消す")
             return state != .silent
         case #selector(toggleURLBarMode(_:)):
             item.state = browser.state.settings.urlBar == .toolbar ? .on : .off

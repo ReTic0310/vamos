@@ -51,7 +51,7 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         ])
         // 読み終わるまでは透明にしておき、白く光らないようにする
         alphaValue = 0
-        webView.loadHTMLString(Self.html, baseURL: nil)
+        webView.loadHTMLString(Self.localizedHTML, baseURL: nil)
     }
 
     @available(*, unavailable)
@@ -133,9 +133,51 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
 // MARK: - 画面（Roa の welcome.html・welcome.css・welcome.js を Vamos 向けに寄せたもの）
 
 extension WelcomeView {
+    /// 画面の文言。ページには言語を書かず、ここで `{{名前}}` を置き換える
+    static var strings: [String: String] {
+        [
+            "lang": L10n.language,
+            "back": String(localized: "戻る"),
+            "next": String(localized: "次へ"),
+            "intro.title": String(localized: "ブラウザを、もっと自由に。"),
+            "intro.lead": String(localized: "Vamos は、Mac のためにつくった静かなブラウザです。タブはサイドバーに、ページは画面いっぱいに。毎日のウェブを、もっと自分らしく。"),
+            "intro.start": String(localized: "はじめる"),
+            "color.title": String(localized: "好きな色を選んでください"),
+            "color.lead": String(localized: "最初の Space の色になります。あとから Space を右クリックして変えられます。"),
+            "arc.title": String(localized: "Arc から引っ越しますか？"),
+            "arc.lead": String(localized: "Arc で使っていたものを、そのまま Vamos に持ってこられます"),
+            "arc.item1": String(localized: "Space とその色"),
+            "arc.item2": String(localized: "ピン留めとフォルダ"),
+            "arc.item3": String(localized: "お気に入りとプロファイル"),
+            "arc.import": String(localized: "Arc から取り込む…"),
+            "browser.title": String(localized: "いつものブラウザにしますか？"),
+            "browser.lead": String(localized: "ほかのアプリでリンクを開いたとき、Vamos で開くようにします。macOS が確かめの画面を出します。"),
+            "browser.make": String(localized: "既定のブラウザにする"),
+            "browser.done": String(localized: "Vamos が既定のブラウザです"),
+            "tips.title": String(localized: "覚えておくのは、3 つだけ"),
+            "tips.t": String(localized: "⌘T で、検索もタブもコマンドも、ひとつの場所から"),
+            "tips.s": String(localized: "⌘S で、サイドバーを隠せます。隠したら、画面の左端にポインタを寄せると出てきます"),
+            "tips.y": String(localized: "⌘Y で、履歴・ダウンロード・アーカイブをまとめたライブラリを開きます"),
+            "done.title": String(localized: "準備ができました"),
+            "done.lead": String(localized: "ようこそ、Vamos へ"),
+            "done.start": String(localized: "Vamos をはじめる"),
+        ]
+    }
+
+    /// 文言を入れたページ（HTML として逃がしてから入れる）
+    static var localizedHTML: String {
+        var page = html
+        for (key, value) in strings {
+            let escaped = value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+            page = page.replacingOccurrences(of: "{{\(key)}}", with: escaped)
+        }
+        return page
+    }
+
     static let html = #"""
 <!doctype html>
-<html lang="ja">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -289,58 +331,58 @@ section[data-step="done"] h2 { font-size: 40px; }
   <div class="lava" aria-hidden="true"><div class="blobs"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
   <div class="grain" aria-hidden="true"></div>
 
-  <button class="back glass" type="button"><span aria-hidden="true">←</span> 戻る</button>
+  <button class="back glass" type="button"><span aria-hidden="true">←</span> {{back}}</button>
 
   <section class="step" data-step="intro">
-    <h1 class="headline">ブラウザを、もっと自由に。</h1>
-    <p class="lead">Vamos は、Mac のためにつくった静かなブラウザです。タブはサイドバーに、ページは画面いっぱいに。毎日のウェブを、もっと自分らしく。</p>
-    <button class="go" type="button" data-next>はじめる</button>
+    <h1 class="headline">{{intro.title}}</h1>
+    <p class="lead">{{intro.lead}}</p>
+    <button class="go" type="button" data-next>{{intro.start}}</button>
   </section>
 
   <section class="step" data-step="color" hidden>
-    <h2>好きな色を選んでください</h2>
-    <p class="lead">最初の Space の色になります。あとから Space を右クリックして変えられます。</p>
+    <h2>{{color.title}}</h2>
+    <p class="lead">{{color.lead}}</p>
     <div class="swatches" role="radiogroup"></div>
-    <button class="go glass" type="button" data-next>次へ</button>
+    <button class="go glass" type="button" data-next>{{next}}</button>
   </section>
 
   <section class="step" data-step="arc" hidden>
-    <h2>Arc から引っ越しますか？</h2>
-    <p class="lead">Arc で使っていたものを、そのまま Vamos に持ってこられます</p>
+    <h2>{{arc.title}}</h2>
+    <p class="lead">{{arc.lead}}</p>
     <div class="panel glass">
       <div class="ico" aria-hidden="true">📦</div>
-      <ul><li>Space とその色</li><li>ピン留めとフォルダ</li><li>お気に入りとプロファイル</li></ul>
+      <ul><li>{{arc.item1}}</li><li>{{arc.item2}}</li><li>{{arc.item3}}</li></ul>
     </div>
     <div class="row">
-      <button class="ghost glass import" type="button">Arc から取り込む…</button>
-      <button class="go glass" type="button" data-next>次へ</button>
+      <button class="ghost glass import" type="button">{{arc.import}}</button>
+      <button class="go glass" type="button" data-next>{{next}}</button>
     </div>
   </section>
 
   <section class="step" data-step="browser" hidden>
-    <h2>いつものブラウザにしますか？</h2>
-    <p class="lead">ほかのアプリでリンクを開いたとき、Vamos で開くようにします。macOS が確かめの画面を出します。</p>
+    <h2>{{browser.title}}</h2>
+    <p class="lead">{{browser.lead}}</p>
     <div class="row">
-      <button class="ghost glass make-default" type="button">既定のブラウザにする</button>
-      <button class="go glass" type="button" data-next>次へ</button>
+      <button class="ghost glass make-default" type="button">{{browser.make}}</button>
+      <button class="go glass" type="button" data-next>{{next}}</button>
     </div>
-    <div class="state">✓ Vamos が既定のブラウザです</div>
+    <div class="state">✓ {{browser.done}}</div>
   </section>
 
   <section class="step" data-step="tips" hidden>
-    <h2>覚えておくのは、3 つだけ</h2>
+    <h2>{{tips.title}}</h2>
     <div class="tips">
-      <div class="tip glass"><kbd>⌘T</kbd><span>⌘T で、検索もタブもコマンドも、ひとつの場所から</span></div>
-      <div class="tip glass"><kbd>⌘S</kbd><span>⌘S で、サイドバーを隠せます。隠したら、画面の左端にポインタを寄せると出てきます</span></div>
-      <div class="tip glass"><kbd>⌘Y</kbd><span>⌘Y で、履歴・ダウンロード・アーカイブをまとめたライブラリを開きます</span></div>
+      <div class="tip glass"><kbd>⌘T</kbd><span>{{tips.t}}</span></div>
+      <div class="tip glass"><kbd>⌘S</kbd><span>{{tips.s}}</span></div>
+      <div class="tip glass"><kbd>⌘Y</kbd><span>{{tips.y}}</span></div>
     </div>
-    <button class="go glass" type="button" data-next>次へ</button>
+    <button class="go glass" type="button" data-next>{{next}}</button>
   </section>
 
   <section class="step" data-step="done" hidden>
-    <h2>準備ができました</h2>
-    <p class="lead">ようこそ、Vamos へ</p>
-    <button class="go" type="button" data-finish>Vamos をはじめる</button>
+    <h2>{{done.title}}</h2>
+    <p class="lead">{{done.lead}}</p>
+    <button class="go" type="button" data-finish>{{done.start}}</button>
   </section>
 
   <nav class="dots" aria-hidden="true"></nav>

@@ -17,7 +17,7 @@ struct PasswordSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Lead(text: "Vamos に保存したパスワードです。ログインの欄を選ぶと、そのサイトの候補が欄の下に出ます。パスワードはこの Mac のキーチェーンに置き、入力・表示・コピーの前に Touch ID かパスワードで確認します。Apple パスワードの項目は ⌘⇧P で入れられます。")
+            Lead(text: String(localized: "Vamos に保存したパスワードです。ログインの欄を選ぶと、そのサイトの候補が欄の下に出ます。パスワードはこの Mac のキーチェーンに置き、入力・表示・コピーの前に Touch ID かパスワードで確認します。Apple パスワードの項目は ⌘⇧P で入れられます。"))
             HStack(spacing: 10) {
                 if model.state.profiles.count > 1 {
                     Picker("プロファイル", selection: $model.selectedProfileID) {
@@ -39,11 +39,11 @@ struct PasswordSettingsView: View {
             .frame(height: 34)
             .background(SettingsStyle.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(SettingsStyle.panelLine))
-            BoxHead(text: "保存したパスワード（\(model.selectedPasswords.count) 件）")
+            BoxHead(text: String(localized: "保存したパスワード（\(model.selectedPasswords.count) 件）"))
             Panel {
                 if shown.isEmpty {
-                    SettingRow(title: model.selectedPasswords.isEmpty ? "まだありません" : "見つかりません",
-                               note: model.selectedPasswords.isEmpty ? "サイトにログインすると、保存するかを尋ねます。パスワードアプリから書き出した CSV も読み込めます" : nil) { EmptyView() }
+                    SettingRow(title: model.selectedPasswords.isEmpty ? String(localized: "まだありません") : String(localized: "見つかりません"),
+                               note: model.selectedPasswords.isEmpty ? String(localized: "サイトにログインすると、保存するかを尋ねます。パスワードアプリから書き出した CSV も読み込めます") : nil) { EmptyView() }
                 }
                 ForEach(shown) { entry in
                     PasswordRow(entry: entry, revealed: revealed[entry.id],
@@ -55,14 +55,14 @@ struct PasswordSettingsView: View {
                                 delete: { model.deletePassword(entry) })
                 }
             }
-            BoxHead(text: "保存しないサイト")
+            BoxHead(text: String(localized: "保存しないサイト"))
             Panel {
                 if model.selectedNeverSave.isEmpty {
-                    SettingRow(title: "ありません", note: "保存の確認で「このサイトでは保存しない」を選んだサイトがここに並びます") { EmptyView() }
+                    SettingRow(title: String(localized: "ありません"), note: String(localized: "保存の確認で「このサイトでは保存しない」を選んだサイトがここに並びます")) { EmptyView() }
                 }
                 ForEach(model.selectedNeverSave, id: \.self) { item in
-                    SettingRow(title: item.origin, note: "パスワードの保存を尋ねません") {
-                        MiniButton(symbol: "xmark.circle.fill", help: "外す（次からまた尋ねます）") { model.removeNeverSave(item) }
+                    SettingRow(title: item.origin, note: String(localized: "パスワードの保存を尋ねません")) {
+                        MiniButton(symbol: "xmark.circle.fill", help: String(localized: "外す（次からまた尋ねます）")) { model.removeNeverSave(item) }
                     }
                 }
             }
@@ -81,19 +81,19 @@ private struct PasswordRow: View {
     let delete: () -> Void
 
     var body: some View {
-        SettingRow(title: entry.host, note: note, tile: ("key.fill", Color(red: 0.98, green: 0.66, blue: 0.13))) {
+        SettingRow(title: entry.displayHost, note: note, tile: ("key.fill", Color(red: 0.98, green: 0.66, blue: 0.13))) {
             HStack(spacing: 2) {
-                MiniButton(symbol: revealed == nil ? "eye" : "eye.slash", help: revealed == nil ? "パスワードを表示" : "パスワードを隠す", action: reveal)
-                MiniButton(symbol: "doc.on.doc", help: "パスワードをコピー", action: copy)
-                MiniButton(symbol: "trash", help: "このパスワードを削除", action: delete)
+                MiniButton(symbol: revealed == nil ? "eye" : "eye.slash", help: revealed == nil ? String(localized: "パスワードを表示") : String(localized: "パスワードを隠す"), action: reveal)
+                MiniButton(symbol: "doc.on.doc", help: String(localized: "パスワードをコピー"), action: copy)
+                MiniButton(symbol: "trash", help: String(localized: "このパスワードを削除"), action: delete)
             }
         }
         .textSelection(.enabled)
     }
 
     private var note: String {
-        var lines = [entry.username.isEmpty ? "（ユーザー名なし）" : entry.username]
-        if entry.origin != "https://\(entry.host)" { lines.append(entry.origin) }
+        var lines = [entry.username.isEmpty ? String(localized: "（ユーザー名なし）") : entry.username]
+        if entry.origin != "https://\(entry.host)", entry.origin != PasswordStore.unknownOrigin { lines.append(entry.origin) }
         if let revealed { lines.append(revealed) }
         return lines.joined(separator: "\n")
     }

@@ -165,10 +165,10 @@ struct SitePermission: Codable, Equatable, Identifiable, Sendable {
 
         var label: String {
             switch self {
-            case .camera: "カメラ"
-            case .microphone: "マイク"
-            case .notifications: "通知"
-            case .geolocation: "位置情報"
+            case .camera: String(localized: "カメラ")
+            case .microphone: String(localized: "マイク")
+            case .notifications: String(localized: "通知")
+            case .geolocation: String(localized: "位置情報")
             }
         }
     }
@@ -325,8 +325,8 @@ extension Node: Codable {
 extension BrowserState {
     /// 初回起動時の状態：プロファイル「既定」と Space 1 つ（9.2）
     static func initial() -> BrowserState {
-        let profile = Profile(id: UUID(), name: "既定", dataStoreID: UUID(), favorites: [])
-        let space = Space(id: UUID(), name: "ホーム", color: SpaceColor.swatches[0], profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil, split: nil)
+        let profile = Profile(id: UUID(), name: String(localized: "既定"), dataStoreID: UUID(), favorites: [])
+        let space = Space(id: UUID(), name: String(localized: "ホーム"), color: SpaceColor.swatches[0], profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil, split: nil)
         return BrowserState(
             formatVersion: currentFormatVersion,
             profiles: [profile],
@@ -346,11 +346,11 @@ extension BrowserState {
     func repaired() -> BrowserState {
         var state = self
         if state.profiles.isEmpty {
-            state.profiles = [Profile(id: UUID(), name: "既定", dataStoreID: UUID(), favorites: [])]
+            state.profiles = [Profile(id: UUID(), name: String(localized: "既定"), dataStoreID: UUID(), favorites: [])]
         }
         let firstProfileID = state.profiles[0].id
         if state.spaces.isEmpty {
-            state.spaces = [Space(id: UUID(), name: "ホーム", color: SpaceColor.swatches[0], profileID: firstProfileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)]
+            state.spaces = [Space(id: UUID(), name: String(localized: "ホーム"), color: SpaceColor.swatches[0], profileID: firstProfileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)]
         }
         // 拡大率：数でない値・範囲の外・100% は捨てる。空になったら持たない
         for index in state.profiles.indices {
@@ -561,12 +561,12 @@ extension BrowserState {
     /// プライベートウィンドウの状態（9.17）。メモリの上だけに置き、保存しない。プロファイルと Space を 1 つずつ持ち、
     /// ふだんと見分けられるよう暗い色にする
     static func privateSession() -> BrowserState {
-        let profile = Profile(id: UUID(), name: "プライベート", dataStoreID: UUID(), favorites: [])
+        let profile = Profile(id: UUID(), name: String(localized: "プライベート"), dataStoreID: UUID(), favorites: [])
         var theme = SpaceTheme()
         theme.mode = .dark
         theme.grain = 0.1
         theme.intensity = 0.9
-        let space = Space(id: UUID(), name: "プライベート", color: privateColor, profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil,
+        let space = Space(id: UUID(), name: String(localized: "プライベート"), color: privateColor, profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil,
                           split: nil, theme: theme, icon: "symbol:eyeglasses")
         var settings = Settings.default
         settings.archiveAfterHours = nil

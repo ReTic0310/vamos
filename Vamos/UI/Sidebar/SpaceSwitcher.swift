@@ -13,9 +13,9 @@ final class SpaceSwitcher: NSView {
     private static let dotWidth: CGFloat = 20
     /// アイコンのある Space があるときの間隔（アイコンは印より大きいので広げる）
     private static let iconWidth: CGFloat = 26
-    private let addButton = IconButton("plus", "新しい Space", size: 30)
+    private let addButton = IconButton("plus", String(localized: "新しい Space"), size: 30)
     /// 左端：ライブラリ（アーカイブ・履歴・ダウンロード。Arc と同じ位置）
-    private let libraryButton = IconButton("archivebox", "ライブラリ（アーカイブ・履歴・ダウンロード）", size: 30)
+    private let libraryButton = IconButton("archivebox", String(localized: "ライブラリ（アーカイブ・履歴・ダウンロード）"), size: 30)
     /// その右：ダウンロードがあったときだけ出す
     let downloadsButton = DownloadsButton()
     var onAdd: (() -> Void)?

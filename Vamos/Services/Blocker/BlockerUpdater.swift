@@ -157,12 +157,12 @@ final class BlockerUpdater {
         state.lastCheck = now
         let haveAll = sources.allSatisfy { texts[$0.name] != nil }
         guard haveAll else {
-            state.lastError = "取れなかったリスト：" + failures.joined(separator: "、")
+            state.lastError = String(localized: "取れなかったリスト：\(L10n.list(failures))")
             save()
             return .failed(state.lastError ?? "")
         }
         guard changed || rebuild || currentSet() == nil else {
-            state.lastError = failures.isEmpty ? nil : "取れなかったリスト：" + failures.joined(separator: "、")
+            state.lastError = failures.isEmpty ? nil : String(localized: "取れなかったリスト：\(L10n.list(failures))")
             save()
             return .unchanged
         }
@@ -175,7 +175,7 @@ final class BlockerUpdater {
             return (parts, output.scriptlets, output.lists)
         }.value
         guard let built, !built.parts.isEmpty else {
-            state.lastError = "変換できませんでした"
+            state.lastError = String(localized: "変換できませんでした")
             save()
             return .failed(state.lastError ?? "")
         }
@@ -193,7 +193,7 @@ final class BlockerUpdater {
                 compiled.append(list)
             } catch {
                 for part in manifest.parts { try? await store.removeContentRuleList(forIdentifier: ContentBlocker.identifier(generation: generation, part: part)) }
-                state.lastError = "コンパイルできませんでした（\(error.localizedDescription)）"
+                state.lastError = String(localized: "コンパイルできませんでした（\(error.localizedDescription)）")
                 save()
                 logger.error("コンパイルできない：\(id, privacy: .public) \(String(describing: error), privacy: .public)")
                 return .failed(state.lastError ?? "")
@@ -219,13 +219,13 @@ final class BlockerUpdater {
             }
         } catch {
             for part in manifest.parts { try? await store.removeContentRuleList(forIdentifier: ContentBlocker.identifier(generation: generation, part: part)) }
-            state.lastError = "保存できませんでした"
+            state.lastError = String(localized: "保存できませんでした")
             save()
             return .failed(state.lastError ?? "")
         }
         state.lists = entries
         state.lastUpdate = now
-        state.lastError = failures.isEmpty ? nil : "取れなかったリスト：" + failures.joined(separator: "、")
+        state.lastError = failures.isEmpty ? nil : String(localized: "取れなかったリスト：\(L10n.list(failures))")
         save()
         install(manifest, compiled, built.scriptlets)
         logger.notice("広告ブロックのリストを更新した：\(generation, privacy: .public)")

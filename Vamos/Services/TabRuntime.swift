@@ -619,7 +619,7 @@ final class TabRuntime: NSObject {
     fileprivate func originText(_ frame: WKFrameInfo, in webView: WKWebView) -> String {
         let origin = Self.text(frame.securityOrigin)
         guard !frame.isMainFrame, let top = webView.url, let topOrigin = Self.text(top), topOrigin != origin else { return origin }
-        return "\(origin)（\(topOrigin) の埋め込み）"
+        return String(localized: "\(origin)（\(topOrigin) の埋め込み）")
     }
 
     private static func text(_ origin: WKSecurityOrigin) -> String {
@@ -759,7 +759,7 @@ extension TabRuntime: WKNavigationDelegate {
         case .discard:
             discard([id], removeSavedState: false)
         case .showError:
-            tabView(of: webView)?.showError("ページの処理が繰り返し停止しました。") { [weak webView] in webView?.reload() }
+            tabView(of: webView)?.showError(String(localized: "ページの処理が繰り返し停止しました。")) { [weak webView] in webView?.reload() }
         case .reload:
             lastCrash[id] = now
             webView.reload()
@@ -777,9 +777,9 @@ extension TabRuntime: WKNavigationDelegate {
         let space = challenge.protectionSpace
         let answer = await view.ask(.init(
             origin: "\(space.protocol ?? "https")://\(space.host)\(space.port == 0 ? "" : ":\(space.port)")",
-            message: challenge.previousFailureCount > 0 ? "ID かパスワードが違います。" : "このサイトにログインするには、ID とパスワードが必要です。",
-            fields: [.init(placeholder: "ID", initial: challenge.proposedCredential?.user ?? ""), .init(placeholder: "パスワード", secure: true)],
-            buttons: ["キャンセル", "ログイン"],
+            message: challenge.previousFailureCount > 0 ? String(localized: "ID かパスワードが違います。") : String(localized: "このサイトにログインするには、ID とパスワードが必要です。"),
+            fields: [.init(placeholder: "ID", initial: challenge.proposedCredential?.user ?? ""), .init(placeholder: String(localized: "パスワード"), secure: true)],
+            buttons: [String(localized: "キャンセル"), String(localized: "ログイン")],
             cancelIndex: 0
         ))
         guard answer.button == 1 else { return (.cancelAuthenticationChallenge, nil) }
@@ -793,8 +793,8 @@ extension TabRuntime: WKNavigationDelegate {
         let appName = FileManager.default.displayName(atPath: app.path)
         let answer = await view.ask(.init(
             origin: originText(frame, in: webView),
-            message: "このページが「\(appName)」を開こうとしています。",
-            buttons: ["キャンセル", "開く"],
+            message: String(localized: "このページが「\(appName)」を開こうとしています。"),
+            buttons: [String(localized: "キャンセル"), String(localized: "開く")],
             cancelIndex: 0
         ))
         if answer.button == 1 { openExternalURL(url) }
@@ -829,7 +829,7 @@ extension TabRuntime: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
         guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return false }
-        let answer = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: ["キャンセル", "OK"], cancelIndex: 0))
+        let answer = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: [String(localized: "キャンセル"), "OK"], cancelIndex: 0))
         return answer.button == 1
     }
 
@@ -839,7 +839,7 @@ extension TabRuntime: WKUIDelegate {
             origin: originText(frame, in: webView),
             message: prompt,
             fields: [.init(placeholder: "", initial: defaultText ?? "")],
-            buttons: ["キャンセル", "OK"],
+            buttons: [String(localized: "キャンセル"), "OK"],
             cancelIndex: 0
         ))
         return answer.button == 1 ? answer.values.first : nil
@@ -868,11 +868,11 @@ extension TabRuntime: WKUIDelegate {
             case .ask: break
             }
         }
-        let what = kinds.map(\.label).joined(separator: "と")
+        let what = L10n.list(kinds.map(\.label))
         let answer = await view.ask(.init(
             origin: originText(frame, in: webView),
-            message: "\(what)の使用を求めています。" + (remember ? "" : "\n埋め込まれたページからの要求なので、決定は保存しません。"),
-            buttons: ["許可しない", "許可"],
+            message: String(localized: "\(what)の使用を求めています。") + (remember ? "" : String(localized: "\n埋め込まれたページからの要求なので、決定は保存しません。")),
+            buttons: [String(localized: "許可しない"), String(localized: "許可")],
             cancelIndex: 0
         ))
         // 答えずに取り下げた（タブを閉じたなど）ときは、保存せずに断る
@@ -901,22 +901,22 @@ enum LoadErrorText {
         guard error.domain == NSURLErrorDomain else { return error.localizedDescription }
         switch error.code {
         case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed:
-            return "インターネットに接続されていません。接続を確かめてから、再読み込みしてください。"
+            return String(localized: "インターネットに接続されていません。接続を確かめてから、再読み込みしてください。")
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return "\(site.isEmpty ? "サーバー" : site)が見つかりませんでした。アドレスに誤りがないか確かめてください。"
+            return site.isEmpty ? String(localized: "サーバーが見つかりませんでした。アドレスに誤りがないか確かめてください。") : String(localized: "\(site)が見つかりませんでした。アドレスに誤りがないか確かめてください。")
         case NSURLErrorCannotConnectToHost:
-            return "\(site)に接続できませんでした。サーバーが止まっているか、接続を受け付けていません。"
+            return String(localized: "\(site)に接続できませんでした。サーバーが止まっているか、接続を受け付けていません。")
         case NSURLErrorTimedOut:
-            return "\(site)から応答がありませんでした。しばらくしてから再読み込みしてください。"
+            return String(localized: "\(site)から応答がありませんでした。しばらくしてから再読み込みしてください。")
         case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
              NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
              NSURLErrorClientCertificateRequired:
             // 証明書の問題を回避して開く手段は設けない（N-11）
-            return "\(site)と安全に接続できませんでした。証明書に問題があるため、このページは開けません。"
+            return String(localized: "\(site)と安全に接続できませんでした。証明書に問題があるため、このページは開けません。")
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
-            return "安全でない接続（http）のため開けませんでした。"
+            return String(localized: "安全でない接続（http）のため開けませんでした。")
         case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
-            return "アドレスの形が正しくないため開けませんでした。"
+            return String(localized: "アドレスの形が正しくないため開けませんでした。")
         default:
             return error.localizedDescription
         }
