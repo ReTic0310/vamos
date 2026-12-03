@@ -31,15 +31,25 @@ struct ContentRule: Codable, Equatable, Sendable {
     var action: Action
 }
 
-/// Adblock Plus 形式のフィルタリストを WebKit の規則に変える（9.10）。アプリの実行中には使わず、`tools/update-blocker.sh` から使う。
-/// 扱う構文：`||ホスト^`、`|`、`*`、`^`、`@@` の例外、`$third-party`、`$domain=`、`$match-case`、リソースの種類、`##セレクタ`。
-/// それ以外（正規表現の規則、`#@#`、`#?#`、スクリプトの差し込み、`$csp`・`$redirect` などの未対応の指定）は捨てる。
+/// Adblock Plus・uBlock Origin 形式のフィルタリストを WebKit の規則に変える（9.10）。
+/// 扱う構文：`||ホスト^`、`|`、`*`、`^`、`@@` の例外、`$third-party`、`$domain=`、`$match-case`、リソースの種類、`##セレクタ`、
+/// `#@#セレクタ`（隠す規則の例外）、`$generichide`・`$elemhide`、`$badfilter`。`$redirect=` は止める規則として扱う
+/// （止めたスクリプトの失敗はページのスクリプトが成功に見せる。ScriptletLibrary）。
+/// それ以外（正規表現の規則、`#?#`、拡張のセレクタ、`$csp` などの未対応の指定）は捨てる。`##+js(…)` は ScriptletIndex が扱う。
 /// 間違って広く止めるより、捨てて止めない側に倒す。
 enum FilterConverter {
     /// 変換の決まりを変えたら上げる。アプリはこの番号とリストの版で、コンパイルし直すかを決める
-    static let version = 3
+    static let version = 4
     /// WebKit が 1 つのリストで受け付ける規則の上限【文献】
     static let ruleLimit = 150_000
+
+    /// 広告ブロックの検出の囮によく使われる名前（FuckAdBlock・BlockAdBlock・detectadblock などが作る要素）。
+    /// 汎用の隠す規則からだけ除く。本物の広告は通信を止めているので、枠が空のまま残るだけになる
+    static let baitSelectors: Set<String> = [
+        ".pub_300x250", ".pub_300x250m", ".pub_728x90", ".text-ad", ".textAd", ".text_ad", ".text_ads", ".text-ads",
+        ".text-ad-links", ".adsbox", "#adsbox", ".ad-text", ".adSense", ".adBlock", ".adContent", ".adBanner",
+        ".ad-placement", ".ad-placeholder", ".adbadge", ".BannerAd", "#ad-banner", ".ads-banner", ".ad_box",
+    ]
 
     struct Output: Sendable {
         var rules: [ContentRule]
@@ -48,55 +58,161 @@ enum FilterConverter {
         var listVersion: String?
     }
 
+    /// 1 つのリストだけを変える（テストと、件数を見るため）
     static func convert(_ text: String) -> Output {
-        var blocks: [ContentRule] = []
-        var genericHiding: [ContentRule] = []
-        var genericHideExceptions: [ContentRule] = []
-        var siteHiding: [ContentRule] = []
-        var elemHideExceptions: [ContentRule] = []
-        var exceptions: [ContentRule] = []
-        var discarded = 0
-        var listVersion: String?
+        var collector = Collector()
+        let stats = collector.add(lines: FilterPreprocessor.lines(text))
+        return Output(rules: collector.finish().joined().map { $0 }, discarded: stats.discarded, listVersion: listVersion(text))
+    }
 
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("[") { continue }
-            if line.hasPrefix("!") {
-                if listVersion == nil, line.hasPrefix("! Version:") {
-                    listVersion = line.dropFirst("! Version:".count).trimmingCharacters(in: .whitespaces)
-                }
-                continue
-            }
-            if let rule = cosmetic(line) {
-                if let rule = rule {
-                    if rule.trigger.ifDomain == nil, rule.trigger.unlessDomain == nil { genericHiding.append(rule) } else { siteHiding.append(rule) }
-                } else {
-                    discarded += 1
-                }
-                continue
-            }
-            if line.hasPrefix("@@"), let hide = hidingException(String(line.dropFirst(2))) {
-                if let rule = hide.rule {
-                    if hide.genericOnly { genericHideExceptions.append(rule) } else { elemHideExceptions.append(rule) }
-                } else {
-                    discarded += 1
-                }
-                continue
-            }
-            if line.hasPrefix("@@") {
-                let rules = network(String(line.dropFirst(2)), exception: true)
-                if rules.isEmpty { discarded += 1 } else { exceptions += rules }
-            } else {
-                let rules = network(line, exception: false)
-                if rules.isEmpty { discarded += 1 } else { blocks += rules }
+    /// `! Version:` の値。なければ `! Last modified:`
+    static func listVersion(_ text: String) -> String? {
+        var modified: String?
+        for line in text.split(whereSeparator: \.isNewline).prefix(40) {
+            if line.hasPrefix("! Version:") { return line.dropFirst("! Version:".count).trimmingCharacters(in: .whitespaces) }
+            if modified == nil, line.hasPrefix("! Last modified:") { modified = line.dropFirst("! Last modified:".count).trimmingCharacters(in: .whitespaces) }
+        }
+        return modified
+    }
+
+    /// 複数のリストの規則を集める。例外（`#@#`・`@@`・`$badfilter`）はリストをまたいで効く
+    struct Collector {
+        private var genericHiding: [ContentRule] = []
+        private var genericHideExceptions: [ContentRule] = []
+        private var siteHiding: [ContentRule] = []
+        private var elemHideExceptions: [ContentRule] = []
+        private var blocks: [ContentRule] = []
+        private var exceptions: [ContentRule] = []
+        private var documentExceptions: [ContentRule] = []
+        /// `#@#` の例外：セレクタ → ドメイン（`""` はどこでも）
+        private var hideExceptions: [String: Set<String>] = [:]
+        /// `$badfilter` で打ち消す行
+        private var badFilters: Set<String> = []
+        private var seenGeneric: Set<String> = []
+
+        struct Stats: Sendable {
+            var rules = 0
+            var discarded = 0
+        }
+
+        /// `$badfilter` を先に集める（後のリストの badfilter が前のリストの行も打ち消す）
+        mutating func collectBadFilters(_ lines: [Substring]) {
+            for line in lines where line.contains("badfilter") {
+                guard let dollar = line.lastIndex(of: "$") else { continue }
+                let options = line[line.index(after: dollar)...].split(separator: ",").filter { $0 != "badfilter" }
+                let base = line[..<dollar] + (options.isEmpty ? "" : "$" + options.joined(separator: ","))
+                badFilters.insert(String(base))
             }
         }
-        // ignore-previous-rules は、それより前の規則にしか効かない。並べ方で効く範囲を決める：
-        // 汎用の隠す規則 → $generichide の例外（汎用の隠す規則だけを打ち消す）→ サイトの隠す規則 → $elemhide の例外（隠す規則をすべて打ち消す）
-        // → 通信を止める規則 → 通信の例外と $document の例外（すべてを打ち消す）
-        let rules = genericHiding + genericHideExceptions + siteHiding + elemHideExceptions + blocks + exceptions
-        return Output(rules: rules, discarded: discarded, listVersion: listVersion)
+
+        @discardableResult
+        mutating func add(lines: [Substring]) -> Stats {
+            var stats = Stats()
+            for raw in lines {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
+                // スクリプトの差し込みは ScriptletIndex が扱う
+                if line.contains("#+js(") { continue }
+                if line.contains("badfilter") || badFilters.contains(line) { continue }
+                if let range = line.range(of: "#@#") {
+                    let selector = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                    guard FilterConverter.isPlainSelector(selector) else { stats.discarded += 1; continue }
+                    let domains = line[..<range.lowerBound].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                    if domains.isEmpty { hideExceptions[selector, default: []].insert("") }
+                    for domain in domains where !domain.hasPrefix("~") && !domain.hasSuffix(".*") { hideExceptions[selector, default: []].insert(domain) }
+                    continue
+                }
+                if let rule = FilterConverter.cosmetic(line) {
+                    if let rule {
+                        if rule.trigger.ifDomain == nil, rule.trigger.unlessDomain == nil {
+                            guard let selector = rule.action.selector, !FilterConverter.baitSelectors.contains(selector), seenGeneric.insert(selector).inserted else { continue }
+                            genericHiding.append(rule)
+                        } else {
+                            siteHiding.append(rule)
+                        }
+                        stats.rules += 1
+                    } else {
+                        stats.discarded += 1
+                    }
+                    continue
+                }
+                if line.hasPrefix("@@"), let hide = FilterConverter.hidingException(String(line.dropFirst(2))) {
+                    if let rule = hide.rule {
+                        if hide.genericOnly { genericHideExceptions.append(rule) } else { elemHideExceptions.append(rule) }
+                        stats.rules += 1
+                    } else {
+                        stats.discarded += 1
+                    }
+                    continue
+                }
+                let exception = line.hasPrefix("@@")
+                let rules = FilterConverter.network(exception ? String(line.dropFirst(2)) : line, exception: exception)
+                if rules.isEmpty { stats.discarded += 1; continue }
+                stats.rules += rules.count
+                for rule in rules {
+                    if !exception { blocks.append(rule) } else if rule.trigger.urlFilter == ".*" { documentExceptions.append(rule) } else { exceptions.append(rule) }
+                }
+            }
+            return stats
+        }
+
+        /// WebKit のリストに分けて返す。ignore-previous-rules は同じリストの、それより前の規則にしか効かないので、並べ方で効く範囲を決める：
+        /// 汎用の隠す規則 → $generichide の例外（汎用の隠す規則だけを打ち消す）→ サイトの隠す規則 → $elemhide の例外（隠す規則をすべて打ち消す）。
+        /// 通信を止める規則 → 通信の例外。`$document` の例外（すべてを打ち消す）はどのリストの最後にも付ける
+        func finish(limit: Int = FilterConverter.ruleLimit) -> [[ContentRule]] {
+            let (generic, site) = applyHideExceptions()
+            let tail = documentExceptions
+            var parts: [[ContentRule]] = []
+            func chunks(_ rules: [ContentRule], _ after: [ContentRule]) {
+                guard !rules.isEmpty else { return }
+                let size = max(1, limit - after.count)
+                for start in stride(from: 0, to: rules.count, by: size) {
+                    parts.append(Array(rules[start..<min(start + size, rules.count)]) + after)
+                }
+            }
+            let cosmetic = generic.count + genericHideExceptions.count + site.count + elemHideExceptions.count + tail.count
+            if cosmetic <= limit {
+                if cosmetic > tail.count { parts.append(generic + genericHideExceptions + site + elemHideExceptions + tail) }
+            } else {
+                chunks(generic, genericHideExceptions + elemHideExceptions + tail)
+                chunks(site, elemHideExceptions + tail)
+            }
+            chunks(blocks, exceptions + tail)
+            return parts
+        }
+
+        /// `#@#` の例外を当てる。どこでもの例外はその規則を除き、サイトの例外は汎用の規則の unless-domain にするか、サイトの規則からそのサイトを除く
+        private func applyHideExceptions() -> (generic: [ContentRule], site: [ContentRule]) {
+            func covered(_ domain: String, by exceptions: Set<String>) -> Bool {
+                let name = domain.hasPrefix("*") ? String(domain.dropFirst()) : domain
+                return exceptions.contains { name == $0 || name.hasSuffix("." + $0) }
+            }
+            var generic: [ContentRule] = []
+            for var rule in genericHiding {
+                if let selector = rule.action.selector, let domains = hideExceptions[selector] {
+                    if domains.contains("") { continue }
+                    rule.trigger.unlessDomain = domains.sorted().map { "*" + $0 }
+                }
+                generic.append(rule)
+            }
+            var site: [ContentRule] = []
+            for var rule in siteHiding {
+                if let selector = rule.action.selector, let domains = hideExceptions[selector] {
+                    if domains.contains("") { continue }
+                    if let ifDomain = rule.trigger.ifDomain {
+                        let kept = ifDomain.filter { !covered($0, by: domains) }
+                        if kept.isEmpty { continue }
+                        rule.trigger.ifDomain = kept
+                    } else if let unless = rule.trigger.unlessDomain {
+                        rule.trigger.unlessDomain = Array(Set(unless + domains.map { "*" + $0 })).sorted()
+                    }
+                }
+                site.append(rule)
+            }
+            return (generic, site)
+        }
     }
+
 
     /// `@@||example.com^$generichide`・`$elemhide`。そのページで隠す規則を使わない例外。
     /// これらの指定がなければ `nil`。あるが扱えなければ `rule` が `nil`
@@ -169,10 +285,14 @@ enum FilterConverter {
         for option in options {
             let name = option.lowercased()
             switch name {
-            case "third-party", "3p", "~first-party", "~1p": loadType = ["third-party"]
-            case "~third-party", "~3p", "first-party", "1p": loadType = ["first-party"]
+            case "third-party", "3p", "~first-party", "~1p", "strict3p": loadType = ["third-party"]
+            case "~third-party", "~3p", "first-party", "1p", "strict1p": loadType = ["first-party"]
             case "match-case": caseSensitive = true
-            case "important": break
+            case "important", "all": break
+            // 差し替えの資源は WebKit では返せないので、止めるだけにする（失敗はページのスクリプトが成功に見せる）
+            case "empty", "mp4": guard !exception else { return [] }
+            case _ where name.hasPrefix("redirect=") || name.hasPrefix("rewrite="):
+                guard !exception else { return [] }
             case "subdocument", "frame": subdocument = true
             case "document", "doc":
                 guard exception else { return [] }
@@ -300,14 +420,5 @@ enum FilterConverter {
         }
         if !positive.isEmpty, !negative.isEmpty { return nil }
         return positive.isEmpty ? (nil, negative) : (positive, nil)
-    }
-
-    /// 上限を超えるときは分ける。例外はどの部分にも付ける（同じリストの中でしか効かないため）
-    static func split(_ rules: [ContentRule], limit: Int = ruleLimit) -> [[ContentRule]] {
-        let exceptions = rules.filter { $0.action.type == "ignore-previous-rules" }
-        let others = rules.filter { $0.action.type != "ignore-previous-rules" }
-        let size = max(1, limit - exceptions.count)
-        guard others.count > size else { return [rules] }
-        return stride(from: 0, to: others.count, by: size).map { Array(others[$0..<min($0 + size, others.count)]) + exceptions }
     }
 }

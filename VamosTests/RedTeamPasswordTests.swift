@@ -48,8 +48,7 @@ final class RedTeamPasswordTests {
         var scopes: [String?] = []
         passwords.authenticate = { _, scope in scopes.append(scope); return LAContext() }
         var confirmations = 0
-        var allow = false
-        passwords.confirmOtherHost = { _, _ in confirmations += 1; return allow }
+        passwords.confirmOtherHost = { _, _ in confirmations += 1; return false }
         passwords.context = { _ in PasswordService.PageContext(tabID: nil, profileID: profile, displayed: true) }
 
         let victim = try #require(store.save(profileID: profile, origin: PasswordOrigin("vamostest://blog.victim.com")!,
@@ -65,7 +64,7 @@ final class RedTeamPasswordTests {
         webView.navigationDelegate = waiter
         webView.load(URLRequest(url: URL(string: "vamostest://login.victim.com/")!))
         try await waiter.wait()
-        try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
         #expect(await wait { passwords.lastField != nil })
         let field = try #require(passwords.lastField)
 
@@ -76,7 +75,7 @@ final class RedTeamPasswordTests {
         #expect(empty == "")
 
         // 利用者がはっきり「入れる」を選んだときだけ入る。本人確認は 5 分の猶予を使わない（scope が nil）
-        allow = true
+        passwords.confirmOtherHost = { _, _ in confirmations += 1; return true }
         #expect(await passwords.fill(victim, into: field))
         #expect(scopes == [nil])
     }

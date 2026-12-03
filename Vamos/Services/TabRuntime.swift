@@ -28,8 +28,8 @@ final class TabRuntime: NSObject {
     let notifications: NotificationService
     /// 翻訳（F-21）
     let translator = PageTranslator()
-    /// 広告ブロック（F-18）。`load()` は起動時に AppDelegate が呼ぶ
-    let blocker = ContentBlocker()
+    /// 広告ブロック（F-18）。`load()` と自動更新は起動時に AppDelegate が始める。リストは保存場所の Blocker/ に置く
+    let blocker: ContentBlocker
     private var memoryPressure: DispatchSourceMemoryPressure?
     /// 読み込み済みが上限を超えている間だけ動かす（超えていなければ起こさない）
     private var unloadTimer: Timer?
@@ -90,6 +90,7 @@ final class TabRuntime: NSObject {
         self.browser = browser
         self.dataStoreAccess = dataStores
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
+        self.blocker = ContentBlocker(directory: directory.appending(path: "Blocker", directoryHint: .isDirectory))
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.passwords = PasswordService(store: PasswordStore(file: directory.appending(path: "passwords.json"), service: passwordService))
         self.notifications = NotificationService(browser: browser)
@@ -152,7 +153,7 @@ final class TabRuntime: NSObject {
     private func applyBlocker(to webView: WKWebView, url: URL?) {
         guard let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         let enabled = !ContentBlocker.isException(url?.host(), in: browser.state.blockerExceptions)
-        blocker.apply(to: webView.configuration.userContentController, enabled: enabled)
+        blocker.apply(to: webView.configuration.userContentController, enabled: enabled, host: url?.host())
     }
 
     /// 例外が変わった・コンパイルが終わったとき。変わった表示中のタブは読み込み直す（9.10）
@@ -543,7 +544,12 @@ extension TabRuntime: WKNavigationDelegate {
             return .cancel
         }
         // 広告ブロック：移る先のサイトに合わせて付け外しする（9.10）
-        if isMainFrame { applyBlocker(to: webView, url: url) }
+        // iframe は、そのホストのスクリプトの差し込みがまだ入っていなければ足す
+        if isMainFrame {
+            applyBlocker(to: webView, url: url)
+        } else if url.scheme?.lowercased().hasPrefix("http") == true {
+            blocker.prepareFrame(webView.configuration.userContentController, host: url.host())
+        }
         // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
         if isMainFrame {
             switch action.navigationType {

@@ -36,6 +36,12 @@ final class SettingsModel {
             guard let self else { return }
             self.passkeys = self.runtime.passkeys.store.records
         }
+        refreshBlockerStatus()
+        let previousBlocker = runtime.blocker.updater?.onChange
+        runtime.blocker.updater?.onChange = { [weak self] in
+            previousBlocker?()
+            self?.refreshBlockerStatus()
+        }
         let passwordStore = runtime.passwords.store
         passwords = passwordStore.entries
         neverSave = passwordStore.neverSave
@@ -201,13 +207,73 @@ final class SettingsModel {
         browser.removeBlockerException(host)
     }
 
-    /// 使っているリストと版。切ったサイトは、コマンドバーかメニューの「このサイトで広告ブロックを切る」で足す
+    /// 切ったサイトは、コマンドバーかメニューの「このサイトで広告ブロックを切る」で足す
     var blockerFooter: String {
-        let lists = runtime.blocker.manifest?.lists.map { list in
-            let name = list.name.hasPrefix("easyprivacy") ? "EasyPrivacy" : list.name.hasPrefix("easylist") ? "EasyList" : list.name
-            return "\(name)（\(list.version.prefix(8))）"
-        }.joined(separator: "・") ?? "—"
-        return "広告とトラッカーを止めます。リスト：\(lists)。サイトが正しく動かないときは、そのページでコマンドバーから「このサイトで広告ブロックを切る」を選んでください。"
+        "広告とトラッカーを止めます。サイトが正しく動かないときは、そのページでコマンドバーから「このサイトで広告ブロックを切る」を選んでください。"
+    }
+
+    // MARK: 広告ブロックのリスト（9.10）
+
+    /// 使っているリストと版、最後に更新した時刻、更新中か。更新の知らせで差し替える
+    struct BlockerStatus: Equatable {
+        struct List: Equatable, Identifiable {
+            var name: String
+            var version: String
+            var id: String { name }
+        }
+        var lists: [List] = []
+        var updated: String = "—"
+        var updating = false
+        var error: String?
+    }
+    var blockerStatus = BlockerStatus()
+
+    func refreshBlockerStatus() {
+        let blocker = runtime.blocker
+        var status = BlockerStatus()
+        status.lists = blocker.manifest?.lists.map { .init(name: Self.listTitle($0.name), version: Self.listVersion($0.version)) } ?? []
+        let updater = blocker.updater
+        if let date = updater?.state.lastUpdate, blocker.manifest?.generation.hasPrefix("u") == true {
+            status.updated = date.formatted(date: .abbreviated, time: .shortened)
+        } else if let built = blocker.manifest?.built {
+            status.updated = "同梱の版（\(built.formatted(date: .abbreviated, time: .omitted))）"
+        }
+        status.updating = updater?.isUpdating ?? false
+        status.error = updater?.state.lastError
+        if status != blockerStatus { blockerStatus = status }
+    }
+
+    /// 「今すぐ更新」
+    func updateBlockerNow() {
+        Task {
+            await runtime.blocker.updateLists(force: true)
+            refreshBlockerStatus()
+        }
+    }
+
+    static func listTitle(_ name: String) -> String {
+        switch name {
+        case "easylist": "EasyList"
+        case "easyprivacy": "EasyPrivacy"
+        case "adguard-japanese": "AdGuard 日本語フィルタ"
+        case "ublock-filters": "uBlock filters"
+        case "ublock-privacy": "uBlock filters – Privacy"
+        case "ublock-unbreak": "uBlock filters – Unbreak"
+        case "ublock-quick-fixes": "uBlock filters – Quick fixes"
+        default: name
+        }
+    }
+
+    /// `202612030822` や `Wed, 02 Dec 2026 22:48:57 +0000` を短い日付に。それ以外（`2.0.78.94`）はそのまま
+    static func listVersion(_ raw: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyyMMddHHmm", "EEE, dd MMM yyyy HH:mm:ss Z"] {
+            formatter.dateFormat = format
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            if let date = formatter.date(from: raw) { return date.formatted(date: .numeric, time: .shortened) }
+        }
+        return raw
     }
 
     /// パスキーを 1 件消す。サイトの側には残るので、そのことを伝える

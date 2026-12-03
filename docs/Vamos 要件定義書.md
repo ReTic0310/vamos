@@ -74,7 +74,6 @@ Roa（Chrome 拡張、ストア公開中）は公開を一旦止め、新規開�
 | プライベートウィンドウ | P-2 による |
 | 閉じているタブへの Web プッシュ | WebKit の公開された手段では実現できない【文献】 |
 | Widevine の DRM、Chrome 専用の Web 機能（WebUSB・Web Serial・WebHID・Web Bluetooth・ファイルピッカー） | WebKit にない【実測】。Safari を含む WebKit 系のブラウザはどれも対応していない【文献】。対応はせず、別のブラウザ（Chrome）の役割とする |
-| YouTube の動画内広告のブロック | コンテンツブロックの規則だけでは消せず、維持の続くスクリプトが要る【文献】 |
 | アカウント登録、端末間の同期 | 単一端末で使う |
 | 利用状況の収集・送信、クラッシュレポートの送信 | N-08 による |
 | iOS 版、Windows 版、多言語化 | 利用者が 1 名で macOS のみ。UI は日本語のみ |
@@ -147,7 +146,7 @@ P-6 により、次の 2 つだけを認める。これ以外を足すときは�
 | 状態の保存 | 版番号つき JSON ファイル（Codable） | SwiftData は使わない。理由は 13 章 |
 | 履歴の保存 | SQLite（システム標準の libsqlite3） | |
 | 秘密の保存 | キーチェーン、Secure Enclave | パスキーの鍵と、保存したパスワード（9.7）。開発用署名とサンドボックスの下で Secure Enclave の鍵を作れるかは【未検証】（15 章） |
-| 広告ブロック | `WKContentRuleList` | |
+| 広告ブロック | `WKContentRuleList`、ページの世界の `WKUserScript`（スクリプトの差し込み） | 橋渡しの経路は使わない（9.10） |
 | 翻訳 | Translation フレームワーク（端末内） | |
 | 開発環境 | Xcode 26 | |
 | 署名と配置 | Apple Development の署名、`/Applications` に置く | 通知と既定のブラウザ登録に必要【未検証】 |
@@ -302,7 +301,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 | F-15 | サイトの権限 | カメラ・マイク・通知の許可を、プロファイルとサイトの組ごとに確認して保存する（9.9） | v0.1（カメラ・マイクを前倒し）／通知は v0.2 |
 | F-16 | ダウンロード | ファイルを「ダウンロード」フォルダに保存し、進捗と完了を示す（9.11） | v0.2 |
 | F-17 | ページ内検索 | ページ内の文字を検索し、次・前の一致へ移る | v0.2 |
-| F-18 | 広告ブロック | 広告とトラッカーを止める。サイト単位で切れる（9.10） | v0.1（前倒し） |
+| F-18 | 広告ブロック | 広告とトラッカーを止める。YouTube の動画内広告も消し、サイトから見つかりにくくする。リストは 1 日 1 回自動で更新する。サイト単位で切れる（9.10） | v0.1（前倒し） |
 | F-19 | 既定のブラウザ | macOS の既定のブラウザとして登録でき、他のアプリが開いた `http`・`https` の URL を今の Space の新しいタブで開く。登録は設定ウィンドウのボタンから `NSWorkspace.setDefaultApplication` で行う。一度に届いた URL は 20 件まで開き、最後のものを選ぶ | v0.1（前倒し） |
 | F-20 | 分割 | 2 つのタブを左右に並べて表示する（9.13） | v0.3 |
 | F-21 | 翻訳 | ページを端末内で日本語に翻訳し、原文に戻せる（9.14） | v0.3 |
@@ -660,15 +659,25 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 
 ### 9.10 広告ブロック（F-18）
 
-- フィルタリストは EasyList、EasyPrivacy、AdGuard 日本語フィルタ（Safari 向けの版。GPLv3）を使う。日本語のサイトの広告網（i-mobile、MicroAd、fluct など）は前の 2 つだけでは漏れるため、利用者の求め（2026-12-03「日本語の広告も含めて全部消す」）で足した。
-- 規則（WKContentRuleList）では消せない広告は、ページの世界のスクリプトで消す（`AdScriptlets`）。対象は YouTube（埋め込みを含む）。プレーヤーに渡る情報（`JSON.parse`・`Response.json`・`ytInitialPlayerResponse`）から `adPlacements`・`adSlots`・`playerAds` を除き、一覧の広告枠と勧誘を CSS で隠し、それでも流れた広告は音を消して終わりまで送る（消した音は本編で戻す）。広告ブロックの警告が出たら閉じて本編を再開する。サイト単位で切ったときは規則と一緒に外す。YouTube の仕様が変われば効かなくなることがあり、そのときはスクリプトを直す（ページは壊さず、広告が出るだけになる）。
-- 変換はスクリプト（`tools/update-blocker.sh`。Swift、外部ライブラリなし）で行い、変換した規則（JSON）をアプリに同梱する。扱う構文は、`||ホスト^`、`@@` の例外、`$third-party`、`$domain=`、リソースの種類、`##セレクタ` に限る。それ以外の行（正規表現の規則、`#@#`、拡張のセレクタ、`$csp`・`$redirect` などの未対応の指定）は捨て、捨てた数を出力する。迷うものは、広く止めるより捨てる側に倒す。
-- 1 リストは 15 万規則まで（WebKit の上限【文献】）。超える場合は分割する。
-- 規則はリストの版ごとに 1 回だけコンパイルし、以後は `WKContentRuleListStore` から読む。
-- サイト単位で切るときは、そのタブの `WKUserContentController` からリストを外す。一番上のページの移動を許すとき（`decidePolicyFor` の一番上の枠）に、移る先のホストで付け外しを決める。WebKit はリストごとに別々に規則を当てるため、`ignore-previous-rules` を使った小さなリストを後ろに足しても、ほかのリストの規則は打ち消せない。例外はホスト（先頭の `www.` を除く）で持ち、そのサブドメインにも効く。
-- 2026 年 12 月の版で、EasyList は 75,276 規則（捨てた行 4,513）、EasyPrivacy は 56,840 規則。初回のコンパイルはそれぞれ約 1.5 秒で、WebKit が裏で行う。終わるまでに開いたページには、次の読み込みから効く。
+- 目標は、YouTube を含む広告を消し、しかもサイトから広告ブロックを見つけられにくくすること（uBlock Origin・AdGuard と同じ程度。2026-12-03 に利用者が決定。広告ブロックの警告を出すサイトが増えたため）。
+- フィルタリストは EasyList、EasyPrivacy、AdGuard 日本語フィルタ（uBlock Origin 向けの版。GPLv3）、uBlock filters（本体・Privacy・Unbreak・Quick fixes。GPLv3）を使う（`FilterSource.all`）。日本語のサイトの広告網（i-mobile、MicroAd、fluct など）は EasyList だけでは漏れるため AdGuard 日本語フィルタを足した（2026-12-03「日本語の広告も含めて全部消す」）。広告ブロックの検出への対策と YouTube のスクリプトの多くは uBlock のリストにある。
+- 仕組みは 3 層で、すべてサイト単位で切れる。
+  1. **規則**（WKContentRuleList）：通信を止め、要素を隠す。全リストをまとめて変換し（`FilterConverter`）、例外（`@@`・`#@#`・`$badfilter`）がリストをまたいで効くようにする。`ignore-previous-rules` は同じリストの中の前の規則にしか効かないため、隠す規則のリスト（汎用 → `$generichide` の例外 → サイト → `$elemhide` の例外）と止める規則のリスト（止める → 通信の例外）に分け、`$document` の例外はどのリストの最後にも付ける。`#@#セレクタ` は、汎用の規則にはそのサイトを除く指定（unless-domain）を足し、サイトの規則からはそのサイトを除く。1 リストは 15 万規則まで（WebKit の上限【文献】）。超えれば分ける。
+  2. **スクリプトの差し込み**（`##+js(…)`）：uBlock Origin と同じ名前と引数で、set-constant、abort-on-property-read・write、abort-current-script、abort-on-stack-trace、json-prune、json-prune-fetch-response・xhr-response、trusted-replace-fetch-response・xhr-response、prevent-fetch・xhr、no-setTimeout-if・no-setInterval-if、adjust-setTimeout・setInterval、prevent-addEventListener、remove-attr・remove-class、noeval・noeval-if、set-cookie、set-local-storage-item・set-session-storage-item、remove-cookie、no-window-open-if、remove-node-text・replace-node-text、nofab・nobab を実装する（`ScriptletLibrary`）。別名（aopr・acs・nostif など）も読む。`trusted-` で始まるものは uBlock のリストのものだけ使う。ドメインの指定（サブドメイン、`~` で除く、`example.*`）と例外（`#@#+js(…)`、すべてを切る `#@#+js()`）を扱う。`!#if` の前処理は、WebKit で動く uBlock Origin（`env_safari`、HTML の書き換えなし）として評価する。未対応のもの（trusted-edit-inbound-object・href-sanitizer など）は捨てる。
+     ホスト名で引く索引（`ScriptletIndex`。ホスト名の後ろの部分と、公開サフィックスを除いた `example.*` の辞書の参照だけ）を一覧から作っておく。タブで開いた一番上のページと iframe のホストのぶん（1 タブ 6 ホストまで）だけを、すべての枠の文書の始まりに、1 つのスクリプトにまとめて入れる。入れ直すのは、専用のスクリプトのあるホストが増えたときだけ。どのホストか分からない枠では、共通の部分だけが動く。
+  3. **見つかりにくくする共通の部分**（どのページのどの枠にも入る）：
+     - 止めた広告のスクリプトと画像の `error` を、ページより先に（window の捕獲の段で）受けて止め、`load` を送る。そのとき uBlock Origin の redirect の資源と同じ役目の代わりの API を置く：gpt.js（googletag）、adsbygoogle.js（`loaded`・`push`、枠に `data-adsbygoogle-status`）、IMA SDK（`google.ima`。広告の取得には「広告なし」のエラーを返し、プレーヤーは本編へ進む）、analytics.js・gtag・gtm.js（`ga` と dataLayer の `eventCallback` を呼ぶ）、apstag、FuckAdBlock・BlockAdBlock。WebKit の規則の redirect は、拡張機能のない WKWebView では効かない【実測】ため、この形にした。
+     - 広告のホストへの fetch は、失敗したら空の成功（200）を返す。XHR は送らずに空の成功を返す。
+     - 差し替えた関数は Proxy にし、`Function.prototype.toString` も元の関数の文字列を返す（`function fetch() { [native code] }`。別の枠の toString からも同じ）。名前・引数の数・プロパティの属性を変えず、グローバルに名前を残さない。見回り（setInterval）はせず、DOM の変化は MutationObserver で見る。
+     - 検出の囮によく使われる名前（`.adsbox`・`.pub_300x250`・`.textAd` など）は、汎用の隠す規則からだけ除く（本物の広告は通信を止めているので、空の枠が残るだけ）。サイトを決めた規則と `#@#`・`$generichide` の例外はそのまま当てる。
+- YouTube（埋め込みを含む）は、uBlock のリストのスクリプト（`ytInitialPlayerResponse` の広告の項目を消す set-constant、プレーヤーの応答から `adPlacements`・`adSlots` を除く json-prune-fetch-response・xhr-response・trusted-replace-xhr-response など）で消す。YouTube の仕様が変わっても、リストの更新で直る。予備として、それでも流れた広告は音を消して終わりまで送り、スキップのボタンを押す（消した音は本編で戻す）。広告ブロックの警告で止められたら閉じて再開する。予備は動画の `timeupdate`・`pause` の知らせを受けたときだけ動く。
+- **自動更新**（`BlockerUpdater`）：起動の 30 秒後と 6 時間ごとに確かめ、前の確認から 1 日たっていれば、裏で取り直す（起動とページの読み込みは待たせない）。ETag・Last-Modified を送り、304 なら前の本文を使う。本文が小さすぎる（1 KB 未満、前の版の半分未満）・HTML のエラーページ・取れないときは、そのリストは前の本文を使う。変わったリストがあれば、メインスレッドの外で変換し、新しい識別子でコンパイルし、すべて揃ってから入れ替える（開いているタブには次の読み込みから効く）。コンパイルに失敗したら作りかけを消し、前の一式を使い続ける。古い一式は入れ替えたあとに消す。置き場所は保存場所の `Blocker/`（元のリストと、使っている一式の目録・索引だけ。約 6 MB）。設定の詳細に、各リストの版と最終更新の時刻、「今すぐ更新」を置く。
+- **同梱の版**：`tools/update-blocker.sh`（Swift、外部ライブラリなし）で取り直して変換した規則・索引・目録をアプリに入れる。初めての起動と、更新した一式が使えないとき（WebKit の保存から消えた・変換の決まりが変わった）に使う。同梱の版のほうが新しければ同梱の版を使う。
+- 規則は一式ごとに 1 回だけコンパイルし、以後は `WKContentRuleListStore` から読む。2026 年 12 月の版で、規則は 148,518（隠す 34,455、止める 114,063）、スクリプトの差し込みは 3,035 規則（呼び出し 1,797）。変換は約 2 秒、初回のコンパイルは WebKit が裏で行う。終わるまでに開いたページには、次の読み込みから効く。
+- サイト単位で切るときは、そのタブの `WKUserContentController` からリストとスクリプトを外す（スクリプトの差し込み・代わりの API・失敗を成功に見せる部分もすべて止まる）。一番上のページの移動を許すとき（`decidePolicyFor` の一番上の枠）に、移る先のホストで付け外しを決める。WebKit はリストごとに別々に規則を当てるため、`ignore-previous-rules` を使った小さなリストを後ろに足しても、ほかのリストの規則は打ち消せない。例外はホスト（先頭の `www.` を除く）で持ち、そのサブドメインにも効く。
 - 例外の追加と削除は、コマンドバー（とメニューの表示）の「このサイトで広告ブロックを切る／入れる」と、設定ウィンドウの詳細の一覧から行う。変更後、表示中のタブを読み込み直す。
-- リストの更新は、スクリプトを手で実行してアプリをビルドし直す。自動更新はしない。
+- WebKit ではできないため扱わないもの：HTML の書き換え（`##^`・`$replace`）、通信の差し替え（`$redirect` の中身、`$removeparam`・`$csp`）、拡張のセレクタ（`:has-text()`・`:style()`・`:remove()` など）。これらに頼るサイトの対策は効かない。
+- 実測（`VamosTests/BlockerMeasureTests`。既定では動かさず、`TEST_RUNNER_VAMOS_MEASURE=1` で動かす。画面の外の WebView、音はページごと消す）の結果は ISSUES.md の #43。
 
 ### 9.11 ダウンロード（F-16）
 
