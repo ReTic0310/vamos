@@ -10,14 +10,30 @@ final class VamosWebView: WKWebView {
     init(tabID: UUID, configuration: WKWebViewConfiguration) {
         self.tabID = tabID
         super.init(frame: .zero, configuration: configuration)
-        // 12 章
-        allowsBackForwardNavigationGestures = true
+        // 12 章。2 本指の横スワイプで戻る・進むのは自前で行う（WebKit の、ページの写しが横に滑る動きは使わない。SwipeNavigator）
+        allowsBackForwardNavigationGestures = false
         // ピンチと 2 本指のダブルタップで拡大（Safari と同じ。pageZoom とは別の、見た目だけの拡大）
         allowsMagnification = true
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 横スワイプで戻る・進む（TabView が持つ）
+    weak var swipe: SwipeNavigator?
+
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        swipe?.handle(event)
+    }
+
+    /// ページの右クリックの最後に「日本語に翻訳」を足す（9.14。項目の名前はメニューの確認で「原文に戻す」に変わる）
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard let scheme = url?.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "日本語に翻訳", action: Selector(("translatePage:")), keyEquivalent: ""))
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let menu = NSApp.mainMenu, menu.performKeyEquivalent(with: event) {
@@ -63,6 +79,7 @@ enum WebViewSettings {
         // N-06：利用者の操作を伴わない窓は WebKit に止めさせる
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(scrollbarScript)
+        configuration.userContentController.addUserScript(SwipeNavigator.userScript)
         return configuration
     }
 

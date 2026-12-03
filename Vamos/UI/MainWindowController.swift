@@ -54,7 +54,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         self.favicons = favicons
         self.history = history
         self.sidebar = SidebarView(browser: browser, favicons: favicons)
-        let window = NSWindow(
+        let window = VamosWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -136,6 +136,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.audioState = { [weak self] id in self?.runtime.audioState(of: id) ?? .silent }
         sidebar.onToggleMute = { [weak self] id in self?.runtime.toggleMute(id) }
+        // サイドバーのタブを Web 表示の左右の半分へ落とすと並べる（9.13）
+        webContainer.canSplit = { [weak self] id in
+            guard let self, let current = self.browser.selectedTabID, id != current else { return false }
+            return self.browser.state.reachableTabIDs(in: self.browser.activeSpace).contains(id)
+        }
+        webContainer.onSplitDrop = { [weak self] id, side in
+            guard let self, let current = self.browser.selectedTabID else { return }
+            // 分割中なら、落とした側を差し替える
+            let other = self.browser.displayedSplit.map { side == .left ? $0.rightTabID : $0.leftTabID } ?? current
+            guard other != id else { return }
+            if side == .left { self.browser.makeSplit(left: id, right: other) } else { self.browser.makeSplit(left: other, right: id) }
+        }
         sidebar.onResize = { [weak self] width, done in
             guard let self else { return }
             let width = min(400, max(200, width))
@@ -156,6 +168,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
         runtime.downloads.onChange = { [weak self] in self?.sidebar.downloadsButton.render() }
+        runtime.translator.onChange = { [weak self] id in
+            if id == self?.browser.selectedTabID { self?.updateTranslateButton() }
+        }
+        urlBar.onTranslate = { [weak self] in self?.translatePage(nil) }
         runtime.translator.onNotice = { [weak self] text in
             self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
         }
@@ -188,6 +204,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.render()
         urlBar.render()
         urlBar.show(browser.selectedTab?.url)
+        updateTranslateButton()
         // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）。分割の片方なら 2 つを並べる（9.13）
         if let split = browser.displayedSplit, let left = runtime.view(for: split.leftTabID), let right = runtime.view(for: split.rightTabID) {
             webContainer.show(splitView(left: left, right: right, split: split))
@@ -537,6 +554,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - 翻訳（F-21、9.14）
 
+    private func updateTranslateButton() {
+        let id = browser.selectedTabID
+        urlBar.showTranslate(id.map(runtime.translator.suggests) ?? false, translated: id.map(runtime.translator.isTranslated) ?? false)
+    }
+
     /// このページを日本語に訳す。訳しているときは原文に戻す
     @objc func translatePage(_ sender: Any?) {
         guard let id = browser.selectedTabID, runtime.webView(for: id) != nil else { return }
@@ -641,7 +663,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.showSpaceEditor(browser.activeSpace.id)
     }
 
-    @objc func deleteSpace(_ sender: Any?) { sidebar.confirmDeleteSpace(browser.activeSpace.id) }
 
     // MARK: - 項目（F-02）
 
@@ -672,7 +693,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(togglePin(_:)):
             if case .favorite? = browser.selectedTabID.flatMap(browser.state.place(of:)) { return false }
             return browser.selectedTabID != nil
-        case #selector(deleteSpace(_:)): return browser.state.spaces.count > 1
         case #selector(reopenClosedTab(_:)): return browser.canReopenClosedTab
         case #selector(toggleSidebarPinned(_:)):
             item.state = browser.state.settings.sidebarPinned ? .on : .off
@@ -712,5 +732,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
         return false
+    }
+}
+
+/// メインのウィンドウ。メニューで受けられないショートカット（JIS 配列の ⌃⇧= など）を先に見る
+@MainActor
+final class VamosWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, let action = MainMenu.splitShortcut(event), NSApp.sendAction(action, to: nil, from: self) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

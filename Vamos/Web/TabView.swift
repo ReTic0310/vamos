@@ -13,6 +13,7 @@ final class TabView: NSView {
     private let linkStatus = LinkStatusView()
     private var linkLeading: NSLayoutConstraint!
     private var linkTrailing: NSLayoutConstraint!
+    private var swipe: SwipeNavigator?
 
     init(webView: VamosWebView) {
         self.webView = webView
@@ -34,6 +35,9 @@ final class TabView: NSView {
             linkStatus.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.linkInset),
             linkStatus.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.6),
         ])
+        let swipe = SwipeNavigator(host: self, webView: webView)
+        webView.swipe = swipe
+        self.swipe = swipe
     }
 
     private static let linkInset: CGFloat = 6

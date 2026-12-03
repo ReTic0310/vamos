@@ -502,6 +502,7 @@ extension TabRuntime: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onPageFinish?(webView)
+        if let id = tabID(of: webView) { translator.pageFinished(id, webView: webView) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {

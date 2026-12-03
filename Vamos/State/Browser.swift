@@ -174,6 +174,34 @@ final class Browser {
         commit()
     }
 
+    /// 区切り線の「クリア」（Arc と同じ）：今の Space の「タブ」をすべて閉じる。ピン留めとお気に入りは残す。
+    /// 閉じたものは ⌘⇧T で新しい順に戻せる
+    func clearTabs() {
+        let s = activeSpaceIndex
+        let tabs = state.spaces[s].tabs
+        guard !tabs.isEmpty else { return }
+        let ids = Set(tabs.map(\.id))
+        let wasSelected = selectedTabID.map(ids.contains) ?? false
+        // 上のタブが最後に戻るよう、下から記録する
+        for tab in tabs.reversed() { archive(tab, spaceID: state.spaces[s].id, closedByUser: true) }
+        state.spaces[s].tabs = []
+        if let split = state.spaces[s].split, ids.contains(split.leftTabID) || ids.contains(split.rightTabID) {
+            state.spaces[s].split = nil
+        }
+        for id in ids { openers[id] = nil }
+        visited.removeAll { ids.contains($0) }
+        onEvent?(.discard(Array(ids), removeSavedState: true))
+        if wasSelected {
+            let reachable = state.reachableTabIDs(in: activeSpace)
+            if let next = visited.last(where: { reachable.contains($0) }) {
+                selectTab(next, notify: false)
+            } else {
+                state.spaces[s].selectedTabID = nil
+            }
+        }
+        commit()
+    }
+
     /// ページが `window.close()` した。開いた元のタブがあればそこへ戻る
     func pageRequestedClose(_ id: UUID) {
         closeTab(id, returnTo: openers[id])

@@ -92,7 +92,9 @@ final class SidebarHeader: NSView {
 final class URLBar: NSView {
     let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）")
     let navigation = NavigationButtons()
-    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 26)
+    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 24)
+    /// 翻訳（日本語以外のページだけ出す。9.14）
+    private let translate = IconButton("translate", "日本語に翻訳", size: 24)
     private let urlField = URLLabel()
     private let left = NSStackView()
     private let center = NSStackView()
@@ -104,6 +106,15 @@ final class URLBar: NSView {
         set { urlField.onClick = newValue }
     }
     var onCopy: (() -> Void)?
+    var onTranslate: (() -> Void)?
+
+    /// 翻訳のボタン。訳している間は押すと原文に戻す
+    func showTranslate(_ visible: Bool, translated: Bool) {
+        translate.isHidden = !visible
+        translate.toolTip = translated ? "原文に戻す" : "日本語に翻訳"
+        translate.restingAlpha = translated ? 1 : 0.75
+        translate.needsDisplay = true
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -115,10 +126,14 @@ final class URLBar: NSView {
         left.addArrangedSubview(toggle)
         left.addArrangedSubview(navigation)
         center.orientation = .horizontal
-        center.spacing = 2
+        center.spacing = 0
         center.translatesAutoresizingMaskIntoConstraints = false
         center.addArrangedSubview(copy)
         center.addArrangedSubview(urlField)
+        center.addArrangedSubview(translate)
+        translate.isHidden = true
+        translate.symbolSize = 12.5
+        translate.onClick = { [weak self] in self?.onTranslate?() }
         addSubview(left)
         addSubview(center)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
@@ -131,6 +146,7 @@ final class URLBar: NSView {
             center.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
         ])
         copy.onClick = { [weak self] in self?.onCopy?() }
+        copy.symbolSize = 12
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
         shadow.shadowBlurRadius = 14
@@ -200,10 +216,10 @@ private final class URLLabel: HoverView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    private var text: NSAttributedString { URLText.attributed(url, size: 12.5) }
+    private var text: NSAttributedString { URLText.compact(url, size: 12.5) }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(text.size().width) + 16, height: 26)
+        NSSize(width: ceil(text.size().width) + 12, height: 24)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -213,7 +229,7 @@ private final class URLLabel: HoverView {
         }
         let text = text
         let size = text.size()
-        text.draw(with: NSRect(x: 8, y: (bounds.height - size.height) / 2, width: bounds.width - 16, height: size.height),
+        text.draw(with: NSRect(x: 6, y: (bounds.height - size.height) / 2, width: bounds.width - 12, height: size.height),
                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
@@ -262,6 +278,33 @@ enum URLText {
             dim[.foregroundColor] = colors.fg3
             text.append(NSAttributedString(string: rest, attributes: dim))
         }
+        return text
+    }
+
+    /// URL バー用（Arc と同じ）：ホスト名だけを 1 色で短く出す。先頭の `www.` は省く。
+    /// サブドメインとポートは別のサイトを示すので残し、`http:` には警告の印を付ける（N-04）。全体は ⌘L やクリックで見られる
+    static func compact(_ url: URL?, size: CGFloat) -> NSAttributedString {
+        let colors = Theme.colors
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
+        guard let url, var host = url.host(percentEncoded: true), !host.isEmpty else {
+            let text = url.map { $0.scheme == "about" ? "" : $0.absoluteString } ?? "検索するか URL を入力"
+            return NSAttributedString(string: text.isEmpty ? "検索するか URL を入力" : text, attributes: base)
+        }
+        if host.contains(":") { host = "[\(host)]" }
+        if host.lowercased().hasPrefix("www."), host.count > 4 { host = String(host.dropFirst(4)) }
+        let text = NSMutableAttributedString()
+        if url.scheme == "http" {
+            let warning = NSTextAttachment()
+            warning.image = Theme.symbol("exclamationmark.triangle.fill", size: size - 2, weight: .regular)?.tinted(.systemOrange)
+            text.append(NSAttributedString(attachment: warning))
+            text.append(NSAttributedString(string: " ", attributes: base))
+        } else if url.scheme != "https" {
+            text.append(NSAttributedString(string: (url.scheme ?? "") + "://", attributes: base))
+        }
+        text.append(NSAttributedString(string: host, attributes: base))
+        if let port = url.port { text.append(NSAttributedString(string: ":\(port)", attributes: base)) }
         return text
     }
 

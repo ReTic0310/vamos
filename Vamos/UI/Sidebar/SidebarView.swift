@@ -118,7 +118,7 @@ final class SidebarView: NSView {
         outline.onHorizontalScroll = { [weak self] event in self?.handleSwipe(event) ?? false }
         favorites.menuProvider = { [weak self] id in self?.itemMenu(id) }
         switcher.onAdd = { [weak self] in self?.showSpaceEditor(nil) }
-        switcher.menuProvider = { [weak self] id in self?.spaceMenu(id) }
+        switcher.onEdit = { [weak self] id in self?.showSpaceEditor(id) }
         resizeHandle.onDrag = { [weak self] dx, done in
             guard let self else { return }
             self.onResize?(self.bounds.width + dx, done)
@@ -159,17 +159,48 @@ final class SidebarView: NSView {
         switcher.render()
     }
 
-    /// Space を切り替えたら、並びの向きに合わせて中身を横に滑らせる（Arc と同じ）
+    /// Space を切り替えたら、並びの向きに合わせて中身を横に滑らせる（Arc と同じ）。
+    /// 古い中身の写しを外へ、新しい中身を反対から入れる。サイドバーの幅で切り抜き、Web 表示の側へははみ出さない。薄くはしない
     private func slide(from old: UUID, to new: UUID) {
-        guard !Theme.reduceMotion, let layer = pane.layer,
+        guard !Theme.reduceMotion, let layer = pane.layer, pane.bounds.width > 0,
               let a = browser.state.spaces.firstIndex(where: { $0.id == old }),
-              let b = browser.state.spaces.firstIndex(where: { $0.id == new }) else { return }
-        let transition = CATransition()
-        transition.type = .push
-        transition.subtype = b > a ? .fromRight : .fromLeft
-        transition.duration = 0.24
-        transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
-        layer.add(transition, forKey: "space")
+              let b = browser.state.spaces.firstIndex(where: { $0.id == new }),
+              let rep = pane.bitmapImageRepForCachingDisplay(in: pane.bounds) else { return }
+        // まだ古い中身が出ている（render の前に呼ぶ）
+        pane.cacheDisplay(in: pane.bounds, to: rep)
+        layer.masksToBounds = true
+        layer.sublayers?.filter { $0.name == "spaceSnapshot" }.forEach { $0.removeFromSuperlayer() }
+        let snapshot = CALayer()
+        snapshot.name = "spaceSnapshot"
+        snapshot.contents = rep.cgImage
+        snapshot.contentsScale = window?.backingScaleFactor ?? 2
+        snapshot.frame = layer.bounds
+        snapshot.zPosition = 10
+        layer.addSublayer(snapshot)
+
+        let width = pane.bounds.width
+        let direction: CGFloat = b > a ? -1 : 1 // 右の Space へは左へ流す
+        let timing = CAMediaTimingFunction(controlPoints: 0.25, 1, 0.5, 1)
+        let duration = 0.32
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { snapshot.removeFromSuperlayer() }
+        let out = CABasicAnimation(keyPath: "transform.translation.x")
+        out.fromValue = 0
+        out.toValue = direction * width
+        out.duration = duration
+        out.timingFunction = timing
+        snapshot.transform = CATransform3DMakeTranslation(direction * width, 0, 0)
+        snapshot.add(out, forKey: "out")
+        for view in [favorites, outline] as [NSView] {
+            view.wantsLayer = true
+            let incoming = CABasicAnimation(keyPath: "transform.translation.x")
+            incoming.fromValue = -direction * width
+            incoming.toValue = 0
+            incoming.duration = duration
+            incoming.timingFunction = timing
+            view.layer?.add(incoming, forKey: "in")
+        }
+        CATransaction.commit()
     }
 
     // MARK: - 2 本指の横スワイプで Space を切り替える（9.2）
@@ -277,27 +308,11 @@ final class SidebarView: NSView {
             self.outline.beginRenaming(id)
         }.item)
         menu.addItem(.separator())
+        // 名前・色・プロファイル・削除は 1 つの画面にまとめる（Arc と同じ）
         menu.addItem(Action("Space を編集…") { [weak self] in
             guard let self else { return }
             self.showSpaceEditor(self.browser.activeSpace.id)
         }.item)
-        let delete = Action("Space を削除…") { [weak self] in
-            guard let self else { return }
-            self.confirmDeleteSpace(self.browser.activeSpace.id)
-        }.item
-        delete.isEnabled = browser.state.spaces.count > 1
-        menu.autoenablesItems = false
-        menu.addItem(delete)
-        return menu
-    }
-
-    private func spaceMenu(_ id: UUID) -> NSMenu? {
-        let menu = NSMenu()
-        menu.addItem(Action("編集…") { [weak self] in self?.showSpaceEditor(id) }.item)
-        let delete = Action("削除…") { [weak self] in self?.confirmDeleteSpace(id) }.item
-        delete.isEnabled = browser.state.spaces.count > 1
-        menu.autoenablesItems = false
-        menu.addItem(delete)
         return menu
     }
 
@@ -326,6 +341,7 @@ final class SidebarView: NSView {
         // カラーパネルを使っても閉じないように、外の窓の操作では閉じない
         let popover = SolidPopover.make(editor, behavior: .semitransient)
         editor.onDone = { [weak popover] in popover?.close() }
+        editor.onDelete = { [weak self] id in self?.confirmDeleteSpace(id) }
         let anchor = switcher.anchor(for: id)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }

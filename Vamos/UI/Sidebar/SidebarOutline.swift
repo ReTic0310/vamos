@@ -90,12 +90,13 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     func render() {
         guard renaming == nil else { return }
         let space = browser.activeSpace
-        let header = row(Self.headerID, .header)
-        header.title = space.name
         let pinned: [Row] = space.pinned.map { row(for: $0, isTab: false) }
         let tabs: [Row] = space.tabs.map { row(for: Node.tab($0), isTab: true) }
-        let middle: [Row] = [row(Self.dividerID, .divider), row(Self.newTabID, .newTab)]
-        roots = [header] + pinned + middle + tabs
+        // Space の名前は区切り線の左に小さく出す（Arc と同じく、ピン留めの上には見出しを置かない）
+        let divider = row(Self.dividerID, .divider)
+        divider.title = space.name
+        let middle: [Row] = [divider, row(Self.newTabID, .newTab)]
+        roots = pinned + middle + tabs
 
         let newSignature = Self.signature(roots)
         if newSignature != signature {
@@ -269,27 +270,21 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
             case .folder:
                 return .pinned(parent: row.id, index: index < 0 ? Int.max : index)
             case .tab:
-                return nil // タブの上に重ねる（分割）は v0.3
+                return nil // タブの上には落とさない（分割は Web 表示の左右へ落とす。9.13）
             default:
                 return nil
             }
         }
         let pinnedCount = browser.activeSpace.pinned.count
-        let tabsStart = 1 + pinnedCount + 2
+        let tabsStart = pinnedCount + 2
         if index < 0 { return nil }
-        if index <= 1 + pinnedCount { return .pinned(parent: nil, index: max(0, index - 1)) }
+        if index <= pinnedCount { return .pinned(parent: nil, index: index) }
         if isFolder { return nil }
         return .tabs(index: max(0, index - tabsStart))
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         guard let id = SidebarDrag.id(from: info) else { return [] }
-        // タブを別のタブの真ん中に重ねたら、2 つを並べる（分割。9.13）。
-        // 行の間を広げる表示（.gap）では NSOutlineView が「行の上」を提案しないので、ポインタの位置で決める
-        if let row = splitTarget(info, in: outlineView, dragged: id) {
-            outlineView.setDropItem(row, dropChildIndex: NSOutlineViewDropOnItemIndex)
-            return .link
-        }
         if let row = item as? Row, row.kind == .tab {
             // 行の上に落とそうとしたら、その行の手前に落とす
             let parent = outlineView.parent(forItem: row)
@@ -301,24 +296,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         return destination(for: item, index: index, dragged: id) != nil ? .move : []
     }
 
-    /// ポインタがタブの行の真ん中（上下の 4 分の 1 を除く）にあれば、その行
-    private func splitTarget(_ info: any NSDraggingInfo, in outlineView: NSOutlineView, dragged id: UUID) -> Row? {
-        let point = outlineView.convert(info.draggingLocation, from: nil)
-        // row(at:) はドラッグ中に広げた間の分だけずれる（間の上では -1）。本来の行の位置から探す
-        guard let index = (0..<outlineView.numberOfRows).first(where: { outlineView.rect(ofRow: $0).contains(point) }) else { return nil }
-        guard let row = outlineView.item(atRow: index) as? Row, row.kind == .tab, row.id != id,
-              browser.state.tab(id) != nil, browser.state.reachableTabIDs(in: browser.activeSpace).contains(id) else { return nil }
-        let rect = outlineView.rect(ofRow: index)
-        let inset = rect.height / 4
-        return point.y > rect.minY + inset && point.y < rect.maxY - inset ? row : nil
-    }
-
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let id = SidebarDrag.id(from: info) else { return false }
-        // .gap の表示では「行の上」の指定が「間」に戻されることがあるので、落とした位置で決め直す
-        if let row = splitTarget(info, in: outlineView, dragged: id) {
-            return browser.makeSplit(left: row.id, right: id)
-        }
         guard let destination = destination(for: item, index: index, dragged: id) else { return false }
         browser.move(id, to: destination)
         return true
@@ -333,7 +312,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         switch (item as? Row)?.kind {
         case .header: 36
-        case .divider: 20
+        case .divider: 30
         default: Theme.rowHeight
         }
     }
@@ -342,7 +321,9 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         guard let row = item as? Row else { return nil }
         switch row.kind {
         case .divider:
-            return outlineView.makeView(withIdentifier: Divider.identifier, owner: nil) ?? Divider()
+            let divider = outlineView.makeView(withIdentifier: Divider.identifier, owner: nil) as? Divider ?? Divider()
+            divider.configure(name: row.title, canClear: !browser.activeSpace.tabs.isEmpty) { [weak self] in self?.browser.clearTabs() }
+            return divider
         default:
             let cell = outlineView.makeView(withIdentifier: Cell.identifier, owner: nil) as? Cell ?? Cell()
             cell.outline = self
@@ -388,6 +369,15 @@ private final class Outline: NSOutlineView {
     var menuProvider: ((Int) -> NSMenu?)?
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
+
+    /// 開閉の三角の分の空きを取らない（左に謎の余白ができる）。フォルダの中だけ字下げする
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        let x = CGFloat(max(0, level(forRow: row))) * indentationPerLevel
+        frame.size.width = bounds.width - x
+        frame.origin.x = x
+        return frame
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         menuProvider?(row(at: convert(event.locationInWindow, from: nil)))
@@ -440,7 +430,8 @@ private final class RowView: NSTableRowView {
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        guard (hovered || isDropTarget), !isSelected else { return }
+        // 区切り線の行は塗らない（押せる行に見せない）
+        guard (hovered || isDropTarget), !isSelected, view(atColumn: 0) is Cell else { return }
         Theme.colors.hover.setFill()
         shape.fill()
     }
@@ -454,22 +445,116 @@ private final class RowView: NSTableRowView {
     override var isEmphasized: Bool { get { false } set {} }
 }
 
+/// 区切り線（Arc と同じ）。左に Space の名前を小さく、ホバーすると右に「クリア」（タブをすべて閉じる）を出す
 @MainActor
-private final class Divider: NSView {
+private final class Divider: HoverView {
     static let identifier = NSUserInterfaceItemIdentifier("divider")
+    private let name = NSTextField(labelWithString: "")
+    private let clear = ClearButton()
+    private var canClear = false
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
+        name.font = .systemFont(ofSize: 11, weight: .semibold)
+        name.lineBreakMode = .byTruncatingTail
+        addSubview(name)
+        addSubview(clear)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func draw(_ dirtyRect: NSRect) {
-        Theme.colors.divider.setFill()
-        NSRect(x: Theme.sidebarInset + 10, y: bounds.midY, width: bounds.width - Theme.sidebarInset * 2 - 14, height: 1).fill()
+    func configure(name text: String, canClear: Bool, onClear: @escaping () -> Void) {
+        name.stringValue = text
+        name.sizeToFit()
+        name.textColor = Theme.colors.fg3
+        self.canClear = canClear
+        clear.onClick = onClear
+        hoverChanged()
     }
+
+    override func hoverChanged() {
+        clear.isHidden = !(isHovered && canClear)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    // 行の幅は後から決まる。決まったら並べ直す（最初の幅 0 で名前が縮んだままにならないように）
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private var left: CGFloat { Theme.sidebarInset + 10 }
+    private var right: CGFloat { Theme.sidebarInset + 4 }
+
+    override func layout() {
+        super.layout()
+        let size = name.intrinsicContentSize
+        let maxName = max(60, (bounds.width - left - right) * 0.6)
+        let fitted = name.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 1000, height: 100)) ?? size
+        name.frame = NSRect(x: left - 2, y: (bounds.height - fitted.height) / 2, width: min(ceil(fitted.width) + 2, maxName), height: ceil(fitted.height))
+        let clearSize = clear.intrinsicContentSize
+        clear.frame = NSRect(x: bounds.width - right - clearSize.width, y: (bounds.height - clearSize.height) / 2, width: clearSize.width, height: clearSize.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let start = name.stringValue.isEmpty ? left : name.frame.maxX + 8
+        let end = clear.isHidden ? bounds.width - right : clear.frame.minX - 6
+        guard end > start else { return }
+        Theme.colors.divider.setFill()
+        NSRect(x: start, y: bounds.midY - 0.5, width: end - start, height: 1).fill()
+    }
+}
+
+/// 区切り線の「クリア」（小さな文字のボタン）
+@MainActor
+private final class ClearButton: HoverView {
+    var onClick: (() -> Void)?
+    private let label = NSTextField(labelWithString: "クリア")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+        toolTip = "この Space のタブをすべて閉じる（⌘⇧T で戻せる）"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("タブをクリア")
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        let size = label.intrinsicContentSize
+        return NSSize(width: size.width + 12, height: size.height + 4)
+    }
+
+    override func layout() {
+        super.layout()
+        let size = label.intrinsicContentSize
+        label.frame = NSRect(x: 6, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let colors = Theme.colors
+        label.textColor = isHovered ? colors.fg : colors.fg2
+        if isHovered {
+            colors.hover.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
 }
 
 @MainActor

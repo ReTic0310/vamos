@@ -31,4 +31,13 @@ struct URLTextTests {
         #expect(text("about:blank") == "about:blank")
         #expect(URLText.attributed(nil, size: 12).string == "検索するか URL を入力")
     }
+
+    /// URL バーはホスト名だけ（Arc と同じ）。www. は省き、サブドメインとポートは残す
+    @Test func 短い表示() {
+        func compact(_ string: String) -> String { URLText.compact(URL(string: string), size: 12).string }
+        #expect(compact("https://www.getadblock.com/en/update/") == "getadblock.com")
+        #expect(compact("https://mail.google.com/mail/u/0/") == "mail.google.com")
+        #expect(compact("http://localhost:8765/a").hasSuffix(" localhost:8765"))
+        #expect(compact("file:///Users/a.html") == "file:///Users/a.html")
+    }
 }

@@ -10,7 +10,8 @@ final class SpaceSwitcher: NSView {
     /// 左端：ダウンロードがあったときだけ出す
     let downloadsButton = DownloadsButton()
     var onAdd: (() -> Void)?
-    var menuProvider: ((UUID) -> NSMenu?)?
+    /// 右クリックで、その Space の編集の画面を出す（メニューを挟まない）
+    var onEdit: ((UUID) -> Void)?
 
     init(browser: Browser) {
         self.browser = browser
@@ -79,7 +80,7 @@ final class SpaceSwitcher: NSView {
         browser.move(item, to: .space(id))
     }
 
-    fileprivate func menu(for dot: Dot) -> NSMenu? { dot.id.flatMap { menuProvider?($0) } }
+    fileprivate func edit(_ dot: Dot) { if let id = dot.id { onEdit?(id) } }
 
     @MainActor
     fileprivate final class Dot: HoverView {
@@ -118,7 +119,8 @@ final class SpaceSwitcher: NSView {
             if bounds.contains(convert(event.locationInWindow, from: nil)) { switcher?.clicked(self) }
         }
 
-        override func menu(for event: NSEvent) -> NSMenu? { switcher?.menu(for: self) }
+        override func rightMouseDown(with event: NSEvent) { switcher?.edit(self) }
+        override func menu(for event: NSEvent) -> NSMenu? { nil }
 
         override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
             guard SidebarDrag.id(from: sender) != nil, !isActive else { return [] }

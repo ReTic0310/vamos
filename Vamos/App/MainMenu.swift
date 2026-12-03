@@ -20,6 +20,19 @@ enum MainMenu {
         return main
     }
 
+    /// 分割の ⌃⇧= と ⌃⇧−。macOS はメニューのショートカットを US 配列のキーの位置へ読み替えるので、
+    /// JIS 配列では = が ⇧ と − のキーになり、メニューでは受けられない。キーの位置と文字の両方で見る（ウィンドウが先に問い合わせる）
+    static func splitShortcut(_ event: NSEvent) -> Selector? {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard mods == [.control, .shift] else { return nil }
+        let character = event.charactersIgnoringModifiers ?? ""
+        switch event.keyCode {
+        case 24: return Selector(("toggleSplit:"))                                   // US の =、JIS の ^
+        case 27: return character == "=" ? Selector(("toggleSplit:")) : Selector(("unsplit:")) // JIS の −（⇧ で =）、US の −
+        default: return nil
+        }
+    }
+
     // MARK: - 各メニュー
 
     private static func appMenu() -> NSMenu {
@@ -52,7 +65,6 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("新しい Space…", "newSpace:"))                                    // F-03
         menu.addItem(item("Space を編集…", "editSpace:"))
-        menu.addItem(item("Space を削除…", "deleteSpace:"))
         menu.addItem(.separator())
         menu.addItem(item("Chrome で開く", "openInChrome:", "o", [.command, .option]))       // F-09
         menu.addItem(item("Arc から取り込む…", "importFromArc:"))                            // F-06

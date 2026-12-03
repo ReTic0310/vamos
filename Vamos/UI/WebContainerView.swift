@@ -9,6 +9,10 @@ final class WebContainerView: NSView {
     private let clip = NSView()
     /// 何も載せていないときの案内（真ん中に小さく）
     private let hint = NSTextField(labelWithString: "")
+    /// サイドバーのタブを左右の半分へ落とすと並べる（分割。9.13。Arc と同じ）。並べられるタブかを問い合わせ、落としたら知らせる
+    var canSplit: ((UUID) -> Bool)?
+    var onSplitDrop: ((UUID, Split.Side) -> Void)?
+    private let dropHint = DropHint()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -27,6 +31,9 @@ final class WebContainerView: NSView {
         hint.translatesAutoresizingMaskIntoConstraints = false
         hint.alignment = .center
         addSubview(hint)
+        dropHint.isHidden = true
+        addSubview(dropHint)
+        registerForDraggedTypes([.vamosItem])
         NSLayoutConstraint.activate([
             hint.centerXAnchor.constraint(equalTo: centerXAnchor),
             hint.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20),
@@ -39,6 +46,43 @@ final class WebContainerView: NSView {
     override func layout() {
         super.layout()
         layer?.shadowPath = content == nil || isSplit ? nil : CGPath(roundedRect: bounds, cornerWidth: Theme.cardRadius, cornerHeight: Theme.cardRadius, transform: nil)
+    }
+
+    // MARK: 分割へ落とす
+
+    private func side(for info: any NSDraggingInfo) -> Split.Side {
+        convert(info.draggingLocation, from: nil).x < bounds.midX ? .left : .right
+    }
+
+    private func updateDrop(_ info: any NSDraggingInfo) -> NSDragOperation {
+        guard let id = SidebarDrag.id(from: info), canSplit?(id) == true else {
+            dropHint.isHidden = true
+            return []
+        }
+        let side = side(for: info)
+        let half = NSRect(x: side == .left ? 0 : bounds.midX, y: 0, width: bounds.width / 2, height: bounds.height).insetBy(dx: 6, dy: 6)
+        if dropHint.isHidden || dropHint.frame != half {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = dropHint.isHidden ? 0 : 0.12
+                context.allowsImplicitAnimation = true
+                dropHint.frame = half
+            }
+            dropHint.isHidden = false
+            dropHint.render()
+        }
+        return .link
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropHint.isHidden = true }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { dropHint.isHidden = true }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropHint.isHidden = true
+        guard let id = SidebarDrag.id(from: sender), canSplit?(id) == true else { return false }
+        onSplitDrop?(id, side(for: sender))
+        return true
     }
 
     /// 枠の細い線。地の明るさに合わせる
@@ -85,5 +129,38 @@ final class WebContainerView: NSView {
         }
         needsLayout = true
         render()
+    }
+}
+
+/// 落とす先の半分を示す面（Space の色の濃い色で淡く塗り、細い枠と案内の文字）
+@MainActor
+private final class DropHint: NSView {
+    private let label = NSTextField(labelWithString: "ここに並べる")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = Theme.cardRadius
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1.5
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func render() {
+        let accent = Theme.colors.accent
+        layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
+        layer?.borderColor = accent.withAlphaComponent(0.7).cgColor
+        label.textColor = accent
     }
 }
