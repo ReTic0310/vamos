@@ -102,8 +102,6 @@ final class WindowControls: NSView {
     private static let expandedWidth: CGFloat = diameter * 3 + gap * 2 + 6
     private var width: NSLayoutConstraint!
     private(set) var isExpanded = false
-    private weak var host: NSView?
-    private var area: NSTrackingArea?
     private var pressed: Int?
 
     override init(frame: NSRect) {
@@ -120,24 +118,42 @@ final class WindowControls: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// 見張る相手（ヘッダーや URL バー）。畳んでいる間は左端の帯、広げている間はボタンの所まで
+    /// 左端の帯（幅 16pt、親の高さいっぱい）。ここにポインタを寄せると広げる
+    private let zone = HotZone()
+    private var ownArea: NSTrackingArea?
+
+    /// 見張る相手（サイドバーの最上段や URL バー）の左端に帯を置く
     func attach(to host: NSView, group: NSView) {
-        self.host = host
-        updateArea()
+        zone.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(zone)
+        NSLayoutConstraint.activate([
+            zone.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            zone.topAnchor.constraint(equalTo: host.topAnchor),
+            zone.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            zone.widthAnchor.constraint(equalToConstant: 16),
+        ])
+        zone.onChange = { [weak self] in self?.pointerMoved() }
     }
 
-    private func updateArea() {
-        guard let host else { return }
-        if let area { host.removeTrackingArea(area) }
-        let reach = isExpanded ? (frame.maxX > 0 ? convert(bounds, to: host).maxX + 4 : Self.expandedWidth + 16) : 14
-        let area = NSTrackingArea(rect: NSRect(x: 0, y: 0, width: reach, height: host.bounds.height),
-                                  options: [.mouseEnteredAndExited, .activeAlways], owner: self)
-        host.addTrackingArea(area)
-        self.area = area
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let ownArea { removeTrackingArea(ownArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        ownArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { setExpanded(true) }
-    override func mouseExited(with event: NSEvent) { setExpanded(false) }
+    override func mouseEntered(with event: NSEvent) { pointerMoved() }
+    override func mouseExited(with event: NSEvent) { pointerMoved() }
+
+    /// 帯かボタンの上にあれば広げ、どちらにもなければすぐ畳む
+    private func pointerMoved() {
+        guard let window else { return }
+        let mouse = window.mouseLocationOutsideOfEventStream
+        let inZone = zone.bounds.contains(zone.convert(mouse, from: nil))
+        let inControls = !isHidden && bounds.insetBy(dx: -2, dy: -6).contains(convert(mouse, from: nil))
+        setExpanded(inZone || inControls)
+    }
 
     func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
@@ -146,7 +162,6 @@ final class WindowControls: NSView {
             isHidden = !expanded
             superview?.layoutSubtreeIfNeeded()
         }
-        updateArea()
     }
 
     private func rect(_ index: Int) -> NSRect {
@@ -434,4 +449,24 @@ extension NSLayoutConstraint {
         self.priority = priority
         return self
     }
+}
+
+/// 透明な見張りの帯。クリックは下へ通す
+@MainActor
+private final class HotZone: NSView {
+    var onChange: (() -> Void)?
+    private var area: NSTrackingArea?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        self.area = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onChange?() }
+    override func mouseExited(with event: NSEvent) { onChange?() }
 }
