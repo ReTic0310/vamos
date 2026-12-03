@@ -103,18 +103,28 @@ enum PasswordSaveDecision: Equatable, Sendable {
     ///   - frame: 送信した枠のオリジン（WebKit の枠の情報から得たもの。ページが送った値は使わない）
     ///   - main: 一番上のページのオリジン
     ///   - existing: 同じプロファイルで、`frame` と完全に同じオリジンの保存済みのもの
-    ///   - storedPassword: 保存済みのパスワードを読む（キーチェーン）
+    ///   - sameAsStored: 保存済みのパスワードと同じか（復号せずにハッシュで比べる。分からなければ nil）
     ///   - neverSave: 「このサイトでは保存しない」に入っている
     static func decide(frame: PasswordOrigin, isMainFrame: Bool, main: PasswordOrigin?, username: String, password: String,
                        existing: [PasswordEntry], neverSave: Bool, list: PublicSuffixList = .shared,
-                       storedPassword stored: (PasswordEntry) -> String?) -> PasswordSaveDecision {
+                       sameAsStored same: (PasswordEntry, String) -> Bool?) -> PasswordSaveDecision {
         guard !password.isEmpty, frame.isSecureForSaving, !neverSave,
               PasswordMatching.frameAllowed(frame: frame, isMainFrame: isMainFrame, main: main, list: list) else { return .none }
         if let known = existing.first(where: { $0.username == username }) {
-            return stored(known) == password ? .none : .update(known.id)
+            return same(known, password) == true ? .none : .update(known.id)
         }
         // ユーザー名のない送信（パスワードだけの再確認など）で、同じパスワードがすでにあれば尋ねない
-        if username.isEmpty, existing.contains(where: { stored($0) == password }) { return .none }
+        if username.isEmpty, existing.contains(where: { same($0, password) == true }) { return .none }
         return .save
+    }
+}
+
+extension PasswordSaveDecision {
+    /// 平文で比べる版（テスト用）
+    static func decide(frame: PasswordOrigin, isMainFrame: Bool, main: PasswordOrigin?, username: String, password: String,
+                       existing: [PasswordEntry], neverSave: Bool, list: PublicSuffixList = .shared,
+                       storedPassword stored: (PasswordEntry) -> String?) -> PasswordSaveDecision {
+        decide(frame: frame, isMainFrame: isMainFrame, main: main, username: username, password: password, existing: existing,
+               neverSave: neverSave, list: list, sameAsStored: { entry, given in stored(entry).map { $0 == given } })
     }
 }

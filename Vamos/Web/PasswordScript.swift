@@ -175,7 +175,7 @@ enum PasswordScript {
       }, true);
       window.addEventListener('keydown', (e) => {
         const el = targetOf(e);
-        if (menuField !== null && ids.get(el) === menuField) {
+        if (e.isTrusted && menuField !== null && ids.get(el) === menuField) {
           const key = e.key;
           if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Escape' || (key === 'Enter' && menuSelected)) {
             e.preventDefault();

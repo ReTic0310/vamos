@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import LocalAuthentication
 import WebKit
 @testable import Vamos
 
@@ -191,7 +192,7 @@ final class PasswordServiceTests {
         let store = PasswordStore(file: nil, service: service)
         let passwords = PasswordService(store: store)
         var authentications = 0
-        passwords.authenticate = { _ in authentications += 1; return true }
+        passwords.authenticate = { _, _ in authentications += 1; return LAContext() }
         passwords.context = { _ in PasswordService.PageContext(tabID: nil, profileID: profile, displayed: true) }
         let mainEntry = try #require(store.save(profileID: profile, origin: PasswordOrigin("vamostest://a.example")!, username: "tao", password: "main-pw"))
         let frameEntry = try #require(store.save(profileID: profile, origin: PasswordOrigin("vamostest://b.test")!, username: "evil", password: "frame-pw"))

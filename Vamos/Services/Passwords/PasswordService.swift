@@ -3,23 +3,28 @@ import LocalAuthentication
 import WebKit
 import os
 
-/// 本人確認（Touch ID かパスワード）。通ってから 5 分は聞き直さない（9.7）
+/// 本人確認（Touch ID かパスワード）（9.7）。通した LAContext で、Secure Enclave の鍵を使ってパスワードを開く。
+/// 聞き直さない 5 分は、同じオリジンへの入力に限る（`scope`）。設定での表示・コピーと、別のサブドメインへの入力は毎回聞く（`scope` が nil）
 @MainActor
 final class PasswordAuthenticator {
     static let grace: TimeInterval = 300
-    private var lastSuccess: Date?
+    private var cached: (context: LAContext, scope: String, at: Date)?
     var now: () -> Date = Date.init
+    /// 本人確認そのもの（テストでは差し替える。本物は Touch ID かパスワードの画面を出す）
+    var evaluate: @MainActor (LAContext, String) async throws -> Bool = { context, reason in
+        try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    }
 
-    func authenticate(reason: String) async -> Bool {
-        if let last = lastSuccess, now().timeIntervalSince(last) < Self.grace { return true }
+    func authenticate(reason: String, scope: String?) async -> LAContext? {
+        if let scope, let cached, cached.scope == scope, now().timeIntervalSince(cached.at) < Self.grace { return cached.context }
         let context = LAContext()
         context.localizedCancelTitle = "キャンセル"
         do {
-            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return false }
-            lastSuccess = now()
-            return true
+            guard try await evaluate(context, reason) else { return nil }
+            if let scope { cached = (context, scope, now()) }
+            return context
         } catch {
-            return false
+            return nil
         }
     }
 }
@@ -35,8 +40,21 @@ final class PasswordAuthenticator {
 final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     let store: PasswordStore
     let authenticator = PasswordAuthenticator()
-    /// 本人確認。テストでは差し替える
-    lazy var authenticate: (String) async -> Bool = { [authenticator] reason in await authenticator.authenticate(reason: reason) }
+    /// 本人確認（理由、聞き直さない範囲）。通れば LAContext。テストでは差し替える
+    lazy var authenticate: @MainActor (String, String?) async -> LAContext? = { [authenticator] reason, scope in
+        await authenticator.authenticate(reason: reason, scope: scope)
+    }
+    /// 別のサブドメインで保存したパスワードを入れてよいか、利用者に確かめる（9.7）。テストでは差し替える
+    lazy var confirmOtherHost: @MainActor (Field, PasswordEntry) async -> Bool = { [weak self] field, entry in
+        guard let tabID = field.tabID, let view = self?.promptHost?(tabID) else { return false }
+        let answer = await view.ask(.init(
+            origin: field.origin.description,
+            message: "\(entry.host) で保存したパスワードを、\(field.origin.host) に入れますか？\n別のサブドメインです。同じ会社のログイン画面だと分かっているときだけ入れてください。",
+            buttons: ["入れない", "入れる"],
+            cancelIndex: 0
+        ))
+        return answer.button == 1
+    }
     /// Web 表示がどのタブ・プロファイルのものか、表示中か
     var context: ((WKWebView) -> PageContext?)?
     /// 候補と確認を出すタブの表示
@@ -208,13 +226,18 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     @discardableResult
     func fill(_ entry: PasswordEntry, into field: Field) async -> Bool {
         guard let webView = field.webView, field.profileID == entry.profileID, let saved = PasswordOrigin(entry.origin),
-              PasswordMatching.rank(entry: saved, target: field.origin) != nil,
+              let rank = PasswordMatching.rank(entry: saved, target: field.origin),
               PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: webView.url.flatMap(PasswordOrigin.init(url:)))
         else {
             logger.notice("入れる先のオリジンが合わないので入れない")
             return false
         }
-        guard await authenticate("\(field.origin.host) のパスワードを入力"), let password = store.password(of: entry.id) else { return false }
+        // 別のサブドメインで保存したもの：攻撃者が同じドメインの別のホストを持っていると、そこへ渡ってしまう。
+        // 明示して確かめ、本人確認も毎回にする
+        if rank == .sameSite, await !confirmOtherHost(field, entry) { return false }
+        let scope = rank == .exact ? field.origin.description : nil
+        guard let context = await authenticate("\(field.origin.host) のパスワードを入力", scope),
+              let password = store.password(of: entry.id, context: context) else { return false }
         // 本人確認の間にページが移っていないか、もう一度（枠の中では、スクリプトがその時点のオリジンと比べる）
         guard webView.url.flatMap(PasswordOrigin.init(url:)).map({ PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: $0) }) == true
         else { return false }
@@ -286,7 +309,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             username: username, password: password,
             existing: store.entries(profileID: profileID, origin: origin),
             neverSave: store.isNeverSave(profileID: profileID, origin: origin),
-            storedPassword: { [store] in store.password(of: $0.id) })
+            sameAsStored: { [store] entry, given in store.isSame(entry.id, password: given) })
         onDecision?(decision)
         guard decision != .none, let tabID = context.tabID, let view = promptHost?(tabID) else { return }
         let account = username.isEmpty ? "（ユーザー名なし）" : username

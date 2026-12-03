@@ -78,7 +78,9 @@ final class TabView: NSView {
         let above = isFlipped ? field.minY - 4 - height : field.maxY + 4
         let fitsBelow = isFlipped ? below + height <= bounds.height - 8 : below >= 8
         menu.translatesAutoresizingMaskIntoConstraints = true
-        menu.frame = NSRect(x: x, y: fitsBelow ? below : above, width: width, height: height)
+        // 位置はページが知らせた値なので、タブの表示の外（サイドバーや URL バーの上）には出さない
+        let y = min(max(fitsBelow ? below : above, 8), max(8, bounds.height - height - 8))
+        menu.frame = NSRect(x: x, y: y, width: width, height: height)
         if menu.superview !== self { addSubview(menu, positioned: .above, relativeTo: webView) }
         menu.needsDisplay = true
         passwordMenu = menu

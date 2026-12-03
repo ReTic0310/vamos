@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 import os
 
@@ -11,6 +13,8 @@ struct PasswordEntry: Codable, Equatable, Identifiable, Sendable {
     var username: String
     var createdAt: Date
     var lastUsedAt: Date?
+    /// パスワードの鍵つきハッシュ（HMAC）。保存済みと同じかを、復号せずに比べる
+    var fingerprint: String?
 
     /// 表示用のホスト名
     var host: String { PasswordOrigin(origin)?.host ?? origin }
@@ -42,10 +46,14 @@ final class PasswordStore {
         var neverSave: [PasswordNeverSave]
     }
 
+    /// パスワードの暗号化（Secure Enclave）。テスト用のサービス名では、本人確認の要らないソフトウェアの鍵にする
+    let sealer: PasswordSealer
+
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用。キーチェーンは使う）
-    init(file: URL?, service: String = keychainService) {
+    init(file: URL?, service: String = keychainService, sealer: PasswordSealer? = nil) {
         self.file = file
         self.service = service
+        self.sealer = sealer ?? PasswordSealer(service: service, mode: service == Self.keychainService && SecureEnclave.isAvailable ? .secureEnclave : .software)
         guard let file, let data = try? Data(contentsOf: file) else { return }
         do {
             let contents = try JSONDecoder().decode(Contents.self, from: data)
@@ -83,7 +91,8 @@ final class PasswordStore {
         if let known = entries(profileID: profileID, origin: origin).first(where: { $0.username == username }) {
             return update(known.id, password: password) ? entry(known.id) : nil
         }
-        let entry = PasswordEntry(id: UUID(), profileID: profileID, origin: origin.description, username: username, createdAt: now, lastUsedAt: nil)
+        let entry = PasswordEntry(id: UUID(), profileID: profileID, origin: origin.description, username: username, createdAt: now, lastUsedAt: nil,
+                                  fingerprint: sealer.fingerprint(password))
         do {
             try storeSecret(password, account: entry.id)
         } catch {
@@ -104,19 +113,44 @@ final class PasswordStore {
             logger.error("パスワードを更新できない：\(String(describing: error), privacy: .public)")
             return false
         }
+        if let index = entries.firstIndex(where: { $0.id == id }) { entries[index].fingerprint = sealer.fingerprint(password) }
         persist()
         return true
     }
 
-    /// キーチェーンから読む。呼ぶ前に、利用者の選択と本人確認を済ませておく（設定の表示・入力のとき）。
-    /// 保存を尋ねるかの判定では、確認なしに読んで比べるだけにする
-    func password(of id: UUID) -> String? {
+    /// キーチェーンの暗号文を開く。`context` は本人確認を済ませたもの（設定の表示・入力のとき）。
+    /// Secure Enclave の鍵は、確認を通した context がないと使えない（チップが守る）
+    func password(of id: UUID, context: LAContext? = nil) -> String? {
         var query = keychainQuery(id)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        if PasswordSealer.isSealed(data) {
+            do {
+                return try sealer.open(data, context: context)
+            } catch {
+                logger.error("パスワードを開けない：\(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+        // 暗号化する前の形式：読めたら、その場で暗号文に置き換える
+        guard let plain = String(data: data, encoding: .utf8) else { return nil }
+        try? storeSecret(plain, account: id)
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            let fingerprint = sealer.fingerprint(plain)
+            if entries[index].fingerprint != fingerprint {
+                entries[index].fingerprint = fingerprint
+                persist()
+            }
+        }
+        return plain
+    }
+
+    /// 保存済みのパスワードと同じか（復号しない）。比べられなければ nil
+    func isSame(_ id: UUID, password: String) -> Bool? {
+        guard let stored = entry(id)?.fingerprint, let given = sealer.fingerprint(password) else { return nil }
+        return stored == given
     }
 
     func markUsed(_ id: UUID, at date: Date = Date()) {
@@ -211,7 +245,7 @@ final class PasswordStore {
     }
 
     private func storeSecret(_ password: String, account id: UUID) throws {
-        let data = Data(password.utf8)
+        let data = try sealer.seal(password)
         let update: [String: Any] = [kSecValueData as String: data]
         var status = SecItemUpdate(keychainQuery(id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
@@ -227,6 +261,7 @@ final class PasswordStore {
     /// テスト用：そのサービス名の項目をすべて消す。利用者の本物の項目（`keychainService`）には使えない
     nonisolated static func removeAllKeychainItems(service: String) {
         guard service != keychainService else { return }
+        PasswordSealer.removeKeys(service: service)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

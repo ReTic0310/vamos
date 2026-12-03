@@ -238,19 +238,25 @@ final class SettingsModel {
 
     /// 本人確認を通したときだけ読む（5 分は聞き直さない）
     func revealPassword(_ entry: PasswordEntry) async -> String? {
-        guard await runtime.passwords.authenticate("\(entry.host) のパスワードを表示") else { return nil }
-        return runtime.passwords.store.password(of: entry.id)
+        guard let context = await runtime.passwords.authenticate("\(entry.host) のパスワードを表示", nil) else { return nil }
+        return runtime.passwords.store.password(of: entry.id, context: context)
     }
 
     /// 本人確認を通したら、クリップボードへ写す（クリップボードの履歴アプリには残さない印を付ける）
     func copyPassword(_ entry: PasswordEntry) async {
-        guard await runtime.passwords.authenticate("\(entry.host) のパスワードをコピー"),
-              let password = runtime.passwords.store.password(of: entry.id) else { return }
+        guard let context = await runtime.passwords.authenticate("\(entry.host) のパスワードをコピー", nil),
+              let password = runtime.passwords.store.password(of: entry.id, context: context) else { return }
         let pasteboard = NSPasteboard.general
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         pasteboard.declareTypes([.string, concealed], owner: nil)
         pasteboard.setString(password, forType: .string)
         pasteboard.setString("", forType: concealed)
+        // 30 秒たって、ほかのものを写していなければ消す（クリップボードに平文を残さない）
+        let count = pasteboard.changeCount
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(30))
+            if pasteboard.changeCount == count { pasteboard.clearContents() }
+        }
     }
 
     func deletePassword(_ entry: PasswordEntry) {
