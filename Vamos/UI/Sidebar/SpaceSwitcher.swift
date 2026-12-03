@@ -11,6 +11,8 @@ final class SpaceSwitcher: NSView {
     private var scrollWidth: NSLayoutConstraint!
     private let fade = CAGradientLayer()
     private static let dotWidth: CGFloat = 20
+    /// アイコンのある Space があるときの間隔（アイコンは印より大きいので広げる）
+    private static let iconWidth: CGFloat = 26
     private let addButton = IconButton("plus", "新しい Space", size: 30)
     /// 左端：ライブラリ（アーカイブ・履歴・ダウンロード。Arc と同じ位置）
     private let libraryButton = IconButton("archivebox", "ライブラリ（アーカイブ・履歴・ダウンロード）", size: 30)
@@ -18,8 +20,8 @@ final class SpaceSwitcher: NSView {
     let downloadsButton = DownloadsButton()
     var onAdd: (() -> Void)?
     var onLibrary: (() -> Void)?
-    /// 右クリックで、その Space の編集の画面を出す（メニューを挟まない）
-    var onEdit: ((UUID) -> Void)?
+    /// 右クリックで出す、その Space のメニュー（区切り線の右クリックと同じ。Arc と同じ）
+    var menuProvider: ((UUID) -> NSMenu?)?
 
     init(browser: Browser) {
         self.browser = browser
@@ -85,21 +87,24 @@ final class SpaceSwitcher: NSView {
             stack.addArrangedSubview(dot)
             dots.append(dot)
         }
+        let slot = spaces.contains { SpaceIcon($0.icon) != nil } ? Self.iconWidth : Self.dotWidth
         for (dot, space) in zip(dots, spaces) {
             dot.id = space.id
+            dot.icon = SpaceIcon(space.icon)
+            dot.width.constant = slot
             dot.isActive = space.id == browser.state.activeSpaceID
             dot.toolTip = space.name
             dot.setAccessibilityLabel("Space「\(space.name)」")
             dot.needsDisplay = true
         }
-        let width = Self.dotWidth * CGFloat(spaces.count)
+        let width = slot * CGFloat(spaces.count)
         stack.frame = NSRect(x: 0, y: 0, width: width, height: 30)
         scrollWidth.constant = width
         layoutSubtreeIfNeeded()
         // 今の Space の印が見えるようにする
         if let active = dots.first(where: \.isActive) {
             let visible = scroll.contentView.bounds
-            let target = active.frame.insetBy(dx: -Self.dotWidth, dy: 0)
+            let target = active.frame.insetBy(dx: -slot, dy: 0)
             if target.minX < visible.minX || target.maxX > visible.maxX {
                 stack.scrollToVisible(target)
             }
@@ -144,13 +149,15 @@ final class SpaceSwitcher: NSView {
         browser.move(item, to: .space(id))
     }
 
-    fileprivate func edit(_ dot: Dot) { if let id = dot.id { onEdit?(id) } }
+    fileprivate func menu(for dot: Dot) -> NSMenu? { dot.id.flatMap { menuProvider?($0) } }
 
     @MainActor
     fileprivate final class Dot: HoverView {
         weak var switcher: SpaceSwitcher?
         var id: UUID?
         var isActive = false
+        var icon: SpaceIcon?
+        private(set) var width: NSLayoutConstraint!
         private var isDropTarget = false { didSet { needsDisplay = true } }
 
         override init(frame: NSRect) {
@@ -158,7 +165,9 @@ final class SpaceSwitcher: NSView {
             registerForDraggedTypes([.vamosItem])
             setAccessibilityRole(.button)
             translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: SpaceSwitcher.dotWidth), heightAnchor.constraint(equalToConstant: 30)])
+            let width = widthAnchor.constraint(equalToConstant: SpaceSwitcher.dotWidth)
+            NSLayoutConstraint.activate([width, heightAnchor.constraint(equalToConstant: 30)])
+            self.width = width
         }
 
         @available(*, unavailable)
@@ -173,6 +182,16 @@ final class SpaceSwitcher: NSView {
                 (isDropTarget ? colors.press : colors.hover).setFill()
                 NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
             }
+            if let icon {
+                // アイコン：今の Space は濃く、ほかは薄く（絵文字も同じく薄める）
+                let alpha: CGFloat = isActive ? 1 : (isHovered ? 0.75 : 0.45)
+                guard let context = NSGraphicsContext.current?.cgContext else { return }
+                context.saveGState()
+                context.setAlpha(alpha)
+                icon.draw(in: bounds, size: 14, color: colors.fg)
+                context.restoreGState()
+                return
+            }
             let side: CGFloat = isActive ? 8 : 7
             let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
             colors.fg.withAlphaComponent(isActive ? 0.9 : (isHovered ? 0.6 : 0.3)).setFill()
@@ -183,8 +202,7 @@ final class SpaceSwitcher: NSView {
             if bounds.contains(convert(event.locationInWindow, from: nil)) { switcher?.clicked(self) }
         }
 
-        override func rightMouseDown(with event: NSEvent) { switcher?.edit(self) }
-        override func menu(for event: NSEvent) -> NSMenu? { nil }
+        override func menu(for event: NSEvent) -> NSMenu? { switcher?.menu(for: self) }
 
         override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
             guard SidebarDrag.id(from: sender) != nil, !isActive else { return [] }

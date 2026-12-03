@@ -98,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         windowController.showWindow(nil)
         NSApp.activate()
+        // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）
+        if !browser.state.settings.welcomed, !StateStore.isUITest { windowController.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）
         if !pendingURLs.isEmpty {
             openExternal(pendingURLs)
@@ -140,6 +142,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 「Arc から取り込む…」（F-06、9.12）。ファイルを選ばせ、件数を見せて確かめてから追加する。
     /// 読んだファイルは控えとしてデータの置き場へ写す
+    /// 「はじめの案内を表示」（メニューと設定から）
+    @objc func showWelcome(_ sender: Any?) {
+        windowController?.showWindow(nil)
+        NSApp.activate()
+        windowController?.showWelcome()
+    }
+
     @objc func importFromArc(_ sender: Any?) {
         guard let browser, let store else { return }
         let panel = NSOpenPanel()

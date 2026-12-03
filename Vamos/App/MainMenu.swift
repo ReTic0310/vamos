@@ -40,6 +40,7 @@ enum MainMenu {
         menu.addItem(standard("Vamos について", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
         menu.addItem(.separator())
         menu.addItem(item("設定…", "showSettings:", ","))
+        menu.addItem(item("はじめの案内を表示", "showWelcome:"))
         menu.addItem(.separator())
         let services = NSMenu(title: "サービス")
         menu.addItem(submenu(services))
@@ -64,7 +65,7 @@ enum MainMenu {
         menu.addItem(item("新しいフォルダ", "newFolder:"))
         menu.addItem(.separator())
         menu.addItem(item("新しい Space…", "newSpace:"))                                    // F-03
-        menu.addItem(item("Space を編集…", "editSpace:"))
+        menu.addItem(item("テーマカラーを編集…", "editSpace:"))
         menu.addItem(.separator())
         menu.addItem(item("Chrome で開く", "openInChrome:", "o", [.command, .option]))       // F-09
         menu.addItem(item("Arc から取り込む…", "importFromArc:"))                            // F-06

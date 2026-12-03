@@ -60,36 +60,10 @@ final class SettingsModel {
     /// Vamos が `https` の既定のアプリか（F-19）。設定を開くたびと、変えたあとに読み直す
     var isDefaultBrowser = false
 
-    func refreshDefaultBrowser() {
-        guard let probe = URL(string: "https://example.com"),
-              let app = NSWorkspace.shared.urlForApplication(toOpen: probe) else { isDefaultBrowser = false; return }
-        isDefaultBrowser = Bundle(url: app)?.bundleIdentifier == Bundle.main.bundleIdentifier
-    }
+    func refreshDefaultBrowser() { isDefaultBrowser = DefaultBrowser.isDefault }
 
-    /// 既定のブラウザにする。macOS が確かめの画面を出す。だめなら、システム設定の場所を案内する
     func makeDefaultBrowser() {
-        let app = Bundle.main.bundleURL
-        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if error == nil, let probe = URL(string: "https://example.com"),
-                   NSWorkspace.shared.urlForApplication(toOpen: probe) != app {
-                    try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https")
-                }
-                self.refreshDefaultBrowser()
-                if error != nil, !self.isDefaultBrowser {
-                    let alert = NSAlert()
-                    alert.messageText = "既定のブラウザにできませんでした"
-                    alert.informativeText = "システム設定の「デスクトップと Dock」にある「デフォルトの Web ブラウザ」で、Vamos を選んでください。"
-                    alert.addButton(withTitle: "システム設定を開く")
-                    alert.addButton(withTitle: "閉じる")
-                    if alert.runModal() == .alertFirstButtonReturn,
-                       let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-            }
-        }
+        DefaultBrowser.make { [weak self] isDefault in self?.isDefaultBrowser = isDefault }
     }
 
     /// メニューの「Arc から取り込む…」と同じ処理（AppDelegate）へ送る
@@ -285,5 +259,42 @@ final class SettingsModel {
 
     func revealDataDirectory() {
         NSWorkspace.shared.activateFileViewerSelecting([dataDirectory])
+    }
+}
+
+/// 既定のブラウザ（F-19）。設定とはじめの案内から使う
+@MainActor
+enum DefaultBrowser {
+    /// Vamos が `https` の既定のアプリか
+    static var isDefault: Bool {
+        guard let probe = URL(string: "https://example.com"),
+              let app = NSWorkspace.shared.urlForApplication(toOpen: probe) else { return false }
+        return Bundle(url: app)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    /// 既定のブラウザにする。macOS が確かめの画面を出す。だめなら、システム設定の場所を案内する
+    static func make(then done: @escaping @MainActor (Bool) -> Void) {
+        let app = Bundle.main.bundleURL
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
+            Task { @MainActor in
+                if error == nil, let probe = URL(string: "https://example.com"),
+                   NSWorkspace.shared.urlForApplication(toOpen: probe) != app {
+                    try? await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https")
+                }
+                let isDefault = Self.isDefault
+                done(isDefault)
+                if error != nil, !isDefault {
+                    let alert = NSAlert()
+                    alert.messageText = "既定のブラウザにできませんでした"
+                    alert.informativeText = "システム設定の「デスクトップと Dock」にある「デフォルトの Web ブラウザ」で、Vamos を選んでください。"
+                    alert.addButton(withTitle: "システム設定を開く")
+                    alert.addButton(withTitle: "閉じる")
+                    if alert.runModal() == .alertFirstButtonReturn,
+                       let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
     }
 }

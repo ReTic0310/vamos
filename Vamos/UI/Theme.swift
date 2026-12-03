@@ -145,7 +145,7 @@ final class ThemeBackgroundView: NSView {
     }
 
     /// 1 ピクセルごとの白黒のノイズ（256px を 128pt で敷き、Retina の 1 ピクセル単位にする）
-    private static let grainPattern: NSColor = {
+    static let grainPattern: NSColor = {
         let side = 256
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         var seed: UInt64 = 0x9E3779B97F4A7C15

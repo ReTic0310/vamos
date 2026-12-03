@@ -199,6 +199,16 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     }
     fileprivate func returnToSaved(_ id: UUID) { browser.returnToSaved(id) }
 
+    /// 区切り線の Space 名をその場で編集する（右クリックの「名前を変更…」）
+    func beginRenamingSpace() {
+        guard let row = rows[Self.dividerID] else { return }
+        let index = outline.row(forItem: row)
+        guard index >= 0, let divider = outline.view(atColumn: 0, row: index, makeIfNecessary: true) as? Divider else { return }
+        outline.scrollRowToVisible(index)
+        let id = browser.activeSpace.id
+        divider.beginEditing { [weak self] name in self?.browser.updateSpace(id, name: name) }
+    }
+
     /// 行の名前をその場で編集する
     func beginRenaming(_ id: UUID) {
         guard let row = rows[id] else { return }
@@ -322,7 +332,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         switch row.kind {
         case .divider:
             let divider = outlineView.makeView(withIdentifier: Divider.identifier, owner: nil) as? Divider ?? Divider()
-            divider.configure(name: row.title, canClear: !browser.activeSpace.tabs.isEmpty) { [weak self] in self?.browser.clearTabs() }
+            divider.configure(name: row.title, icon: SpaceIcon(browser.activeSpace.icon), canClear: !browser.activeSpace.tabs.isEmpty) { [weak self] in self?.browser.clearTabs() }
             return divider
         default:
             let cell = outlineView.makeView(withIdentifier: Cell.identifier, owner: nil) as? Cell ?? Cell()
@@ -448,7 +458,7 @@ private final class RowView: NSTableRowView {
 
 /// 区切り線（Arc と同じ）。左に Space の名前を小さく、ホバーすると右に「クリア」（タブをすべて閉じる）を出す
 @MainActor
-private final class Divider: HoverView {
+private final class Divider: HoverView, NSTextFieldDelegate {
     static let identifier = NSUserInterfaceItemIdentifier("divider")
     private let name = NSTextField(labelWithString: "")
     private let clear = ClearButton()
@@ -459,6 +469,9 @@ private final class Divider: HoverView {
         identifier = Self.identifier
         name.font = .systemFont(ofSize: 11, weight: .semibold)
         name.lineBreakMode = .byTruncatingTail
+        name.isBordered = false
+        name.drawsBackground = false
+        name.focusRingType = .none
         addSubview(name)
         addSubview(clear)
     }
@@ -466,13 +479,79 @@ private final class Divider: HoverView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(name text: String, canClear: Bool, onClear: @escaping () -> Void) {
-        name.stringValue = text
+    func configure(name text: String, icon: SpaceIcon?, canClear: Bool, onClear: @escaping () -> Void) {
+        guard !isEditing else { return }
+        // アイコンがあれば名前の前に添える（絵文字はそのまま、記号は文字と同じ色の小さな絵）
+        let title = NSMutableAttributedString()
+        switch icon {
+        case .emoji(let value)?:
+            title.append(NSAttributedString(string: value + " "))
+        case .symbol(let symbol)?:
+            if let image = Theme.symbol(symbol, size: 10, weight: .semibold)?.tinted(Theme.colors.fg3) {
+                let attachment = NSTextAttachment()
+                attachment.image = image
+                attachment.bounds = NSRect(x: 0, y: -1, width: image.size.width, height: image.size.height)
+                title.append(NSAttributedString(attachment: attachment))
+                title.append(NSAttributedString(string: " "))
+            }
+        case nil:
+            break
+        }
+        title.append(NSAttributedString(string: text))
+        title.addAttributes([.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.colors.fg3], range: NSRange(location: 0, length: title.length))
+        plainName = text
+        name.attributedStringValue = title
         name.sizeToFit()
         name.textColor = Theme.colors.fg3
         self.canClear = canClear
         clear.onClick = onClear
         hoverChanged()
+    }
+
+    // MARK: 名前の変更（その場で書き換える）
+
+    private var plainName = ""
+    private var isEditing = false
+    private var onCommit: ((String) -> Void)?
+
+    func beginEditing(_ commit: @escaping (String) -> Void) {
+        onCommit = commit
+        isEditing = true
+        name.stringValue = plainName
+        name.textColor = Theme.colors.fg
+        name.isEditable = true
+        name.delegate = self
+        needsLayout = true
+        window?.makeFirstResponder(name)
+        if let editor = name.currentEditor() as? NSTextView {
+            let colors = Theme.colors
+            editor.drawsBackground = false
+            editor.insertionPointColor = colors.fg
+            editor.selectedTextAttributes = [.backgroundColor: colors.fg.withAlphaComponent(0.2), .foregroundColor: colors.fg]
+            editor.selectAll(nil)
+        }
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard isEditing else { return }
+        if let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView {
+            editor.insertionPointColor = .textInsertionPointColor
+            editor.selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor, .foregroundColor: NSColor.selectedTextColor]
+        }
+        isEditing = false
+        name.isEditable = false
+        let text = name.stringValue.trimmingCharacters(in: .whitespaces)
+        name.textColor = Theme.colors.fg3
+        if !text.isEmpty, text != plainName { onCommit?(text) } else { name.stringValue = plainName }
+        onCommit = nil
+        needsLayout = true
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        name.stringValue = plainName
+        window?.makeFirstResponder(nil)
+        return true
     }
 
     override func hoverChanged() {
@@ -494,14 +573,16 @@ private final class Divider: HoverView {
     override func layout() {
         super.layout()
         let size = name.intrinsicContentSize
-        let maxName = max(60, (bounds.width - left - right) * 0.6)
+        let maxName = max(60, (bounds.width - left - right) * (isEditing ? 0.9 : 0.6))
         let fitted = name.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 1000, height: 100)) ?? size
-        name.frame = NSRect(x: left - 2, y: (bounds.height - fitted.height) / 2, width: min(ceil(fitted.width) + 2, maxName), height: ceil(fitted.height))
+        let width = isEditing ? maxName : min(ceil(fitted.width) + 2, maxName)
+        name.frame = NSRect(x: left - 2, y: (bounds.height - fitted.height) / 2, width: width, height: ceil(fitted.height))
         let clearSize = clear.intrinsicContentSize
         clear.frame = NSRect(x: bounds.width - right - clearSize.width, y: (bounds.height - clearSize.height) / 2, width: clearSize.width, height: clearSize.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard !isEditing else { return }
         let start = name.stringValue.isEmpty ? left : name.frame.maxX + 8
         let end = clear.isHidden ? bounds.width - right : clear.frame.minX - 6
         guard end > start else { return }

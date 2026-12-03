@@ -27,6 +27,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var spaceCard: SpaceThemeOverlay?
     /// ライブラリ（サイドバーの位置に広げて出す）
     private var library: LibraryView?
+    /// はじめの案内（出ているあいだは、サイドバーや URL バーを端から出さない）
+    private var welcome: WelcomeView?
 
     private var sidebarLeading: NSLayoutConstraint!
     private var sidebarTop: NSLayoutConstraint!
@@ -348,7 +350,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func showFloatingSidebar() {
         // ページが全画面のあいだは出さない
-        guard !browser.state.settings.sidebarPinned, !isFloatingShown, !runtime.isFullscreen(browser.selectedTabID) else { return }
+        guard welcome == nil, !browser.state.settings.sidebarPinned, !isFloatingShown, !runtime.isFullscreen(browser.selectedTabID) else { return }
         hideTask?.cancel()
         isFloatingShown = true
         applyLayout(animated: true)
@@ -388,7 +390,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     // MARK: - hover の URL バー（10.2）
 
     private func showURLBar() {
-        guard browser.state.settings.urlBar == .hover, !isURLBarShown, commandBar == nil,
+        guard welcome == nil, browser.state.settings.urlBar == .hover, !isURLBarShown, commandBar == nil,
               !runtime.isFullscreen(browser.selectedTabID) else { return }
         urlBarHideTask?.cancel()
         isURLBarShown = true
@@ -659,6 +661,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - ライブラリ
 
+    // MARK: - はじめの案内
+
+    /// 窓いっぱいに重ねる。終わったら印を付け、ページへ戻す
+    func showWelcome() {
+        guard welcome == nil else { welcome?.focus(); return }
+        commandBar?.removeFromSuperview()
+        spaceCard?.close()
+        let space = browser.activeSpace
+        let view = WelcomeView(currentColor: space.color, isDefaultBrowser: DefaultBrowser.isDefault)
+        view.onColor = { [weak self] colors in
+            guard let self else { return }
+            let main = colors[0]
+            // 暗い色なら暗い表示、そうでなければ明るい表示にする（Roa と同じ）
+            var theme = self.browser.activeSpace.theme ?? SpaceTheme()
+            theme.extra = Array(colors.dropFirst().prefix(SpaceTheme.maxColors - 1))
+            theme.mode = ColorMath.hsl(main).l < 0.32 ? .dark : .light
+            theme.intensity = 0.8
+            theme.grain = 0.25
+            self.browser.updateSpace(self.browser.activeSpace.id, color: main, theme: theme)
+        }
+        view.onImportArc = { NSApp.sendAction(#selector(AppDelegate.importFromArc(_:)), to: nil, from: nil) }
+        view.onFinish = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.browser.updateSettings { $0.welcomed = true }
+            view.dismiss { [weak self] in
+                guard let self else { return }
+                if self.welcome === view { self.welcome = nil }
+                if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
+            }
+        }
+        view.frame = root.bounds
+        view.autoresizingMask = [.width, .height]
+        root.addSubview(view)
+        welcome = view
+    }
+
     @objc func showArchive(_ sender: Any?) { showLibrary(.archive) }
     @objc func showHistory(_ sender: Any?) { showLibrary(.history) }
     @objc func showDownloads(_ sender: Any?) { showLibrary(.downloads) }
@@ -692,6 +730,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         view.focus()
     }
 
+    /// 新しい Space：作ってすぐ移り、区切り線の名前をその場で書き換えられるようにする（色は右クリックの「テーマカラーを編集…」）
     @objc func newSpace(_ sender: Any?) { showSpaceCard(nil) }
 
     @objc func editSpace(_ sender: Any?) { showSpaceCard(browser.activeSpace.id) }
@@ -701,13 +740,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func showSpaceCard(_ id: UUID?) {
         spaceCard?.close()
         if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
-        let isNew = id == nil
+        if id == nil {
+            browser.createSpace(name: "Space \(browser.state.spaces.count + 1)",
+                                color: SpaceColor.swatches[browser.state.spaces.count % SpaceColor.swatches.count],
+                                profileID: browser.activeSpace.profileID)
+            DispatchQueue.main.async { [weak self] in self?.sidebar.beginRenamingSpace() }
+            return
+        }
         let spaceID = id ?? browser.createSpace(name: "Space \(browser.state.spaces.count + 1)",
                                                 color: SpaceColor.swatches[browser.state.spaces.count % SpaceColor.swatches.count],
                                                 profileID: browser.activeSpace.profileID)
         if browser.state.activeSpaceID != spaceID { browser.switchSpace(spaceID) }
         hideURLBar()
-        let card = SpaceThemeOverlay(browser: browser, spaceID: spaceID, focusName: isNew)
+        let card = SpaceThemeOverlay(browser: browser, spaceID: spaceID)
         card.anchorX = { [weak self] in
             guard let self else { return 0 }
             return self.sidebar.isHidden ? 0 : self.sidebar.frame.maxX
@@ -718,7 +763,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
             self.scheduleSidebarHide()
         }
-        card.onDelete = { [weak self] id in self?.sidebar.confirmDeleteSpace(id) }
         card.frame = root.bounds
         card.autoresizingMask = [.width, .height]
         root.addSubview(card)

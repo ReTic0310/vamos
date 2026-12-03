@@ -3,7 +3,7 @@ import AppKit
 /// Space の配色の画面（9.2）。Arc の「Edit Theme Color」と同じ作り：サイドバーの右にカードを出し、
 /// 点の模様のキャンバスで色の玉をドラッグして選ぶ（＋で 3 色までのグラデーション）。上で外観（自動・ライト・ダーク）、
 /// 下に色見本の段（左右で送る）、波のつまみ（粒子の量）とダイヤル（色の濃さ）。変えたそばから地に反映する。
-/// 名前・プロファイル・削除もこのカードの下の段にまとめる。外をクリックするか Esc で閉じる
+/// 名前・プロファイル・削除は Space の右クリックのメニューに分ける（Arc と同じ）。外をクリックするか Esc で閉じる
 @MainActor
 final class SpaceThemeOverlay: NSView {
     let spaceID: UUID
@@ -12,20 +12,14 @@ final class SpaceThemeOverlay: NSView {
     /// カードの左端（ルートの座標）。サイドバーの右端に合わせる
     var anchorX: () -> CGFloat = { 0 }
     var onClose: (() -> Void)?
-    var onDelete: ((UUID) -> Void)?
-    private static let size = NSSize(width: 356, height: 548)
+    private static let size = NSSize(width: 356, height: 512)
 
-    init(browser: Browser, spaceID: UUID, focusName: Bool) {
+    init(browser: Browser, spaceID: UUID) {
         self.browser = browser
         self.spaceID = spaceID
         card = SpaceThemeCard(browser: browser, spaceID: spaceID)
         super.init(frame: .zero)
         addSubview(card)
-        card.onDelete = { [weak self] in
-            guard let self else { return }
-            self.onDelete?(self.spaceID)
-        }
-        card.focusName = focusName
     }
 
     @available(*, unavailable)
@@ -60,25 +54,19 @@ final class SpaceThemeOverlay: NSView {
 
     func close() {
         guard superview != nil else { return }
-        card.commitName()
         removeFromSuperview()
         onClose?()
     }
 }
 
 @MainActor
-private final class SpaceThemeCard: NSView, NSTextFieldDelegate {
+private final class SpaceThemeCard: NSView {
     private let browser: Browser
     private let spaceID: UUID
     private let canvas = ThemeCanvas()
     private let swatches = SwatchRow()
     private let wave = WaveSlider()
     private let dial = IntensityDial()
-    private let name = NSTextField()
-    private let profiles = NSPopUpButton()
-    private let trash = CardButton("trash", "Space を削除")
-    var onDelete: (() -> Void)?
-    var focusName = false
 
     private var colors: [String]
     private var theme: SpaceTheme
@@ -112,36 +100,7 @@ private final class SpaceThemeCard: NSView, NSTextFieldDelegate {
             self.save()
         }
 
-        name.stringValue = space?.name ?? ""
-        name.isBordered = false
-        name.drawsBackground = false
-        name.focusRingType = .none
-        name.font = .systemFont(ofSize: 13, weight: .semibold)
-        name.textColor = .labelColor
-        name.placeholderString = "Space の名前"
-        name.lineBreakMode = .byTruncatingTail
-        name.cell?.isScrollable = true
-        name.delegate = self
-        name.setAccessibilityLabel("Space の名前")
-
-        profiles.isBordered = false
-        profiles.controlSize = .small
-        profiles.font = .systemFont(ofSize: 12, weight: .medium)
-        profiles.contentTintColor = .secondaryLabelColor
-        profiles.toolTip = "この Space で使うプロファイル（ログインや Cookie を分ける）"
-        for profile in browser.state.profiles {
-            profiles.addItem(withTitle: profile.name)
-            profiles.lastItem?.representedObject = profile.id
-            profiles.lastItem?.image = Theme.symbol("person.crop.circle", size: 12)
-        }
-        if let index = browser.state.profiles.firstIndex(where: { $0.id == space?.profileID }) { profiles.selectItem(at: index) }
-        profiles.target = self
-        profiles.action = #selector(profileChanged)
-
-        trash.onClick = { [weak self] in self?.onDelete?() }
-        trash.isHidden = browser.state.spaces.count <= 1
-
-        for view in [canvas, swatches, wave, dial, name, profiles, trash] as [NSView] { addSubview(view) }
+        for view in [canvas, swatches, wave, dial] as [NSView] { addSubview(view) }
         refresh()
     }
 
@@ -156,18 +115,10 @@ private final class SpaceThemeCard: NSView, NSTextFieldDelegate {
         super.layout()
         let pad: CGFloat = 14
         let width = bounds.width - pad * 2
-        let footer: CGFloat = 36
         let controls: CGFloat = 84
         let row: CGFloat = 44
-        // 下から：名前とプロファイルの段、つまみの段、色見本の段、残りをキャンバス
-        let footerY: CGFloat = 8
-        name.sizeToFit()
-        let profileWidth = min(140, profiles.intrinsicContentSize.width)
-        trash.frame = NSRect(x: bounds.width - pad - 28, y: footerY + (footer - 28) / 2, width: 28, height: 28)
-        let profileRight = trash.isHidden ? bounds.width - pad : trash.frame.minX - 4
-        profiles.frame = NSRect(x: profileRight - profileWidth, y: footerY + (footer - 22) / 2, width: profileWidth, height: 22)
-        name.frame = NSRect(x: pad + 4, y: footerY + (footer - 18) / 2, width: profiles.frame.minX - pad - 12, height: 18)
-        let controlsY = footerY + footer
+        // 下から：つまみの段、色見本の段、残りをキャンバス
+        let controlsY: CGFloat = 8
         dial.frame = NSRect(x: bounds.width - pad - 76, y: controlsY + (controls - 76) / 2, width: 76, height: 76)
         wave.frame = NSRect(x: pad + 4, y: controlsY + (controls - 44) / 2, width: dial.frame.minX - pad - 20, height: 44)
         let rowY = controlsY + controls
@@ -182,12 +133,7 @@ private final class SpaceThemeCard: NSView, NSTextFieldDelegate {
     }
 
     func appear() {
-        if focusName {
-            window?.makeFirstResponder(name)
-            name.currentEditor()?.selectAll(nil)
-        } else {
-            window?.makeFirstResponder(superview)
-        }
+        window?.makeFirstResponder(superview)
     }
 
     /// 外観は Space の設定に合わせる（自動なら macOS の外観）。部品は系統の色で描くので、外観を変えるだけでよい
@@ -225,31 +171,6 @@ private final class SpaceThemeCard: NSView, NSTextFieldDelegate {
         browser.updateSpace(spaceID, color: colors[0], theme: theme)
     }
 
-    @objc private func profileChanged() {
-        guard let id = profiles.selectedItem?.representedObject as? UUID else { return }
-        browser.updateSpace(spaceID, profileID: id)
-    }
-
-    func commitName() {
-        let title = name.stringValue.trimmingCharacters(in: .whitespaces)
-        if !title.isEmpty, title != browser.state.space(spaceID)?.name { browser.updateSpace(spaceID, name: title) }
-    }
-
-    func controlTextDidChange(_ notification: Notification) { commitName() }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)):
-            commitName()
-            window?.makeFirstResponder(superview)
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            (superview as? SpaceThemeOverlay)?.close()
-            return true
-        default:
-            return false
-        }
-    }
 }
 
 // MARK: - キャンバス

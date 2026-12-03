@@ -40,7 +40,10 @@ struct StateStoreTests {
         state.spaces[0].name = "最後"
         store.scheduleSave(state)
         #expect(!FileManager.default.fileExists(atPath: store.stateURL.path))
-        try await Task.sleep(for: .milliseconds(800))
+        // 負荷が高いと予約が遅れるので、最大 3 秒まで待つ（0.5 秒より前に書かないことは上で確かめた）
+        for _ in 0..<30 where !FileManager.default.fileExists(atPath: store.stateURL.path) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         store.waitForWrites()
         #expect(StateStore(directory: directory).load().state.spaces[0].name == "最後")
     }

@@ -41,6 +41,8 @@ struct Space: Codable, Equatable, Identifiable, Sendable {
     var split: Split?
     /// 配色の細かな設定（Arc の配色の画面）。ない（前の版の状態）なら既定
     var theme: SpaceTheme?
+    /// 切り替え欄と区切り線に出すアイコン。`emoji:😀` か `symbol:star.fill`。なければ丸い印
+    var icon: String?
 }
 
 /// Space の配色（9.2）。`Space.color` が 1 色目で、ここには 2・3 色目と、外観・粒子・濃さを持つ
@@ -149,6 +151,8 @@ struct Settings: Codable, Equatable, Sendable {
     var urlBar: URLBarMode = .hover
     /// Web インスペクタを使う（既定は切。設定の詳細）
     var webInspector = false
+    /// はじめの案内を見終えた
+    var welcomed = false
 
     static let `default` = Settings(
         searchEngine: .google,
@@ -160,7 +164,7 @@ struct Settings: Codable, Equatable, Sendable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar, webInspector
+        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar, webInspector, welcomed
     }
 
     init(searchEngine: SearchEngine, suggestions: Bool, archiveAfterHours: Int?, sidebarWidth: Double, sidebarPinned: Bool, urlBar: URLBarMode) {
@@ -183,6 +187,7 @@ struct Settings: Codable, Equatable, Sendable {
         sidebarPinned = try c.decodeIfPresent(Bool.self, forKey: .sidebarPinned) ?? d.sidebarPinned
         urlBar = (try? c.decodeIfPresent(URLBarMode.self, forKey: .urlBar)) ?? d.urlBar
         webInspector = try c.decodeIfPresent(Bool.self, forKey: .webInspector) ?? false
+        welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? false
     }
 }
 

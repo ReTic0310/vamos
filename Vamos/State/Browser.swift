@@ -269,6 +269,13 @@ extension Browser {
         return space.id
     }
 
+    /// アイコンを付ける・外す（nil）
+    func setSpaceIcon(_ id: UUID, _ icon: String?) {
+        guard let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }
+        state.spaces[s].icon = icon
+        commit()
+    }
+
     /// プロファイルを変えたら、その Space のタブは新しいプロファイルで読み込み直す
     func updateSpace(_ id: UUID, name: String? = nil, color: String? = nil, theme: SpaceTheme? = nil, profileID: UUID? = nil) {
         guard let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }

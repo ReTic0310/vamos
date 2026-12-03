@@ -138,7 +138,7 @@ final class SidebarView: NSView {
         favorites.menuProvider = { [weak self] id in self?.itemMenu(id) }
         switcher.onAdd = { [weak self] in self?.showSpaceEditor(nil) }
         switcher.onLibrary = { [weak self] in self?.onLibrary?() }
-        switcher.onEdit = { [weak self] id in self?.showSpaceEditor(id) }
+        switcher.menuProvider = { [weak self] id in self?.spaceMenu(id) }
         resizeHandle.onDrag = { [weak self] dx, done in
             guard let self else { return }
             self.onResize?(self.bounds.width + dx, done)
@@ -250,7 +250,8 @@ final class SidebarView: NSView {
 
     // MARK: - 右クリックのメニュー
 
-    /// お気に入り・ピン留め・タブ・フォルダ
+    /// お気に入り・ピン留め・タブ・フォルダ。Arc と同じく、まとまりごとに線で区切る：
+    /// 元に戻す系 → コピー・名前 → 置き場所（ピン留め・お気に入り・Space）→ 並べる・音 → 閉じる・削除
     private func itemMenu(_ id: UUID) -> NSMenu? {
         let menu = NSMenu()
         if browser.activeSpace.pinned.folder(id) != nil {
@@ -261,57 +262,74 @@ final class SidebarView: NSView {
                 let child = self.browser.createFolder(parent: id)
                 self.outline.beginRenaming(child)
             }.item)
+            menu.addItem(Action("名前を変更…") { [weak self] in self?.outline.beginRenaming(id) }.item)
             menu.addItem(.separator())
-            menu.addItem(Action("名前を変更") { [weak self] in self?.outline.beginRenaming(id) }.item)
             menu.addItem(Action("フォルダを削除") { [weak self] in self?.browser.deleteFolder(id) }.item)
             return menu
         }
         guard let place = browser.state.place(of: id) else { return nil }
+        func group(_ items: [NSMenuItem]) {
+            guard !items.isEmpty else { return }
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            items.forEach(menu.addItem)
+        }
         if place.isSaved {
-            menu.addItem(Action("登録したページに戻る") { [weak self] in self?.browser.returnToSaved(id) }.item)
-            menu.addItem(Action("今のページを登録し直す") { [weak self] in self?.browser.saveCurrentURL(id) }.item)
-            menu.addItem(.separator())
+            group([
+                Action("登録したページに戻る") { [weak self] in self?.browser.returnToSaved(id) }.item,
+                Action("今のページを登録し直す") { [weak self] in self?.browser.saveCurrentURL(id) }.item,
+            ])
         }
-        // 分割（9.13）：今のタブと並べる・解く
-        if let split = browser.activeSpace.split, split.contains(id) {
-            menu.addItem(Action("分割を解く") { [weak self] in self?.browser.unsplit() }.item)
-        } else if let current = browser.selectedTabID, current != id {
-            menu.addItem(Action("今のタブと並べる") { [weak self] in self?.browser.makeSplit(left: current, right: id) }.item)
-        }
-        // 音が鳴っている・消してあるタブ
-        switch audioState?(id) ?? .silent {
-        case .playing: menu.addItem(Action("このタブの音を消す") { [weak self] in self?.onToggleMute?(id) }.item)
-        case .muted: menu.addItem(Action("このタブの音を戻す") { [weak self] in self?.onToggleMute?(id) }.item)
-        case .silent: break
-        }
-        menu.addItem(Action("名前を変更") { [weak self] in self?.rename(id) }.item)
+        var basics: [NSMenuItem] = []
         if let url = browser.state.tab(id).map({ $0.savedURL ?? $0.url }) {
-            menu.addItem(Action("リンクをコピー") {
+            basics.append(Action("リンクをコピー") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
             }.item)
         }
+        basics.append(Action("名前を変更…") { [weak self] in self?.rename(id) }.item)
+        group(basics)
         switch place {
         case .tab:
-            menu.addItem(Action("ピン留めする") { [weak self] in self?.browser.togglePin(id) }.item)
-            menu.addItem(Action("お気に入りに追加") { [weak self] in
-                guard let self else { return }
-                let count = self.browser.state.profile(self.browser.activeSpace.profileID)?.favorites.count ?? 0
-                self.browser.move(id, to: .favorites(index: count))
-            }.item)
-            addMoveToSpace(menu, id)
-            menu.addItem(.separator())
-            menu.addItem(Action("タブを閉じる") { [weak self] in self?.browser.closeTab(id) }.item)
+            group([
+                Action("ピン留めする") { [weak self] in self?.browser.togglePin(id) }.item,
+                Action("お気に入りに追加") { [weak self] in
+                    guard let self else { return }
+                    let count = self.browser.state.profile(self.browser.activeSpace.profileID)?.favorites.count ?? 0
+                    self.browser.move(id, to: .favorites(index: count))
+                }.item,
+            ] + moveToSpaceItem(id))
         case .pinned:
-            menu.addItem(Action("ピン留めを外す") { [weak self] in self?.browser.togglePin(id) }.item)
-            addMoveToSpace(menu, id)
-            menu.addItem(.separator())
-            menu.addItem(Action("削除") { [weak self] in self?.browser.deleteItem(id) }.item)
+            group([Action("ピン留めを外す") { [weak self] in self?.browser.togglePin(id) }.item] + moveToSpaceItem(id))
         case .favorite:
-            menu.addItem(.separator())
-            menu.addItem(Action("お気に入りから削除") { [weak self] in self?.browser.deleteItem(id) }.item)
+            break
+        }
+        // 分割（9.13）と音
+        var extras: [NSMenuItem] = []
+        if let split = browser.activeSpace.split, split.contains(id) {
+            extras.append(Action("分割を解く") { [weak self] in self?.browser.unsplit() }.item)
+        } else if let current = browser.selectedTabID, current != id {
+            extras.append(Action("今のタブと並べる") { [weak self] in self?.browser.makeSplit(left: current, right: id) }.item)
+        }
+        switch audioState?(id) ?? .silent {
+        case .playing: extras.append(Action("このタブの音を消す") { [weak self] in self?.onToggleMute?(id) }.item)
+        case .muted: extras.append(Action("このタブの音を戻す") { [weak self] in self?.onToggleMute?(id) }.item)
+        case .silent: break
+        }
+        group(extras)
+        switch place {
+        case .tab: group([Action("タブを閉じる") { [weak self] in self?.browser.closeTab(id) }.item])
+        case .pinned: group([Action("ピン留めを削除") { [weak self] in self?.browser.deleteItem(id) }.item])
+        case .favorite: group([Action("お気に入りから外す") { [weak self] in self?.browser.deleteItem(id) }.item])
         }
         return menu
+    }
+
+    private func moveToSpaceItem(_ id: UUID) -> [NSMenuItem] {
+        let temp = NSMenu()
+        addMoveToSpace(temp, id)
+        let items = temp.items
+        temp.removeAllItems()
+        return items
     }
 
     /// ほかの Space へ移す
@@ -328,20 +346,54 @@ final class SidebarView: NSView {
     }
 
     /// ピン留めの区分（Space 名の行と、行のない所）
-    private func sectionMenu() -> NSMenu? {
+    private func sectionMenu() -> NSMenu? { spaceMenu(browser.activeSpace.id) }
+
+    /// Space の右クリック（区切り線・行のない所・切り替え欄の印）。Arc と同じく、操作ごとに分けて並べる
+    func spaceMenu(_ id: UUID) -> NSMenu? {
+        guard let space = browser.state.space(id) else { return nil }
         let menu = NSMenu()
-        menu.addItem(Action("新しいフォルダ") { [weak self] in
+        menu.addItem(Action("アイコンを変更…") { [weak self] in self?.showIconPicker(id) }.item)
+        menu.addItem(Action("名前を変更…") { [weak self] in
             guard let self else { return }
-            let id = self.browser.createFolder()
-            self.outline.beginRenaming(id)
+            if self.browser.state.activeSpaceID != id { self.browser.switchSpace(id) }
+            self.outline.beginRenamingSpace()
         }.item)
-        menu.addItem(.separator())
-        // 名前・色・プロファイル・削除は 1 つの画面にまとめる（Arc と同じ）
-        menu.addItem(Action("Space を編集…") { [weak self] in
-            guard let self else { return }
-            self.showSpaceEditor(self.browser.activeSpace.id)
-        }.item)
+        menu.addItem(Action("テーマカラーを編集…") { [weak self] in self?.showSpaceEditor(id) }.item)
+        // プロファイル：今のものに印を付けて並べる
+        let profiles = NSMenu()
+        for profile in browser.state.profiles {
+            let item = Action(profile.name) { [weak self] in self?.browser.updateSpace(id, profileID: profile.id) }.item
+            item.state = profile.id == space.profileID ? .on : .off
+            profiles.addItem(item)
+        }
+        let profileItem = NSMenuItem(title: "プロファイルを設定", action: nil, keyEquivalent: "")
+        profileItem.submenu = profiles
+        menu.addItem(profileItem)
+        if id == browser.state.activeSpaceID {
+            menu.addItem(.separator())
+            menu.addItem(Action("新しいフォルダ") { [weak self] in
+                guard let self else { return }
+                let folder = self.browser.createFolder()
+                self.outline.beginRenaming(folder)
+            }.item)
+        }
+        if browser.state.spaces.count > 1 {
+            menu.addItem(.separator())
+            menu.addItem(Action("Space を削除…") { [weak self] in self?.confirmDeleteSpace(id) }.item)
+        }
         return menu
+    }
+
+    /// アイコンを選ぶ吹き出しを、切り替え欄のその Space の印から出す
+    func showIconPicker(_ id: UUID) {
+        guard let space = browser.state.space(id) else { return }
+        let picker = SpaceIconPicker(current: SpaceIcon(space.icon)) { [weak self] icon in
+            self?.browser.setSpaceIcon(id, icon?.raw)
+        }
+        let popover = SolidPopover.make(picker, behavior: .transient)
+        picker.onDone = { [weak popover] in popover?.close() }
+        let anchor = switcher.anchor(for: id)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
 
     /// お気に入りはタイルに名前がないので、小さな窓で聞く。ほかは行の中で直接編集する
@@ -367,6 +419,8 @@ final class SidebarView: NSView {
     var onEditSpace: ((UUID?) -> Void)?
 
     func showSpaceEditor(_ id: UUID?) { onEditSpace?(id) }
+
+    func beginRenamingSpace() { outline.beginRenamingSpace() }
 
     func confirmDeleteSpace(_ id: UUID) {
         guard let window, let space = browser.state.space(id), browser.state.spaces.count > 1 else { return }
