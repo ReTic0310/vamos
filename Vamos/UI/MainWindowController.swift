@@ -822,10 +822,54 @@ final class VamosWindow: NSWindow {
         switch event.type {
         case .mouseMoved, .mouseEntered, .mouseExited, .leftMouseUp, .scrollWheel:
             VamosWebView.updateCoverage(in: self, event: event)
+        case .leftMouseDown where event.clickCount == 2 && isOnTopEdge(event):
+            return toggleFill()
         default:
             break
         }
         super.sendEvent(event)
+    }
+
+    // MARK: 上端のダブルクリックで画面いっぱいに
+
+    /// 画面いっぱいにする前の大きさ（もう一度ダブルクリックすると戻す）
+    private var frameBeforeFill: NSRect?
+    private var isFastResize = false
+
+    /// 上端の帯（信号機の段・URL バーの段）の、ボタンでない所か
+    private func isOnTopEdge(_ event: NSEvent) -> Bool {
+        guard let content = contentView, !styleMask.contains(.fullScreen) else { return false }
+        let point = content.convert(event.locationInWindow, from: nil)
+        let fromTop = content.isFlipped ? point.y : content.bounds.maxY - point.y
+        guard fromTop >= 0, fromTop <= Theme.headerHeight else { return false }
+        guard let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) else { return true }
+        if hit is NSControl || hit is NSText || sequence(first: hit, next: \.superview).contains(where: { $0 is WKWebView }) { return false }
+        return hit.mouseDownCanMoveWindow
+    }
+
+    /// 画面の使える範囲（メニューバーと Dock を除く）にぴったり合わせる。もう合っていれば前の大きさへ戻す。
+    /// macOS の拡大より速く動かす（Slack の起動時のように、すっと広がる）
+    func toggleFill() {
+        guard let screen = screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let filled = abs(frame.minX - visible.minX) < 2 && abs(frame.maxY - visible.maxY) < 2
+            && abs(frame.width - visible.width) < 2 && abs(frame.height - visible.height) < 2
+        let target: NSRect
+        if filled {
+            guard let previous = frameBeforeFill else { return }
+            target = previous
+            frameBeforeFill = nil
+        } else {
+            frameBeforeFill = frame
+            target = visible
+        }
+        isFastResize = !Theme.reduceMotion
+        setFrame(target, display: true, animate: !Theme.reduceMotion)
+        isFastResize = false
+    }
+
+    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
+        isFastResize ? 0.12 : super.animationResizeTime(newFrame)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
