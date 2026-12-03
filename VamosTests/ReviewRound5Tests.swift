@@ -250,7 +250,12 @@ struct ReviewRound5Tests {
         try? await Task.sleep(for: .milliseconds(200))
         #expect(webView.hasUnsavedInput == false)
         #expect(!(await f.runtime.protectedTabs(critical: true)).contains(id))
-        // 打ち込み（ブラウザが起こす入力イベント）
+        // スクリプトだけの execCommand（isTrusted の入力になる）でも、本物のキー・クリックがなければ立たない
+        _ = try await runJS(webView, "document.getElementById('q').focus(); document.execCommand('insertText', false, 'x'); return 1")
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(webView.hasUnsavedInput == false)
+        // 打ち込み（本物のキーの直後に、ブラウザが起こす入力イベント）
+        webView.noteUserInput()
         _ = try await runJS(webView, "document.getElementById('q').focus(); document.execCommand('insertText', false, 'こんにちは'); return 1")
         #expect(await waitUntil { webView.hasUnsavedInput })
         #expect((await f.runtime.protectedTabs(critical: false)).contains(id))
@@ -259,6 +264,7 @@ struct ReviewRound5Tests {
         _ = try await runJS(webView, "document.querySelector('form').requestSubmit(); return 1")
         #expect(await waitUntil { !webView.hasUnsavedInput })
         // 編集できる要素でも立ち、移動で外れる
+        webView.noteUserInput()
         _ = try await runJS(webView, "document.getElementById('e').focus(); document.execCommand('insertText', false, 'memo'); return 1")
         #expect(await waitUntil { webView.hasUnsavedInput })
         try await loadPage(webView, "<p>next</p>", base: "https://example.org/")

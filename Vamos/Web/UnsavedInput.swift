@@ -2,8 +2,9 @@ import WebKit
 
 /// 利用者が入力欄（input・textarea・編集できる要素）に打ち込んで、まだ送っていないページか（9.4）。
 /// 自動アンロードで打った文字を失わないよう、その間はアンロードしない。
-/// 専用の隔離した世界のスクリプトで、本物の入力（`isTrusted`）だけを見る。受け口もその世界にだけ置くので、ページの世界からは見えず、
-/// ページが印を立てる・消すことはできない（ページが偽の入力イベントを送っても `isTrusted` が偽になる）
+/// 専用の隔離した世界のスクリプトで、本物の入力（`isTrusted`）だけを見る。受け口もその世界にだけ置くので、ページの世界からは見えない。
+/// ただし `document.execCommand('insertText')` はスクリプトだけで `isTrusted` の入力を起こせるので、印を立てるのは、
+/// AppKit が受けた本物のキー・クリック（`VamosWebView.lastUserInput`）から数秒のうちに来た知らせだけにする（ページは立てられない）
 @MainActor
 enum UnsavedInput {
     static let handlerName = "vamosInput"
@@ -34,7 +35,7 @@ enum UnsavedInput {
         return node.isContentEditable === true;
       };
       document.addEventListener('input', (e) => {
-        if (!e.isTrusted || dirty) return;
+        if (!e.isTrusted) return;
         const target = e.composedPath ? e.composedPath()[0] : e.target;
         if (!editable(target)) return;
         dirty = true;
@@ -60,6 +61,8 @@ final class UnsavedInputHandler: NSObject, WKScriptMessageHandler {
         guard let webView = message.webView as? VamosWebView, let dirty = message.body as? Bool else { return }
         // 枠の中で文書が入れ替わっても、一番上の枠の入力は消さない。消すのは一番上の枠の知らせ（移動・送信）だけ
         if dirty {
+            // 本物の操作の直後でなければ、ページのスクリプトが起こした入力として無視する
+            guard let last = webView.lastUserInput, Date().timeIntervalSince(last) <= VamosWebView.userInputWindow else { return }
             webView.hasUnsavedInput = true
         } else if message.frameInfo.isMainFrame {
             webView.hasUnsavedInput = false

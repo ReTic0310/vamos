@@ -67,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 起動し直した新しい Vamos が、前の Vamos の鍵が外れるのを待つ長さ。ふつうの起動では待たない
     static func lockWait(arguments: [String]) -> Duration {
-        arguments.contains(relaunchArgument) ? .seconds(30) : .zero
+        // 前の Vamos は書き切ってから終わる。多くのタブや遅いディスクでも諦めないよう、長めに待つ（待つ間は何も読まない・書かない）
+        arguments.contains(relaunchArgument) ? .seconds(120) : .zero
     }
 
     private func start(lock: InstanceLock?, directory: URL) {
@@ -187,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 起動し直した新しい Vamos に渡す印（保存場所の鍵が外れるのを待たせる）
     static let relaunchArgument = "-VamosRelaunch"
 
-    /// 書き切ってから新しく起動し直す。新しい方は起動を済ませてから、こちらが終わって鍵が外れるまで（30 秒まで）待つ。
+    /// 書き切ってから新しく起動し直す。新しい方は起動を済ませてから、こちらが終わって鍵が外れるまで（120 秒まで）待つ。
     /// こちらは新しい方の起動が済んだら終わる（鍵はプロセスが終わったときに外れ、それまで新しい方は状態を読まない）
     private func relaunch() {
         session?.saveEverything()

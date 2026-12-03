@@ -36,11 +36,20 @@ struct WebKitDelegateTests {
             "webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:",
             "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:",
             "webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:",
-            // 非公開の受け口（WKUIDelegatePrivate）：ページの window.print() と、右クリックのダウンロード
+            // 非公開の受け口（WKUIDelegatePrivate）：ページの window.print()
             "_webView:printFrame:pdfFirstPageSize:completionHandler:",
             "_webView:printFrame:",
-            "_webView:contextMenuDidCreateDownload:",
         ]).isEmpty)
+    }
+
+    /// 右クリックのダウンロードは WKNavigationDelegatePrivate の受け口。TabRuntime が移動の委譲先であることも確かめる
+    @Test func 右クリックのダウンロードは移動の委譲先に置く() {
+        #expect(missing(TabRuntime.self, ["_webView:contextMenuDidCreateDownload:"]).isEmpty)
+        let navigation = NSProtocolFromString("WKNavigationDelegatePrivate")
+        #expect(navigation != nil)
+        if let navigation {
+            #expect(protocol_getMethodDescription(navigation, NSSelectorFromString("_webView:contextMenuDidCreateDownload:"), false, true).name != nil)
+        }
     }
 
     @Test func ダウンロードとスクリプトの受け口() {

@@ -114,6 +114,17 @@ final class VamosWebView: WKWebView {
         super.keyDown(with: event)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        lastUserInput = Date()
+        super.rightMouseDown(with: event)
+    }
+
+    /// 本物の操作として時刻を残す（テスト用）
+    func noteUserInput() { lastUserInput = Date() }
+
+    /// 本物のキー・クリックからこの秒数のうちに来た入力だけを、利用者が打ち込んだものとする（UnsavedInput）
+    static let userInputWindow: TimeInterval = 3
+
     /// 入力欄に打ち込んで、まだ送っていない（UnsavedInput が立てる）。自動アンロードで外さない（9.4）
     var hasUnsavedInput = false
 
@@ -137,6 +148,10 @@ final class VamosWebView: WKWebView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // ⌘V など、keyDown を通らずにページへ届くキーも本物の操作として残す（UnsavedInput）
+        if window?.firstResponder === self || (window?.firstResponder as? NSView)?.isDescendant(of: self) == true {
+            lastUserInput = Date()
+        }
         if let menu = NSApp.mainMenu, menu.performKeyEquivalent(with: event) {
             return true
         }

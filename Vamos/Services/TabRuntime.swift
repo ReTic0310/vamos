@@ -81,6 +81,8 @@ final class TabRuntime: NSObject {
     static let maxHeldDownloads = 3
     /// ページの `window.print()` で印刷の画面を出した時刻（続けて出させない）
     private var lastPagePrint: [UUID: Date] = [:]
+    /// 本物の操作なしの window.print() を、そのページ（確定した文書）で 1 度使ったタブ。2 度目からはクリック・キーの直後に限る
+    private var unpromptedPrintUsed: Set<UUID> = []
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -581,6 +583,7 @@ final class TabRuntime: NSObject {
     func discard(_ ids: [UUID], removeSavedState: Bool) {
         // 閉じたタブの縮小画像は捨てる（アンロードだけなら、一覧で使えるよう残す）
         if removeSavedState { thumbnails.remove(ids) }
+        if removeSavedState { unpromptedPrintUsed.subtract(ids) }
         for id in ids {
             if isPrivate {
                 // 何も書かない・消すものもない
@@ -1289,6 +1292,8 @@ extension TabRuntime: WKUIDelegate {
 
     /// 続けて印刷の画面を出させない間（ページが `window.print()` を繰り返しても、画面を積み上げない）
     static let pagePrintInterval: TimeInterval = 5
+    /// 印刷の依頼を、利用者の操作によるものとみなす、クリック・キーからの秒数
+    static let pagePrintGestureWindow: TimeInterval = 10
 
     /// 表示中のタブで、そのウィンドウにシートが出ていなく、少し前に出していないときだけ、印刷の画面をシートで出す。裏のタブからは出さない
     private func pagePrintRequested(_ webView: WKWebView) {
@@ -1296,14 +1301,25 @@ extension TabRuntime: WKUIDelegate {
         let now = now()
         lastPagePrint = lastPagePrint.filter { now.timeIntervalSince($0.value) < Self.pagePrintInterval }
         guard lastPagePrint[id] == nil else { return }
+        // 本物のクリック・キーの直後でない印刷は、ページごとに 1 度だけ（閉じても出し直し続けるページを止める）
+        let recentInput = (webView as? VamosWebView)?.lastUserInput.map { now.timeIntervalSince($0) <= Self.pagePrintGestureWindow } ?? false
+        if !recentInput {
+            guard !unpromptedPrintUsed.contains(id) else { return }
+            unpromptedPrintUsed.insert(id)
+        }
         lastPagePrint[id] = now
         let operation = webView.printOperation(with: .shared)
         operation.view?.frame = webView.bounds
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 
+}
+
+extension TabRuntime {
     /// ページの右クリックの「画像をダウンロード」「リンク先のファイルをダウンロード」。利用者が選んだものなので、確認なしに
-    /// ダウンロードの一覧へ渡す（9.11）。受け手を付けないと WebKit は保存先を決められず止めてしまう。非公開の受け口（WKUIDelegatePrivate）
+    /// ダウンロードの一覧へ渡す（9.11）。受け手を付けないと WebKit は保存先を決められず止めてしまう。
+    /// 非公開の受け口で、WebKit は移動の委譲先（navigationDelegate。WKNavigationDelegatePrivate）に尋ねる。
+    /// TabRuntime は移動と画面の両方の委譲先なので届く。委譲先を分けるときは、移動の側に置くこと
     @objc(_webView:contextMenuDidCreateDownload:)
     func webView(_ webView: WKWebView, contextMenuDidCreateDownload download: WKDownload) {
         downloads.add(download, isPrivate: isPrivate)
