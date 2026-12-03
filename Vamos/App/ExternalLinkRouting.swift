@@ -12,6 +12,8 @@ final class ExternalLinkRouting {
     var now: () -> Date = Date.init
     /// プライベートのタブ（学ばない・中身を取りに行かない）
     var isPrivateTab: (UUID) -> Bool = { _ in false }
+    /// 開く直前（Cookie を待ったあと）。開く先のウィンドウを今のウィンドウにする（9.16 複数ウィンドウ）
+    var beforeOpen: () -> Void = {}
     /// Cookie を待つ上限（リンクを開くのを遅らせない）
     var cookieTimeout: Duration = .milliseconds(600)
     /// 判定全体の上限。過ぎたら、そこまでの材料で決める（決めかねていれば今の Space）
@@ -255,6 +257,7 @@ final class ExternalLinkRouting {
             judged.append(await judge(url, source: source, origin: origin))
         }
         guard let browser else { return [] }
+        beforeOpen()
         var opened: [(UUID, SpaceRouter.Decision)] = []
         for (index, judgement) in judged.enumerated() {
             let select = index == judged.count - 1

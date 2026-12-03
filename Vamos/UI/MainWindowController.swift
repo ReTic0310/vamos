@@ -1,12 +1,13 @@
 import AppKit
 import WebKit
 
-/// ただ 1 つのウィンドウ（10.1）。Arc と同じ作り：Space の色の地の上に、左のサイドバーと、角を丸めた Web 表示の板を載せる。
+/// ウィンドウ 1 枚（10.1、9.16）。サイドバーの中身はすべてのウィンドウで共通で、表示する Space・選んでいるタブ・分割・
+/// サイドバーの幅と出し方はウィンドウごと（`WindowBrowser` が、このウィンドウから見た状態を返す）。Arc と同じ作り：Space の色の地の上に、左のサイドバーと、角を丸めた Web 表示の板を載せる。
 /// タイトルバーは隠し、信号機のボタンはサイドバーの最上段に来る（サイドバーと一緒に出入りする）。
 /// メニューの動作（8.2）の多くはここで受けて、Browser か表示中の WebView へ渡す。
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let runtime: TabRuntime
     private let favicons: FaviconStore
     private let history: HistoryStore
@@ -55,11 +56,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 今の配置（変わったときだけ並べ直す）
     private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool, library: Bool)?
 
-    init(browser: Browser, runtime: TabRuntime, favicons: FaviconStore, history: HistoryStore) {
+    /// プライベートウィンドウ（9.17）
+    let isPrivate: Bool
+    /// 閉じた（AppDelegate が一覧から外す）
+    var onClose: ((MainWindowController) -> Void)?
+    /// 前に来た（AppDelegate が、最後に使ったウィンドウを覚える）
+    var onBecomeKey: ((MainWindowController) -> Void)?
+
+    var windowID: UUID { browser.windowID }
+    /// このウィンドウのタブの実行環境（ふだんのものか、プライベートのものか）
+    var runtimeID: ObjectIdentifier { ObjectIdentifier(runtime) }
+    var model: WindowBrowser { browser }
+
+    init(browser: WindowBrowser, runtime: TabRuntime, favicons: FaviconStore, history: HistoryStore, isPrivate: Bool = false) {
         self.browser = browser
         self.runtime = runtime
         self.favicons = favicons
         self.history = history
+        self.isPrivate = isPrivate
         self.sidebar = SidebarView(browser: browser, favicons: favicons)
         let window = VamosWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -74,12 +88,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.toolbarStyle = .unifiedCompact
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 640, height: 400)
-        window.center()
-        window.setFrameAutosaveName("MainWindow")
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        if isPrivate { window.title = "プライベート" }
+        // 位置と大きさはウィンドウごとに保存する（9.16）。前の版の 1 枚だけのウィンドウは、macOS が覚えていた位置を使う
+        if let text = browser.model.window(browser.windowID)?.frame, case let frame = NSRectFromString(text), frame.width >= 200, frame.height >= 200 {
+            window.setFrame(frame, display: false)
+        } else if !isPrivate, !window.setFrameUsingName("MainWindow") {
+            window.center()
+        } else if isPrivate {
+            window.center()
+        }
         super.init(window: window)
         window.delegate = self
+        window.onUserEvent = { [weak self] in self?.focusModel() }
         buildContent()
         render()
+    }
+
+    /// このウィンドウで操作する前に、Browser の今のウィンドウをこれにする
+    func focusModel() {
+        browser.focus()
+    }
+
+    /// 隣のウィンドウと重ならないよう、少しずらして出す
+    func cascade(from other: NSWindow?) {
+        guard let window, let other else { return }
+        let origin = NSPoint(x: other.frame.minX + 24, y: other.frame.maxY - 24)
+        window.setFrameTopLeftPoint(origin)
     }
 
     @available(*, unavailable)
@@ -177,24 +213,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.onCopy = { [weak self] in self?.copyURL(nil) }
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
-        runtime.downloads.onChange = { [weak self] in
-            self?.sidebar.downloadsButton.render()
-            if self?.library?.category == .downloads { self?.library?.reload() }
-        }
-        runtime.translator.onChange = { [weak self] id in
-            if id == self?.browser.selectedTabID { self?.updateTranslateButton() }
-        }
         urlBar.onTranslate = { [weak self] in self?.translatePage(nil) }
         urlBar.onResetZoom = { [weak self] in self?.actualSize(nil) }
-        runtime.onZoomChange = { [weak self] id, _ in
-            if id == self?.browser.selectedTabID { self?.updateZoomBadge() }
-        }
-        runtime.translator.onNotice = { [weak self] text in
-            self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
-        }
-        runtime.downloads.onNotice = { [weak self] text in
-            self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
-        }
         findBar.onClose = { [weak self] in self?.closeFindBar(focusPage: true) }
 
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
@@ -207,7 +227,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBarWatcher.onExit = { [weak self] in self?.scheduleURLBarHide() }
     }
 
+    // MARK: - ほかのウィンドウと共通のものからの知らせ（AppDelegate が配る）
+
+    /// ダウンロードの一覧が変わった
+    func downloadsChanged() {
+        sidebar.downloadsButton.render()
+        if library?.category == .downloads { library?.reload() }
+    }
+
+    /// 翻訳の状態が変わった
+    func translatorChanged(_ id: UUID) {
+        if id == browser.selectedTabID { updateTranslateButton() }
+    }
+
+    /// タブの拡大率が変わった
+    func zoomChanged(_ id: UUID) {
+        if id == browser.selectedTabID { updateZoomBadge() }
+    }
+
+    /// 短い知らせ（ダウンロードを始めた、など）
+    func showNotice(_ text: String) {
+        Theme.apply(palette)
+        toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
+    }
+
     // MARK: - 描画
+
+    /// このウィンドウの Space の配色。色は全体で 1 組（Theme.colors）なので、描く前にこのウィンドウの組へ入れ替える
+    private(set) var palette = SpacePalette.make(base: SpaceColor.swatches[0], dark: false)
 
     /// Browser の状態に合わせて描き直す
     func render() {
@@ -217,6 +264,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let theme = space.theme ?? SpaceTheme()
         let palette = SpacePalette.make(colors: [space.color] + theme.extra, dark: Self.isDark(theme, in: root.effectiveAppearance),
                                         intensity: theme.intensity, grain: theme.grain)
+        self.palette = palette
+        (window as? VamosWindow)?.palette = palette
         Theme.apply(palette)
         background.apply(palette)
         if let library {
@@ -230,15 +279,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         applyLayout(animated: layoutKey != nil)
         sidebar.render()
         urlBar.render()
-        urlBar.show(browser.selectedTab?.url)
-        updateTranslateButton()
-        updateZoomBadge()
-        // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）。分割の片方なら 2 つを並べる（9.13）
-        if let split = browser.displayedSplit, let left = runtime.view(for: split.leftTabID), let right = runtime.view(for: split.rightTabID) {
+        // 選んでいたタブがほかのウィンドウで閉じられて空になったら、サイドバーを出す（Arc と同じ。【実測 2026-12-03】）
+        let selected = browser.selectedTabID
+        if selected == nil, let previous = lastSelectedTabID, browser.state.tab(previous) == nil, !browser.state.settings.sidebarPinned {
+            showFloatingSidebar()
+        }
+        lastSelectedTabID = selected
+        // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）。分割の片方なら 2 つを並べる（9.13）。
+        // 同じタブを選んでいるウィンドウがほかにもあるとき、本物の Web 表示を載せるかは TabDisplay が決め、載せない側は写しを出す（9.16）
+        let wanted = browser.displayedSplit.map { [$0.leftTabID, $0.rightTabID] } ?? selected.map { [$0] } ?? []
+        var contents: [UUID: NSView] = [:]
+        for id in wanted {
+            if browser.shows(id), let view = runtime.view(for: id) {
+                snapshots[id] = nil
+                contents[id] = view
+            } else {
+                contents[id] = snapshotView(for: id, palette: palette)
+            }
+        }
+        snapshots = snapshots.filter { wanted.contains($0.key) }
+        if let split = browser.displayedSplit, let left = contents[split.leftTabID], let right = contents[split.rightTabID] {
             webContainer.show(splitView(left: left, right: right, split: split))
         } else {
-            webContainer.show(browser.selectedTabID.flatMap(runtime.view(for:)))
+            webContainer.show(selected.flatMap { contents[$0] })
         }
+        // 写しのあいだは、URL バーを写したときのまま止める
+        urlBar.show(selected.flatMap { snapshots[$0]?.url } ?? browser.selectedTab?.url)
+        updateTranslateButton()
+        updateZoomBadge()
         findBar.render()
         if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
@@ -282,7 +350,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         alignToast()
     }
 
-    private func splitView(left: TabView, right: TabView, split: Split) -> SplitContentView {
+    // MARK: - ほかのウィンドウが本物を持つタブの写し（9.16）
+
+    /// タブ → 写し。本物がこのウィンドウへ戻ったら捨てる
+    private var snapshots: [UUID: TabSnapshotView] = [:]
+    /// 前の描画で選んでいたタブ
+    private var lastSelectedTabID: UUID?
+
+    private func snapshotView(for id: UUID, palette: SpacePalette) -> TabSnapshotView {
+        let view: TabSnapshotView
+        if let existing = snapshots[id] {
+            view = existing
+        } else {
+            let webView = runtime.webView(for: id)
+            view = TabSnapshotView(tabID: id, url: webView?.url ?? browser.state.tab(id)?.url)
+            view.onActivate = { [weak self] in
+                guard let self else { return }
+                self.browser.claim(id)
+                if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
+            }
+            if let webView { view.capture(from: webView) }
+            snapshots[id] = view
+        }
+        view.render(color: NSColor(hex: palette.solid) ?? .windowBackgroundColor)
+        return view
+    }
+
+    /// 写しを出しているタブ（テスト用）
+    var snapshotTabIDs: Set<UUID> { Set(snapshots.keys) }
+
+    private func splitView(left: NSView, right: NSView, split: Split) -> SplitContentView {
         let view: SplitContentView
         if let existing = splitContent {
             existing.setViews(left: left, right: right)
@@ -302,8 +399,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         return view
     }
 
+    /// 表示中のタブの Web 表示（このウィンドウに載せているときだけ）
     private var currentWebView: VamosWebView? {
-        browser.selectedTabID.flatMap(runtime.webView(for:))
+        guard let id = browser.selectedTabID, let webView = runtime.webView(for: id), webView.window === window else { return nil }
+        return webView
     }
 
     // MARK: - 配置：サイドバーの固定と非固定（9.1）、URL バーの出し方（10.2）
@@ -880,18 +979,82 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - NSWindowDelegate
 
-    /// 赤いボタンはウィンドウを隠すだけで、アプリは終了しない（10.1）
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
-        return false
+    /// 閉じてもアプリは終了しない（10.1）。タブはすべてのウィンドウで共通なので、閉じない（9.16）
+    func windowWillClose(_ notification: Notification) {
+        recordFrame()
+        commandBar?.close()
+        library?.close()
+        spaceCard?.close()
+        cancelSidebarHide()
+        hideTask?.cancel()
+        urlBarHideTask?.cancel()
+        onClose?(self)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        browser.focus()
+        Theme.apply(palette)
+        onBecomeKey?(self)
+    }
+
+    func windowDidMove(_ notification: Notification) { recordFrame() }
+    func windowDidEndLiveResize(_ notification: Notification) { recordFrame() }
+
+    /// 位置と大きさを保存する（全画面のあいだは保存しない）
+    func recordFrame() {
+        guard let window, !window.styleMask.contains(.fullScreen), !isPrivate else { return }
+        browser.model.setWindowFrame(windowID, NSStringFromRect(window.frame))
     }
 }
 
 /// メインのウィンドウ。メニューで受けられないショートカット（JIS 配列の ⌃⇧= など）を先に見る
 @MainActor
 final class VamosWindow: NSWindow {
+    /// このウィンドウの Space の配色。描く前と、イベントを渡す前に Theme へ入れる（ウィンドウごとに Space が違う。9.16）
+    var palette: SpacePalette? {
+        didSet {
+            guard let palette, palette != oldValue else { return }
+            themeColors = ThemeColors(palette)
+        }
+    }
+    /// このウィンドウの部品が使う色（`NSView.themeColors`）
+    private(set) var themeColors: ThemeColors?
+    /// クリックやキーを渡す前（このウィンドウを Browser の今のウィンドウにする）
+    var onUserEvent: (() -> Void)?
+
+    private func applyPalette() {
+        if let palette { Theme.apply(palette) }
+    }
+
+    override func displayIfNeeded() {
+        applyPalette()
+        super.displayIfNeeded()
+    }
+
+    override func display() {
+        applyPalette()
+        super.display()
+    }
+
+    override func layoutIfNeeded() {
+        applyPalette()
+        super.layoutIfNeeded()
+    }
+
+    override func updateConstraintsIfNeeded() {
+        applyPalette()
+        super.updateConstraintsIfNeeded()
+    }
+
     /// ポインタが動くたびに、重なりの下のページを反応させないようにする（VamosWebView.updateCoverage）
     override func sendEvent(_ event: NSEvent) {
+        applyPalette()
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown:
+            onUserEvent?()
+        default:
+            break
+        }
         switch event.type {
         case .mouseMoved, .mouseEntered, .mouseExited, .leftMouseUp, .scrollWheel:
             VamosWebView.updateCoverage(in: self, event: event)

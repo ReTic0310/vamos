@@ -303,4 +303,38 @@ final class PasswordServiceTests {
         #expect(await wait { decisions.count == 3 })
         #expect(decisions.last == PasswordSaveDecision.none)
     }
+    /// プライベートウィンドウ（9.17）：送信しても保存を尋ねない。同じ受け口をふだんに戻すと尋ねる（知らせ自体は届いている）
+    @Test func プライベートでは保存を尋ねない() async throws {
+        let profile = UUID()
+        let store = PasswordStore(file: nil, service: service)
+        let passwords = PasswordService(store: store)
+        passwords.isPrivate = true
+        passwords.context = { _ in PasswordService.PageContext(tabID: nil, profileID: profile, displayed: true) }
+        var decisions: [PasswordSaveDecision] = []
+        passwords.onDecision = { decisions.append($0) }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addScriptMessageHandler(passwords, contentWorld: PasswordScript.world, name: PasswordScript.handlerName)
+        configuration.userContentController.addUserScript(PasswordScript.userScript)
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let waiter = LoadWaiter()
+        webView.navigationDelegate = waiter
+        webView.loadHTMLString(PasswordScriptTests.loginHTML, baseURL: URL(string: "https://example.com/login"))
+        try await waiter.wait()
+        func submit(_ password: String) async throws {
+            _ = try await webView.callAsyncJavaScript("""
+                document.getElementById('user').value = 'tao';
+                document.getElementById('pw').value = pw;
+                document.getElementById('pw').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                """, arguments: ["pw": password], contentWorld: .page)
+        }
+        try await submit("private")
+        // 届いた知らせを捌き終えるまでの間に、尋ねが出ないこと
+        #expect(await !wait(.seconds(1)) { !decisions.isEmpty })
+        passwords.isPrivate = false
+        try await submit("normal")
+        #expect(await wait { decisions.count >= 1 })
+        #expect(decisions == [.save])
+        #expect(store.entries.isEmpty)
+    }
 }

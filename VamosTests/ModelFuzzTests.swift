@@ -73,6 +73,11 @@ enum FuzzOp: CustomStringConvertible {
     case deepFolders(Int)
     /// 数でない値（NaN・無限大）の配色と分割
     case oddNumbers(Double)
+    /// ウィンドウ（9.16）：開く、閉じる（最後の 1 つも）、前に出す、写しを押して本物を移す
+    case openWindow
+    case closeWindow(Int)
+    case focusWindow(Int)
+    case claim(Int)
 
     var description: String {
         switch self {
@@ -85,7 +90,7 @@ enum FuzzOp: CustomStringConvertible {
 
     static func random(_ rng: inout SeededRandom) -> FuzzOp {
         func n() -> Int { Int.random(in: 0..<64, using: &rng) }
-        switch Int.random(in: 0..<100, using: &rng) {
+        switch Int.random(in: 0..<112, using: &rng) {
         case 0..<14: return .open(select: Bool.random(using: &rng), opener: Bool.random(using: &rng) ? n() : nil, url: n())
         case 14..<20: return .select(n())
         case 20..<26: return .close(n())
@@ -121,6 +126,10 @@ enum FuzzOp: CustomStringConvertible {
         case 95..<96: return .returnToSaved(n())
         case 96..<97: return .deepFolders(Int.random(in: 1...60, using: &rng))
         case 97..<98: return .oddNumbers([Double.nan, .infinity, -.infinity, 1e308, -0.0].randomElement(using: &rng)!)
+        case 100..<104: return .openWindow
+        case 104..<106: return .closeWindow(n())
+        case 106..<110: return .focusWindow(n())
+        case 110..<112: return .claim(n())
         default: return .relaunch
         }
     }
@@ -326,6 +335,16 @@ final class FuzzRunner {
             browser.updateSpace(browser.activeSpace.id, theme: SpaceTheme(mode: .dark, extra: [], grain: x, intensity: x))
             browser.setSplitRatio(x)
             browser.setSidebarWidth(x)
+        case .openWindow:
+            if state.windows.count < 4 { browser.openWindow() }
+        case .closeWindow(let n):
+            if let window = pick(state.windows, n) { browser.closeWindow(window.id) }
+            // 1 つもなくなったら、Dock から開き直す
+            if state.windows.isEmpty, n % 2 == 0 { browser.openWindow() }
+        case .focusWindow(let n):
+            if let window = pick(state.windows, n) { browser.focusWindow(window.id) }
+        case .claim(let n):
+            if let window = pick(state.windows, n), let tab = browser.wantedTabs(in: window.id).first { browser.claim(tab, in: window.id) }
         case .relaunch:
             // 保存して読み直す（異常終了のあとの起動と同じ）
             let data = try! StateCoding.encoder().encode(state)
@@ -350,6 +369,17 @@ final class FuzzRunner {
         var problems: [String] = []
         let after = state
         if after != after.repaired() { problems.append("修復で変わる（行き先のない参照、深すぎるフォルダ、数でない値）") }
+        // ウィンドウ（9.16）
+        if let focused = after.focusedWindowID, !after.windows.contains(where: { $0.id == focused }) { problems.append("今のウィンドウが一覧にない") }
+        if Set(after.windows.map(\.id)).count != after.windows.count { problems.append("同じウィンドウが 2 つある") }
+        for window in after.syncedWindows where window != window.normalized(in: after) { problems.append("ウィンドウの見え方が共通の状態と合わない") }
+        // 選ばれているタブには、本物の Web 表示を持つウィンドウがちょうど 1 つある（描くたびに問う順で確かめる）
+        let wanting = Dictionary(grouping: after.windows.flatMap { w in browser.wantedTabs(in: w.id).map { ($0, w.id) } }, by: \.0)
+        for (tab, pairs) in wanting {
+            let holders = pairs.filter { browser.shows(tab, in: $0.1) }.count
+            if holders != 1 { problems.append("本物を持つウィンドウが \(holders) 個") }
+            if pairs.filter({ browser.shows(tab, in: $0.1) }).count != 1 { problems.append("もう一度問うと本物を持つウィンドウが変わる") }
+        }
         if after.spaces.contains(where: { $0.pinned.folderDepth > Folder.maxDepth }) { problems.append("フォルダが深すぎる") }
 
         let tabs = after.fuzzAllTabs.map(\.id)

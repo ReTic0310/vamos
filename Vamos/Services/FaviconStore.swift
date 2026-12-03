@@ -11,6 +11,8 @@ final class FaviconStore {
     private static let pixelSize = 64
 
     private let directory: URL
+    /// ディスクに書くか。プライベートウィンドウ（9.17）ではメモリにだけ置く（ふだんのアイコンは読むだけ）
+    let persistent: Bool
     /// 読んだアイコン（1 つ 16KB ほど）。履歴の一覧などで多くのサイトを出しても、増え続けないよう上限を置く
     private let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -27,9 +29,10 @@ final class FaviconStore {
     /// 新しいアイコンが届いた（UI を描き直す）
     var onUpdate: (() -> Void)?
 
-    init(directory: URL) {
+    init(directory: URL, persistent: Bool = true) {
         self.directory = directory.appending(path: "icons", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        self.persistent = persistent
+        if persistent { try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true) }
         // どのプロファイルのデータストアも使わず、Cookie を送らない・受け取らない
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
@@ -56,7 +59,8 @@ final class FaviconStore {
         guard let url = webView.url, let scheme = url.scheme, scheme == "https" || scheme == "http",
               let host = url.host(percentEncoded: true)?.lowercased(), !inFlight.contains(host) else { return }
         let file = fileURL(host)
-        if let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
+        if !persistent, cache.object(forKey: host as NSString) != nil { return }
+        if persistent, let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(date) < Self.maxAge { return }
         inFlight.insert(host)
         Task {
@@ -75,6 +79,7 @@ final class FaviconStore {
     /// まだ開いていないページ（取り込んだピン留めやお気に入り）のアイコンを、`/favicon.ico` から先に取っておく。
     /// 仮のものなので古い日付で置き、ページを開いたときに `link[rel~="icon"]` から取り直させる
     func prefetch(_ urls: [URL]) {
+        guard persistent else { return }
         var hosts: [String: URL] = [:]
         for url in urls {
             guard let scheme = url.scheme, scheme == "https" || scheme == "http",
@@ -124,12 +129,14 @@ final class FaviconStore {
         NSGraphicsContext.current?.imageInterpolation = .high
         image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
         NSGraphicsContext.restoreGraphicsState()
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
-        do {
-            try png.write(to: fileURL(host), options: .atomic)
-        } catch {
-            logger.error("ファビコンを保存できない：\(String(describing: error), privacy: .public)")
-            return
+        if persistent {
+            guard let png = rep.representation(using: .png, properties: [:]) else { return }
+            do {
+                try png.write(to: fileURL(host), options: .atomic)
+            } catch {
+                logger.error("ファビコンを保存できない：\(String(describing: error), privacy: .public)")
+                return
+            }
         }
         let small = NSImage(size: NSSize(width: 32, height: 32))
         small.addRepresentation(rep)

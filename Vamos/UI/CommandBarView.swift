@@ -10,7 +10,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         case currentTab(UUID)
     }
 
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let favicons: FaviconStore
     private let mode: Mode
     private let suggester = SearchSuggestions()
@@ -53,7 +53,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private static let inputHeight: CGFloat = 58
     private static let rowHeight: CGFloat = 44
 
-    init(browser: Browser, favicons: FaviconStore, history: [HistoryEntry] = [], mode: Mode) {
+    init(browser: WindowBrowser, favicons: FaviconStore, history: [HistoryEntry] = [], mode: Mode) {
         self.browser = browser
         self.favicons = favicons
         self.history = history
@@ -260,7 +260,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         list.edgeInsets.bottom = rows.isEmpty ? 0 : 8
         list.edgeInsets.top = rows.isEmpty ? 0 : 6
         line.isHidden = rows.isEmpty
-        let colors = Theme.colors
+        let colors = themeColors
         if appearance?.name != colors.appearance.name { appearance = colors.appearance }
         glass.layer?.backgroundColor = colors.surface.cgColor
         let dark = Theme.isDark(colors.appearance)
@@ -275,7 +275,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         }
         badge.isHidden = site == nil
         badge.stringValue = site.map { " \($0.name) " } ?? ""
-        badge.layer?.backgroundColor = Theme.colors.accent.withAlphaComponent(0.18).cgColor
+        badge.layer?.backgroundColor = themeColors.accent.withAlphaComponent(0.18).cgColor
         badge.textColor = .labelColor
         engineLabel.isHidden = site != nil
         panel.layoutSubtreeIfNeeded()

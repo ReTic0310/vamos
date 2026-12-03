@@ -27,7 +27,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let favicons: FaviconStore
     private let outline = Outline()
     private var roots: [Row] = []
@@ -47,7 +47,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
 
     private static let headerID = UUID(), dividerID = UUID(), newTabID = UUID()
 
-    init(browser: Browser, favicons: FaviconStore) {
+    init(browser: WindowBrowser, favicons: FaviconStore) {
         self.browser = browser
         self.favicons = favicons
         super.init(frame: .zero)
@@ -248,7 +248,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         window?.makeFirstResponder(cell.title)
         // 編集中も行の見た目のまま（黒い欄を出さない）。選択の色と挿入点は Space の色に合わせる
         if let editor = cell.title.currentEditor() as? NSTextView {
-            let colors = Theme.colors
+            let colors = themeColors
             editor.drawsBackground = false
             editor.backgroundColor = .clear
             editor.insertionPointColor = colors.fg
@@ -455,7 +455,7 @@ private final class RowView: NSTableRowView {
 
     /// 選んでいる行は白く浮かせる（Arc と同じ）
     override func drawSelection(in dirtyRect: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         let shadow = NSShadow()
         shadow.shadowColor = colors.activeShadow
         shadow.shadowOffset = NSSize(width: 0, height: -1)
@@ -470,7 +470,7 @@ private final class RowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         // 区切り線の行は塗らない（押せる行に見せない）
         guard (hovered || isDropTarget), !isSelected, view(atColumn: 0) is Cell else { return }
-        Theme.colors.hover.setFill()
+        themeColors.hover.setFill()
         shape.fill()
     }
 
@@ -514,7 +514,7 @@ private final class Divider: HoverView, NSTextFieldDelegate {
         case .emoji(let value)?:
             title.append(NSAttributedString(string: value + " "))
         case .symbol(let symbol)?:
-            if let image = Theme.symbol(symbol, size: 10, weight: .semibold)?.tinted(Theme.colors.fg3) {
+            if let image = Theme.symbol(symbol, size: 10, weight: .semibold)?.tinted(themeColors.fg3) {
                 let attachment = NSTextAttachment()
                 attachment.image = image
                 attachment.bounds = NSRect(x: 0, y: -1, width: image.size.width, height: image.size.height)
@@ -525,11 +525,11 @@ private final class Divider: HoverView, NSTextFieldDelegate {
             break
         }
         title.append(NSAttributedString(string: text))
-        title.addAttributes([.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.colors.fg3], range: NSRange(location: 0, length: title.length))
+        title.addAttributes([.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: themeColors.fg3], range: NSRange(location: 0, length: title.length))
         plainName = text
         name.attributedStringValue = title
         name.sizeToFit()
-        name.textColor = Theme.colors.fg3
+        name.textColor = themeColors.fg3
         self.canClear = canClear
         clear.onClick = onClear
         hoverChanged()
@@ -545,13 +545,13 @@ private final class Divider: HoverView, NSTextFieldDelegate {
         onCommit = commit
         isEditing = true
         name.stringValue = plainName
-        name.textColor = Theme.colors.fg
+        name.textColor = themeColors.fg
         name.isEditable = true
         name.delegate = self
         needsLayout = true
         window?.makeFirstResponder(name)
         if let editor = name.currentEditor() as? NSTextView {
-            let colors = Theme.colors
+            let colors = themeColors
             editor.drawsBackground = false
             editor.insertionPointColor = colors.fg
             editor.selectedTextAttributes = [.backgroundColor: colors.fg.withAlphaComponent(0.2), .foregroundColor: colors.fg]
@@ -568,7 +568,7 @@ private final class Divider: HoverView, NSTextFieldDelegate {
         isEditing = false
         name.isEditable = false
         let text = name.stringValue.trimmingCharacters(in: .whitespaces)
-        name.textColor = Theme.colors.fg3
+        name.textColor = themeColors.fg3
         if !text.isEmpty, text != plainName { onCommit?(text) } else { name.stringValue = plainName }
         onCommit = nil
         needsLayout = true
@@ -613,7 +613,7 @@ private final class Divider: HoverView, NSTextFieldDelegate {
         let start = name.stringValue.isEmpty ? left : name.frame.maxX + 8
         let end = clear.isHidden ? bounds.width - right : clear.frame.minX - 6
         guard end > start else { return }
-        Theme.colors.divider.setFill()
+        themeColors.divider.setFill()
         NSRect(x: start, y: bounds.midY - 0.5, width: end - start, height: 1).fill()
     }
 }
@@ -657,7 +657,7 @@ private final class ClearButton: HoverView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         label.textColor = isHovered ? colors.fg : colors.fg2
         if isHovered {
             colors.hover.setFill()
@@ -756,7 +756,7 @@ private final class Cell: NSTableCellView {
 
     func configure(_ row: SidebarOutline.Row, image: NSImage?) {
         self.row = row
-        let colors = Theme.colors
+        let colors = themeColors
         icon.image = image
         icon.contentTintColor = colors.fg2
         title.stringValue = row.title

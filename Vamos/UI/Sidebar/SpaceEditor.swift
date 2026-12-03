@@ -7,14 +7,14 @@ import AppKit
 @MainActor
 final class SpaceThemeOverlay: NSView {
     let spaceID: UUID
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let card: SpaceThemeCard
     /// カードの左端（ルートの座標）。サイドバーの右端に合わせる
     var anchorX: () -> CGFloat = { 0 }
     var onClose: (() -> Void)?
     private static let size = NSSize(width: 356, height: 512)
 
-    init(browser: Browser, spaceID: UUID) {
+    init(browser: WindowBrowser, spaceID: UUID) {
         self.browser = browser
         self.spaceID = spaceID
         card = SpaceThemeCard(browser: browser, spaceID: spaceID)
@@ -61,7 +61,7 @@ final class SpaceThemeOverlay: NSView {
 
 @MainActor
 private final class SpaceThemeCard: NSView {
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let spaceID: UUID
     private let canvas = ThemeCanvas()
     private let swatches = SwatchRow()
@@ -71,7 +71,7 @@ private final class SpaceThemeCard: NSView {
     private var colors: [String]
     private var theme: SpaceTheme
 
-    init(browser: Browser, spaceID: UUID) {
+    init(browser: WindowBrowser, spaceID: UUID) {
         self.browser = browser
         self.spaceID = spaceID
         let space = browser.state.space(spaceID)

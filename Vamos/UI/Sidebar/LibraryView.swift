@@ -46,7 +46,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         case item(Item)
     }
 
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let favicons: FaviconStore
     private let history: HistoryStore
     private let downloads: DownloadManager
@@ -68,7 +68,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     /// 履歴は多いので、出すのは新しい順にこの数まで（検索すると、その中から）
     private static let historyLimit = 400
 
-    init(browser: Browser, favicons: FaviconStore, history: HistoryStore, downloads: DownloadManager, category: Category) {
+    init(browser: WindowBrowser, favicons: FaviconStore, history: HistoryStore, downloads: DownloadManager, category: Category) {
         self.browser = browser
         self.favicons = favicons
         self.history = history
@@ -175,7 +175,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
 
     /// 地の色と文字の色を今の Space に合わせる
     func render() {
-        let colors = Theme.colors
+        let colors = themeColors
         appearance = colors.appearance
         searchBox.layer?.backgroundColor = colors.field.cgColor
         searchIcon.contentTintColor = colors.fg2
@@ -343,7 +343,7 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         case .section(let title):
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 11.5, weight: .semibold)
-            label.textColor = Theme.colors.fg2
+            label.textColor = themeColors.fg2
             let view = NSView()
             label.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(label)
@@ -394,7 +394,7 @@ private final class CategoryButton: HoverView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         if isSelected || isHovered {
             (isSelected ? colors.tile.blended(withFraction: 0.4, of: colors.hover) ?? colors.tile : colors.hover).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: Theme.tileRadius, yRadius: Theme.tileRadius).fill()
@@ -482,7 +482,7 @@ private final class LibraryRow: HoverView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isHovered else { return }
-        Theme.colors.hover.setFill()
+        themeColors.hover.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.rowRadius, yRadius: Theme.rowRadius).fill()
     }
 

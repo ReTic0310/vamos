@@ -4,7 +4,7 @@ import AppKit
 /// 右端の「＋」で Space を作る。項目をドラッグして印に落とすと、その Space へ移る
 @MainActor
 final class SpaceSwitcher: NSView {
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let stack = NSStackView()
     /// 印が多くて収まらないときは横にスクロールする（はみ出した側の端は薄くする）
     private let scroll = WheelScrollView()
@@ -23,7 +23,7 @@ final class SpaceSwitcher: NSView {
     /// 右クリックで出す、その Space のメニュー（区切り線の右クリックと同じ。Arc と同じ）
     var menuProvider: ((UUID) -> NSMenu?)?
 
-    init(browser: Browser) {
+    init(browser: WindowBrowser) {
         self.browser = browser
         super.init(frame: .zero)
         stack.orientation = .horizontal
@@ -177,7 +177,7 @@ final class SpaceSwitcher: NSView {
         override func accessibilityPerformPress() -> Bool { switcher?.clicked(self); return true }
 
         override func draw(_ dirtyRect: NSRect) {
-            let colors = Theme.colors
+            let colors = themeColors
             if isHovered || isDropTarget {
                 (isDropTarget ? colors.press : colors.hover).setFill()
                 NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()

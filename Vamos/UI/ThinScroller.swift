@@ -19,7 +19,7 @@ final class ThinScroller: NSScroller {
         guard knob.height > 0 else { return }
         let width: CGFloat = isHovered ? 6 : 4
         let path = NSRect(x: knob.maxX - width - 2, y: knob.minY + 2, width: width, height: max(0, knob.height - 4))
-        Theme.colors.fg.withAlphaComponent(isHovered ? 0.42 : 0.26).setFill()
+        themeColors.fg.withAlphaComponent(isHovered ? 0.42 : 0.26).setFill()
         NSBezierPath(roundedRect: path, xRadius: width / 2, yRadius: width / 2).fill()
     }
 

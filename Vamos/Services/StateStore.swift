@@ -260,7 +260,35 @@ enum StateMigration {
 
     /// 版 N の JSON を版 N+1 にする関数。キーは N
     typealias Step = @Sendable ([String: Any]) -> [String: Any]
-    static let steps: [Int: Step] = [:]
+    static let steps: [Int: Step] = [1: addWindows]
+
+    /// 1 → 2：ウィンドウごとの見え方（9.16）。それまでの 1 枚のウィンドウを、今の値（表示中の Space、Space ごとの選択と分割、
+    /// サイドバーと URL バー）から作る。形の崩れた値は飛ばす（読んだあと repaired() で直す）
+    static let addWindows: Step = { json in
+        var json = json
+        let id = UUID().uuidString
+        let settings = json["settings"] as? [String: Any] ?? [:]
+        let defaults = Settings.default
+        let spaces = (json["spaces"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let views: [[String: Any]] = spaces.compactMap { space in
+            guard let spaceID = space["id"] as? String else { return nil }
+            var view: [String: Any] = ["spaceID": spaceID]
+            if let selected = space["selectedTabID"] as? String { view["selectedTabID"] = selected }
+            if let split = space["split"] as? [String: Any] { view["split"] = split }
+            return view.count > 1 ? view : nil
+        }
+        let window: [String: Any] = [
+            "id": id,
+            "activeSpaceID": json["activeSpaceID"] as? String ?? (spaces.first?["id"] as? String) ?? UUID().uuidString,
+            "spaces": views,
+            "sidebarWidth": (settings["sidebarWidth"] as? Double) ?? defaults.sidebarWidth,
+            "sidebarPinned": (settings["sidebarPinned"] as? Bool) ?? defaults.sidebarPinned,
+            "urlBar": (settings["urlBar"] as? String).flatMap(URLBarMode.init(rawValue:))?.rawValue ?? defaults.urlBar.rawValue,
+        ]
+        json["windows"] = [window]
+        json["focusedWindowID"] = id
+        return json
+    }
 
     /// - Parameter willMigrate: 移行が要るときに、元の版を渡して呼ぶ
     static func decode(_ data: Data, current: Int = BrowserState.currentFormatVersion, steps: [Int: Step] = steps, willMigrate: (Int) -> Void) throws -> BrowserState {

@@ -64,6 +64,8 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     /// 保存を尋ねるかの判定（テスト用）
     var onDecision: ((PasswordSaveDecision) -> Void)?
     var now: () -> Date = Date.init
+    /// プライベートウィンドウ（9.17）：保存を尋ねず、入力しても「最後に使った日時」を書かない（何もディスクに残さない）
+    var isPrivate = false
 
     struct PageContext {
         var tabID: UUID?
@@ -136,7 +138,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             return nil
         case "username":
             let username = Self.text(body["username"])
-            if let origin = Self.origin(of: frame), !username.isEmpty {
+            if !isPrivate, let origin = Self.origin(of: frame), !username.isEmpty {
                 recentUsername[ObjectIdentifier(webView)] = (origin.site(), username, now())
             }
             return nil
@@ -248,7 +250,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             "password": field.hasPassword ? password : "",
         ]
         let done = (try? await webView.callAsyncJavaScript(PasswordScript.fill, arguments: arguments, in: field.frame, contentWorld: PasswordScript.world)) as? Bool == true
-        if done { store.markUsed(entry.id, at: now()) }
+        if done, !isPrivate { store.markUsed(entry.id, at: now()) }
         return done
     }
 
@@ -297,7 +299,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     // MARK: - 保存
 
     private func submitted(username: String, password: String, frame: WKFrameInfo, webView: WKWebView) async {
-        guard let origin = Self.origin(of: frame), let context = context?(webView), !password.isEmpty else { return }
+        guard !isPrivate, let origin = Self.origin(of: frame), let context = context?(webView), !password.isEmpty else { return }
         var username = username
         if username.isEmpty, let recent = recentUsername[ObjectIdentifier(webView)], recent.site == origin.site(),
            now().timeIntervalSince(recent.at) < 600 {

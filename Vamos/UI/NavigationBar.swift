@@ -183,7 +183,7 @@ final class WindowControls: NSView {
         let active = window?.isKeyWindow ?? true
         let colors: [NSColor] = active
             ? [NSColor(hex: "#ff5f57")!, NSColor(hex: "#febc2e")!, NSColor(hex: "#28c840")!]
-            : Array(repeating: Theme.colors.fg.withAlphaComponent(0.22), count: 3)
+            : Array(repeating: themeColors.fg.withAlphaComponent(0.22), count: 3)
         for (i, color) in colors.enumerated() {
             (pressed == i ? color.blended(withFraction: 0.25, of: .black) ?? color : color).setFill()
             NSBezierPath(ovalIn: rect(i)).fill()
@@ -340,7 +340,7 @@ final class URLBar: NSView {
     }
 
     func render() {
-        let colors = Theme.colors
+        let colors = themeColors
         appearance = colors.appearance
         switch mode {
         case .hover:
@@ -447,7 +447,7 @@ private final class URLLabel: HoverView {
 
     override func draw(_ dirtyRect: NSRect) {
         if isHovered {
-            Theme.colors.hover.setFill()
+            themeColors.hover.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
         }
         let text = text

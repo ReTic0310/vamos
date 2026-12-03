@@ -29,7 +29,7 @@ final class DownloadsButton: HoverView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         if isHovered {
             colors.hover.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()

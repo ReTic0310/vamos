@@ -11,7 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runtime: TabRuntime?
     private var favicons: FaviconStore?
     private var history: HistoryStore?
-    private var windowController: MainWindowController?
+    /// 開いているウィンドウ（9.16、9.17）
+    private(set) var windows: WindowManager?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
     /// 外部リンクの振り分けの中身（oEmbed・カレンダー）を取りに行くもの
@@ -68,17 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let store = session.store, browser = session.browser, runtime = session.runtime, history = session.history
         let favicons = FaviconStore(directory: store.directory)
-        let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons, history: history)
-        runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
-        runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
-        runtime.onNavigationStateChange = { [weak windowController] in windowController?.navigationStateChanged($0) }
-        runtime.onAudioChange = { [weak windowController] _ in windowController?.render() }
-        // 通知を押したら、窓を前に出してそのタブを表示する（9.8）
-        runtime.notifications.onActivateTab = { [weak browser, weak windowController] id in
-            NSApp.activate()
-            windowController?.showWindow(nil)
-            browser?.selectTab(id)
-        }
+        let windows = WindowManager(session: session, favicons: favicons)
+        windows.onChanged = { [weak self] in self?.settings?.model.refresh() }
         // 外部リンクの振り分け（9.15）：動画の題名・チャンネルと会議の予定を手がかりにし、決めかねたら Apple Intelligence に聞く。何も知らせない
         let router = session.routing.router
         let fetcher = RoutingContentFetcher(calendarEnabled: { [weak router] in router?.calendarEnabled ?? false })
@@ -87,11 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if AppleIntelligenceAdvisor.isAvailable { session.routing.advisor = AppleIntelligenceAdvisor() }
         // パスワードの候補の「パスワードを管理…」（9.7）
         runtime.passwords.onManage = { [weak self] in self?.showPasswords(nil) }
-        favicons.onUpdate = { [weak windowController] in windowController?.render() }
-        session.onChanged = { [weak self, weak windowController] in
-            windowController?.render()
-            self?.settings?.model.refresh()
-        }
         // 広告ブロック（F-18）：一式が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない。
         // リストの取り直しは起動の少しあとに裏で始め、1 日に 1 回まで（9.10）
         Task {
@@ -107,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.runtime = runtime
         self.favicons = favicons
         self.history = history
-        self.windowController = windowController
+        self.windows = windows
         // ピン留めとお気に入りで、まだアイコンのないものを先に取っておく
         prefetchIcons()
         // 自動アーカイブの判定は、起動時と 10 分ごと（9.5）
@@ -117,10 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(600), tolerance: .seconds(60))
             }
         }
-        windowController.showWindow(nil)
+        // 前回のウィンドウを、それぞれの Space・選択・位置で戻す（9.16）
+        windows.restoreWindows()
         NSApp.activate()
         // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）
-        if !browser.state.settings.welcomed, !StateStore.isUITest { windowController.showWelcome() }
+        if !browser.state.settings.welcomed, !StateStore.isUITest { windows.frontNormalController?.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）
         if !pendingURLs.isEmpty {
             openExternal(pendingURLs, source: pendingSource)
@@ -128,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pendingSource = nil
         }
 
-        if let notice = session.notice, let window = windowController.window {
+        if let notice = session.notice, let window = windows.frontNormalController?.window {
             let alert = NSAlert()
             alert.messageText = notice
             alert.beginSheetModal(for: window)
@@ -155,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard response == .alertFirstButtonReturn else { return }
             self?.relaunch()
         }
-        if let window = windowController?.window, window.isVisible {
+        if let window = windows?.frontController?.window, window.isVisible {
             alert.beginSheetModal(for: window, completionHandler: handle)
         } else {
             handle(alert.runModal())
@@ -179,12 +167,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// スリープ前に同期で書き切る（13 章）
     func observeSleep(center: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.session?.saveEverything() }
+            MainActor.assumeIsolated {
+                self?.windows?.recordFrames()
+                self?.session?.saveEverything()
+            }
         }
     }
 
     /// 終了時に同期で書き切る（13 章）
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 終わる途中でウィンドウが閉じても、一覧から外さない（次の起動で戻す）
+        windows?.recordFrames()
+        windows?.isTerminating = true
         session?.saveEverything()
         return .terminateNow
     }
@@ -203,7 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showPasswords(_ sender: Any?) {
         showSettings(sender)
         guard let model = settings?.model else { return }
-        if let id = browser?.selectedTabID, let profileID = browser?.state.profileID(ofTab: id) { model.selectedProfileID = profileID }
+        if let id = windows?.frontNormalController?.model.selectedTabID, let profileID = browser?.state.profileID(ofTab: id) {
+            model.selectedProfileID = profileID
+        }
         model.tab = .passwords
     }
 
@@ -211,9 +207,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 読んだファイルは控えとしてデータの置き場へ写す
     /// 「はじめの案内を表示」（メニューと設定から）
     @objc func showWelcome(_ sender: Any?) {
-        windowController?.showWindow(nil)
+        guard let controller = windows?.frontNormalController ?? windows?.newWindow() else { return }
+        controller.showWindow(nil)
         NSApp.activate()
-        windowController?.showWelcome()
+        controller.showWelcome()
+    }
+
+    /// ⌘N（9.16）
+    @objc func newWindow(_ sender: Any?) {
+        windows?.newWindow()
+        NSApp.activate()
+    }
+
+    /// ⌘⇧N（9.17）
+    @objc func newPrivateWindow(_ sender: Any?) {
+        windows?.newPrivateWindow()
+        NSApp.activate()
     }
 
     @objc func importFromArc(_ sender: Any?) {
@@ -229,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let arc = URL(fileURLWithPath: String(cString: home)).appending(path: "Library/Application Support/Arc", directoryHint: .isDirectory)
             panel.directoryURL = arc
         }
-        let window = windowController?.window
+        let window = windows?.frontNormalController?.window
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             self?.confirmArcImport(url, browser: browser, directory: store.directory)
@@ -294,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func present(_ alert: NSAlert, _ handler: @escaping (NSApplication.ModalResponse) -> Void) {
-        if let window = windowController?.window, window.isVisible {
+        if let window = windows?.frontController?.window, window.isVisible {
             alert.beginSheetModal(for: window, completionHandler: handler)
         } else {
             handler(alert.runModal())
@@ -318,18 +327,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 開く先のウィンドウは WindowManager.windowForExternalLinks の 1 か所で決める（プライベートには開かない）。
+    /// Space は外部リンクの振り分け（9.15）が決める
     private func openExternal(_ urls: [URL], source: String? = nil) {
-        guard let session else { return }
-        Task { [weak self] in
-            await session.routing.open(urls, source: source)
-            self?.windowController?.showWindow(nil)
+        guard let windows else { return }
+        Task {
+            await windows.openExternal(urls, source: source)
             NSApp.activate()
         }
     }
 
-    /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）
+    /// Dock のアイコン：隠したウィンドウを再び出す。ウィンドウを閉じて 1 つもなければ開く（10.1、9.16）
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { windowController?.showWindow(nil) }
+        if !flag { windows?.reopen() }
         return true
     }
 
