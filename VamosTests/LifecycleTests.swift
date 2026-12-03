@@ -43,7 +43,8 @@ final class LifecycleTests {
     }
 
     /// 期限つきで条件を待つ
-    private func wait(_ timeout: Duration = .seconds(10), until condition: () -> Bool) async -> Bool {
+    /// 初回のビルド直後や検査ツール付きの実行では WebKit の起動が遅いので、ほかのテスト（waitUntil）と同じく 30 秒まで待つ
+    private func wait(_ timeout: Duration = .seconds(30), until condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !condition() {
             if ContinuousClock.now > deadline { return false }
