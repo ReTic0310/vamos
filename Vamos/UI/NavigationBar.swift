@@ -277,8 +277,6 @@ final class URLBar: NSView {
         center.orientation = .horizontal
         center.spacing = 0
         center.translatesAutoresizingMaskIntoConstraints = false
-        // 翻訳のボタンは左端（必要なときだけ出す）
-        center.addArrangedSubview(translate)
         center.addArrangedSubview(copy)
         center.addArrangedSubview(urlField)
         translate.isHidden = true
@@ -286,6 +284,9 @@ final class URLBar: NSView {
         translate.onClick = { [weak self] in self?.onTranslate?() }
         addSubview(left)
         addSubview(center)
+        // 翻訳のボタンはバーの右端（必要なときだけ出す）
+        translate.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(translate)
         controls.attach(to: self, group: left)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
         NSLayoutConstraint.activate([
@@ -294,7 +295,9 @@ final class URLBar: NSView {
             center.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
             center.centerYAnchor.constraint(equalTo: centerYAnchor),
             center.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 8),
-            center.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            center.trailingAnchor.constraint(lessThanOrEqualTo: translate.leadingAnchor, constant: -4),
+            translate.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            translate.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         copy.onClick = { [weak self] in self?.onCopy?() }
         copy.symbolSize = 11

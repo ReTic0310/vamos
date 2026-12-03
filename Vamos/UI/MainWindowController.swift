@@ -105,8 +105,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             urlBar.heightAnchor.constraint(equalToConstant: Theme.urlBarHeight),
         ]
         hoverConstraints = [
-            urlBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor, constant: 8),
-            urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -8),
+            // ページのスクロールバーに重ならないよう、左右を少し内側へ
+            urlBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor, constant: 22),
+            urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -22),
             hoverBarTop,
             urlBar.heightAnchor.constraint(equalToConstant: Theme.urlBarHeight),
         ]
