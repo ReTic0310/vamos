@@ -6,3 +6,6 @@ xcuserdata/
 DerivedData/
 build/
 *.xcresult
+
+# Claude Code の作業用ワークツリー
+.claude/
