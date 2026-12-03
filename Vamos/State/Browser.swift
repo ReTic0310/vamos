@@ -359,6 +359,27 @@ extension Browser {
 
     var canReopenClosedTab: Bool { state.archive.contains(where: \.closedByUser) }
 
+    /// ライブラリのアーカイブから戻す：アーカイブから外し、元の Space（なければ今の Space）の「タブ」の先頭に開いて選ぶ
+    @discardableResult
+    func restoreArchived(_ entry: ArchivedTab) -> UUID? {
+        guard let index = state.archive.firstIndex(of: entry) else { return nil }
+        state.archive.remove(at: index)
+        if entry.spaceID != state.activeSpaceID, state.space(entry.spaceID) != nil {
+            state.activeSpaceID = entry.spaceID
+        }
+        let tab = Tab(id: UUID(), url: entry.url, title: entry.title, customTitle: nil, savedURL: nil, lastActiveAt: now())
+        state.spaces[activeSpaceIndex].tabs.insert(tab, at: 0)
+        selectTab(tab.id, notify: false)
+        commit()
+        return tab.id
+    }
+
+    func deleteArchived(_ entry: ArchivedTab) {
+        guard let index = state.archive.firstIndex(of: entry) else { return }
+        state.archive.remove(at: index)
+        commit()
+    }
+
     /// 最後に表示してから設定の時間を過ぎた「タブ」をアーカイブへ移す。
     /// 表示中のタブ、分割の相手、`busy`（音や動画の再生中、カメラ・マイクの使用中）は移さない
     @discardableResult

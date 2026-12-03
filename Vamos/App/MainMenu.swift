@@ -100,6 +100,10 @@ enum MainMenu {
         menu.addItem(item("サイドバーの固定を切り替え", "toggleSidebarPinned:", "s"))          // F-02
         menu.addItem(item("URL バーを常に表示", "toggleURLBarMode:", "s", [.command, .shift]))  // 10.2
         menu.addItem(.separator())
+        menu.addItem(item("アーカイブを表示", "showArchive:"))                                  // ライブラリ
+        menu.addItem(item("履歴を表示", "showHistory:", "y"))
+        menu.addItem(item("ダウンロードを表示", "showDownloads:", "l", [.command, .option]))
+        menu.addItem(.separator())
         menu.addItem(item("再読み込み", "reloadPage:", "r"))                                 // F-01
         menu.addItem(item("読み込みを中止", "stopLoading:", "."))
         menu.addItem(item("拡大", "zoomIn:", "+"))

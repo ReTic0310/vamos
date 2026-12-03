@@ -15,6 +15,7 @@ final class DownloadManager: NSObject {
 
     final class Item {
         let id = UUID()
+        let startedAt = Date()
         let download: WKDownload
         var filename: String
         var destination: URL?

@@ -25,6 +25,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var commandBar: CommandBarView?
     /// Space の配色の画面（サイドバーの右に出すカード）
     private var spaceCard: SpaceThemeOverlay?
+    /// ライブラリ（サイドバーの位置に広げて出す）
+    private var library: LibraryView?
 
     private var sidebarLeading: NSLayoutConstraint!
     private var sidebarTop: NSLayoutConstraint!
@@ -136,6 +138,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.onEditSpace = { [weak self] id in self?.showSpaceCard(id) }
+        sidebar.onLibrary = { [weak self] in self?.toggleLibrary(.archive) }
         sidebar.audioState = { [weak self] id in self?.runtime.audioState(of: id) ?? .silent }
         sidebar.onToggleMute = { [weak self] id in self?.runtime.toggleMute(id) }
         // サイドバーのタブを Web 表示の左右の半分へ落とすと並べる（9.13）
@@ -169,7 +172,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.onCopy = { [weak self] in self?.copyURL(nil) }
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
-        runtime.downloads.onChange = { [weak self] in self?.sidebar.downloadsButton.render() }
+        runtime.downloads.onChange = { [weak self] in
+            self?.sidebar.downloadsButton.render()
+            if self?.library?.category == .downloads { self?.library?.reload() }
+        }
         runtime.translator.onChange = { [weak self] id in
             if id == self?.browser.selectedTabID { self?.updateTranslateButton() }
         }
@@ -204,6 +210,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                                         intensity: theme.intensity, grain: theme.grain)
         Theme.apply(palette)
         background.apply(palette)
+        if let library {
+            library.render()
+            if library.category == .archive { library.reload() }
+        }
         if let spaceCard {
             if spaceCard.spaceID != browser.state.activeSpaceID { spaceCard.close() } else { spaceCard.needsLayout = true }
         }
@@ -353,7 +363,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil, self.spaceCard == nil,
+            guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil, self.spaceCard == nil, self.library == nil,
                   let window = self.window else { return }
             // ポインタがまだサイドバーか左端にあれば隠さない
             let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -643,6 +653,51 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func selectNextSpace(_ sender: Any?) { browser.switchSpace(offset: 1) }
     @objc func selectPreviousSpace(_ sender: Any?) { browser.switchSpace(offset: -1) }
     @objc func selectSpaceAtIndex(_ sender: NSMenuItem) { browser.switchSpace(atIndex: sender.tag) }
+
+    // MARK: - ライブラリ
+
+    @objc func showArchive(_ sender: Any?) { showLibrary(.archive) }
+    @objc func showHistory(_ sender: Any?) { showLibrary(.history) }
+    @objc func showDownloads(_ sender: Any?) { showLibrary(.downloads) }
+
+    private func toggleLibrary(_ category: LibraryView.Category) {
+        if let library { return library.close() }
+        showLibrary(category)
+    }
+
+    /// サイドバーの位置に、サイドバーより広く出す（上の段の信号機と移動のボタンは隠さない）
+    private func showLibrary(_ category: LibraryView.Category) {
+        if let library {
+            library.select(category)
+            return library.focus()
+        }
+        spaceCard?.close()
+        if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
+        hideURLBar()
+        let view = LibraryView(browser: browser, favicons: favicons, history: history, downloads: runtime.downloads, category: category)
+        view.onClose = { [weak self, weak view] in
+            guard let self, self.library === view else { return }
+            self.library = nil
+            if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
+            self.scheduleSidebarHide()
+        }
+        root.addSubview(view, positioned: .above, relativeTo: sidebar)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            view.topAnchor.constraint(equalTo: sidebar.header.bottomAnchor),
+            view.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+            view.widthAnchor.constraint(greaterThanOrEqualTo: sidebar.widthAnchor),
+            view.widthAnchor.constraint(equalToConstant: 440).withPriority(.defaultHigh),
+            view.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor),
+        ])
+        library = view
+        root.layoutSubtreeIfNeeded()
+        view.focus()
+        if !Theme.reduceMotion {
+            view.alphaValue = 0
+            Theme.animate(0.16) { view.animator().alphaValue = 1 }
+        }
+    }
 
     @objc func newSpace(_ sender: Any?) { showSpaceCard(nil) }
 

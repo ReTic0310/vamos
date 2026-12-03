@@ -12,9 +12,12 @@ final class SpaceSwitcher: NSView {
     private let fade = CAGradientLayer()
     private static let dotWidth: CGFloat = 20
     private let addButton = IconButton("plus", "新しい Space", size: 30)
-    /// 左端：ダウンロードがあったときだけ出す
+    /// 左端：ライブラリ（アーカイブ・履歴・ダウンロード。Arc と同じ位置）
+    private let libraryButton = IconButton("archivebox", "ライブラリ（アーカイブ・履歴・ダウンロード）", size: 30)
+    /// その右：ダウンロードがあったときだけ出す
     let downloadsButton = DownloadsButton()
     var onAdd: (() -> Void)?
+    var onLibrary: (() -> Void)?
     /// 右クリックで、その Space の編集の画面を出す（メニューを挟まない）
     var onEdit: ((UUID) -> Void)?
 
@@ -39,6 +42,9 @@ final class SpaceSwitcher: NSView {
         }
         addButton.restingAlpha = 0.85
         addButton.onClick = { [weak self] in self?.onAdd?() }
+        libraryButton.restingAlpha = 0.85
+        libraryButton.onClick = { [weak self] in self?.onLibrary?() }
+        addSubview(libraryButton)
         addSubview(scroll)
         addSubview(addButton)
         addSubview(downloadsButton)
@@ -48,11 +54,14 @@ final class SpaceSwitcher: NSView {
             scroll.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
             scroll.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
             scroll.heightAnchor.constraint(equalToConstant: 30),
-            scroll.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 34),
+            scroll.leadingAnchor.constraint(greaterThanOrEqualTo: downloadsButton.trailingAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(greaterThanOrEqualTo: libraryButton.trailingAnchor, constant: 4),
+            libraryButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            libraryButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             scroll.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -4),
             addButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             addButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-            downloadsButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+            downloadsButton.leadingAnchor.constraint(equalTo: libraryButton.trailingAnchor, constant: 2),
             downloadsButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
         ])
         // 全部が収まるなら印の数ぶんの幅（真ん中に寄る）。収まらなければ左右の制約で縮み、スクロールする
@@ -97,6 +106,7 @@ final class SpaceSwitcher: NSView {
         }
         updateFade()
         addButton.needsDisplay = true
+        libraryButton.needsDisplay = true
         downloadsButton.render()
     }
 

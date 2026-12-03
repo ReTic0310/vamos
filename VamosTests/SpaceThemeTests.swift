@@ -45,3 +45,25 @@ struct NestedFolderTests {
         #expect(browser.activeSpace.pinned.folder(outer)?.children.contains { $0.id == inner } == true)
     }
 }
+
+struct LibraryTests {
+    @Test func 日付の見出し() {
+        let now = Date()
+        let day: TimeInterval = 86400
+        #expect(LibraryView.section(for: now, now: now) == "今日")
+        #expect(LibraryView.section(for: now - day, now: now) == "昨日")
+        #expect(LibraryView.section(for: now - 3 * day, now: now) == "3 日前")
+        #expect(LibraryView.section(for: now - 21 * day, now: now) == "3 週間前")
+        #expect(LibraryView.section(for: now - 65 * day, now: now) == "2 か月前")
+    }
+
+    @Test @MainActor func アーカイブから戻すと消して開く() {
+        var state = BrowserState.initial()
+        let entry = ArchivedTab(url: URL(string: "https://a.example/")!, title: "A", spaceID: state.activeSpaceID, archivedAt: Date(), closedByUser: false)
+        state.archive = [entry]
+        let browser = Browser(state: state)
+        let id = browser.restoreArchived(entry)
+        #expect(browser.state.archive.isEmpty)
+        #expect(browser.selectedTabID == id)
+    }
+}

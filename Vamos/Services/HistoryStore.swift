@@ -81,6 +81,12 @@ final class HistoryStore {
         Array((entries[profileID] ?? [:]).values)
     }
 
+    /// 1 件消す（ライブラリの履歴から）
+    func remove(profileID: UUID, url: URL) {
+        guard entries[profileID]?.removeValue(forKey: url.absoluteString) != nil else { return }
+        database?.delete(profileID: profileID, url: url)
+    }
+
     func clear(profileID: UUID) {
         entries[profileID] = nil
         database?.delete(profileID: profileID)
@@ -191,6 +197,19 @@ private final class HistoryDatabase: @unchecked Sendable {
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ?", -1, &statement, nil) == SQLITE_OK else { return }
             sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
+            sqlite3_step(statement)
+        }
+    }
+
+    func delete(profileID: UUID, url: URL) {
+        let profile = profileID.uuidString
+        let key = url.absoluteString
+        queue.async { [self] in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ? AND url = ?", -1, &statement, nil) == SQLITE_OK else { return }
+            sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
+            sqlite3_bind_text(statement, 2, key, -1, Self.transient)
             sqlite3_step(statement)
         }
     }

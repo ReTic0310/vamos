@@ -30,6 +30,8 @@ final class SidebarView: NSView {
         didSet { outline.onToggleMute = onToggleMute; favorites.onToggleMute = onToggleMute }
     }
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
+    /// 切り替え欄の左のライブラリのボタン
+    var onLibrary: (() -> Void)?
 
     /// 重ねて出すときの、窓の縁からの余白
     static let floatingInset: CGFloat = 6
@@ -118,6 +120,7 @@ final class SidebarView: NSView {
         outline.onHorizontalScroll = { [weak self] event in self?.handleSwipe(event) ?? false }
         favorites.menuProvider = { [weak self] id in self?.itemMenu(id) }
         switcher.onAdd = { [weak self] in self?.showSpaceEditor(nil) }
+        switcher.onLibrary = { [weak self] in self?.onLibrary?() }
         switcher.onEdit = { [weak self] id in self?.showSpaceEditor(id) }
         resizeHandle.onDrag = { [weak self] dx, done in
             guard let self else { return }
