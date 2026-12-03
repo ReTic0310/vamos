@@ -19,6 +19,27 @@ final class VamosWebView: WKWebView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// ポインタの動きは位置だけで届くので、上に別の画面（重ねて出したサイドバー、確認、URL バーなど）があるときもページが反応する。
+    /// 本当にこのページの上にあるときだけ渡す。重なりに入ったら、ページのホバーを解く
+    private var pointerCovered = false
+
+    private func isUnderPointer(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return true }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let hit = content.hitTest(point) else { return false }
+        return hit === self || hit.isDescendant(of: self)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if isUnderPointer(event) {
+            pointerCovered = false
+            super.mouseMoved(with: event)
+        } else if !pointerCovered {
+            pointerCovered = true
+            super.mouseExited(with: event)
+        }
+    }
+
     /// 横スワイプで戻る・進む（TabView が持つ）
     weak var swipe: SwipeNavigator?
 

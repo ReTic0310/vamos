@@ -148,16 +148,26 @@ final class WindowControls: NSView {
 
     /// 帯かボタンの上にあれば広げ、どちらにもなければすぐ畳む
     private func pointerMoved() {
-        guard let window else { return }
+        guard let window, window.isVisible, !zone.isHiddenOrHasHiddenAncestor else { return setExpanded(false) }
         let mouse = window.mouseLocationOutsideOfEventStream
         let inZone = zone.bounds.contains(zone.convert(mouse, from: nil))
         let inControls = !isHidden && bounds.insetBy(dx: -2, dy: -6).contains(convert(mouse, from: nil))
         setExpanded(inZone || inControls)
     }
 
+    /// 広げている間だけ、ポインタの位置を見て離れたら畳む（隠れる・動くときは離れた知らせが来ないため）
+    private var watchTimer: Timer?
+
     func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
         isExpanded = expanded
+        watchTimer?.invalidate()
+        watchTimer = nil
+        if expanded {
+            watchTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerMoved() }
+            }
+        }
         Theme.animate(0.14) { [self] in
             isHidden = !expanded
             superview?.layoutSubtreeIfNeeded()

@@ -175,8 +175,28 @@ final class ThemeBackgroundView: NSView {
 /// 押せる面の共通の作り：ホバーで淡く塗る
 @MainActor
 class HoverView: NSView {
-    var isHovered = false { didSet { if oldValue != isHovered { hoverChanged() } } }
+    var isHovered = false {
+        didSet {
+            guard oldValue != isHovered else { return }
+            hoverChanged()
+            watchPointer()
+        }
+    }
     private var area: NSTrackingArea?
+    /// ホバー中だけ、実際のポインタの位置を見張る。ビューが滑る・覆われる・ウィンドウが裏へ回るときは離れた知らせが来ないことがあり、
+    /// そのままだと選んでもいないボタンが塗られたまま残るため
+    private var watch: Timer?
+
+    private func watchPointer() {
+        watch?.invalidate()
+        watch = nil
+        guard isHovered else { return }
+        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.recheckHover() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watch = timer
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -184,11 +204,26 @@ class HoverView: NSView {
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(area)
         self.area = area
+        // 位置が変わった（サイドバーが滑って隠れた・出たなど）。離れた知らせは来ないことがあるので、実際のポインタで確かめ直す
+        recheckHover()
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func viewDidHide() { super.viewDidHide(); isHovered = false }
+    override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); isHovered = false }
+    // ビューが外されるときにも止める（timer は self を弱く持つが、見張り自体は残さない）
+    isolated deinit { watch?.invalidate() }
     func hoverChanged() { needsDisplay = true }
+
+    func recheckHover() {
+        guard let window, NSApp.isActive, window.isVisible, !isHiddenOrHasHiddenAncestor, let content = window.contentView else { isHovered = false; return }
+        let mouse = window.mouseLocationOutsideOfEventStream
+        guard bounds.contains(convert(mouse, from: nil)) else { isHovered = false; return }
+        // 上に別の画面（重ねて出したサイドバーなど）があれば、ポインタはこのビューの上にない
+        let hit = content.hitTest(content.superview?.convert(mouse, from: nil) ?? mouse)
+        isHovered = hit.map { $0 === self || $0.isDescendant(of: self) } ?? false
+    }
 }
 
 /// サイドバーやバーのアイコンのボタン（28pt 角、角丸 8、ホバーで淡く塗る）
