@@ -591,7 +591,8 @@ extension Browser {
 
     func archive(_ tab: Tab, spaceID: UUID, closedByUser: Bool) {
         let date = now()
-        state.archive.insert(ArchivedTab(url: tab.url, title: tab.customTitle ?? tab.title, spaceID: spaceID, archivedAt: date, closedByUser: closedByUser), at: 0)
+        state.archive.insert(ArchivedTab(url: tab.url, title: tab.customTitle ?? tab.title, spaceID: spaceID, archivedAt: date, closedByUser: closedByUser,
+                                         profileID: state.space(spaceID)?.profileID), at: 0)
         let limit = date.addingTimeInterval(-Self.archiveDays * 24 * 3600)
         state.archive.removeAll { $0.archivedAt < limit }
         if state.archive.count > 1000 { state.archive.removeLast(state.archive.count - 1000) }
@@ -633,6 +634,29 @@ extension Browser {
         guard let index = state.archive.firstIndex(of: entry) else { return }
         state.archive.remove(at: index)
         commit()
+    }
+
+    /// 履歴を消したとき（7.4、9.5）：そのプロファイルで閉じたタブ（アーカイブ）と、サイトごとの拡大率を消す。
+    /// どのプロファイルのものか分からないアーカイブ（元の Space を消した前の版の記録）も消す（ほかのプロファイルのものかもしれないが、残すと消したはずの URL が残る）
+    func forgetBrowsing(profileID: UUID) {
+        removeArchived(profileID: profileID)
+        var hosts: [String] = []
+        if let index = state.profiles.firstIndex(where: { $0.id == profileID }) {
+            hosts = Array((state.profiles[index].zoom ?? [:]).keys)
+            state.profiles[index].zoom = nil
+        }
+        commit()
+        // 開いているタブの拡大率を戻してもらう
+        for host in hosts { onEvent?(.zoomChanged(profileID: profileID, host: host)) }
+    }
+
+    /// そのプロファイルのアーカイブと、どのプロファイルのものか分からないアーカイブを外す
+    private func removeArchived(profileID: UUID) {
+        let state = state
+        self.state.archive.removeAll { entry in
+            let owner = state.profileID(ofArchived: entry)
+            return owner == nil || owner == profileID
+        }
     }
 
     /// 最後に表示してから設定の時間を過ぎた「タブ」をアーカイブへ移す。
@@ -773,6 +797,8 @@ extension Browser {
         guard canDeleteProfile(id), let p = state.profiles.firstIndex(where: { $0.id == id }) else { return }
         let profile = state.profiles.remove(at: p)
         state.permissions.removeAll { $0.profileID == id }
+        // そのプロファイルで閉じたタブ（7.4）
+        removeArchived(profileID: id)
         state.pendingStoreRemovals.append(profile.dataStoreID)
         onEvent?(.discard(profile.favorites.map(\.id), removeSavedState: true))
         onEvent?(.removeDataStore(profile.dataStoreID))

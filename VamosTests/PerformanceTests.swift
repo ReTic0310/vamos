@@ -203,7 +203,7 @@ struct PerformanceTests {
         await Self.makeHistoryFile(dir.appending(path: "history.sqlite"), profile: profile, now: now)
         var sessions: [AppSession] = []
         let launch = await Self.measure("launch path AppSession 1k tabs + 100k history", runs: 3) {
-            sessions.append(AppSession(directory: dir, dataStores: .memory, passwordService: "VamosPerfTests"))
+            sessions.append(AppSession(directory: dir, dataStores: .memory, passwordService: TestKeychain.register("VamosPerfTests")))
         }
         // 裏の読み込みを済ませてから片付ける
         for session in sessions { _ = session.history.all(profileID: profile) }

@@ -182,7 +182,9 @@ final class PasswordStore {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let item = result as? Data else { return nil }
+        // 手がかりと一緒に包んだもの（版 2）は、暗号文だけを取り出す
+        let data = KeychainEnvelope.unwrap(item).secret
         if PasswordSealer.isSealed(data) {
             do {
                 return try sealer.open(data, context: context)
@@ -240,11 +242,13 @@ final class PasswordStore {
         persist(snapshot: false)
     }
 
+    /// 消す。キーチェーンの項目、記録、世代の控えの中のその記録も消す（控えから戻しても、消したものは戻らない）
     func delete(_ id: UUID) {
         guard entry(id) != nil else { return }
         SecItemDelete(keychainQuery(id) as CFDictionary)
         storedEntries.removeAll { $0.id == id }
         persist()
+        scrubSnapshots { $0.id == id }
     }
 
     /// プロファイルを消したとき。パスワードと「保存しない」の一覧も消す。
@@ -256,6 +260,29 @@ final class PasswordStore {
         storedEntries.removeAll { $0.profileID == profileID }
         storedNeverSave.removeAll { $0.profileID == profileID }
         persist()
+        scrubSnapshots(neverSaveOf: profileID) { $0.profileID == profileID }
+    }
+
+    /// 世代の控えから、消した記録（`removed` に当たるもの）と、消したプロファイルの「保存しない」を除いて書き直す。
+    /// 今の中身の控えは `persist` が直前に置いたので、それは残る。読めない控えは、消した記録が残っているかもしれないので消す。
+    /// この起動では書かない（読めなかった記録を残せなかった）ときは何もしない
+    private func scrubSnapshots(neverSaveOf profileID: UUID? = nil, removed: (PasswordEntry) -> Bool) {
+        guard let snapshots, !isReadOnly else { return }
+        snapshots.rewriteAll { data in
+            guard let data, var contents = try? JSONDecoder().decode(Contents.self, from: data) else { return .remove }
+            let before = (contents.entries.count, contents.neverSave.count)
+            contents.entries.removeAll(where: removed)
+            if let profileID { contents.neverSave.removeAll { $0.profileID == profileID } }
+            guard (contents.entries.count, contents.neverSave.count) != before else { return .keep }
+            guard let rewritten = try? Self.encode(contents) else { return .remove }
+            return .replace(rewritten)
+        }
+    }
+
+    private static func encode(_ contents: Contents) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(contents)
     }
 
     // MARK: このサイトでは保存しない
@@ -339,11 +366,10 @@ final class PasswordStore {
         var row: KeychainRow
     }
 
-    /// キーチェーンに足す 1 項目（裏のスレッドへ渡す）
+    /// キーチェーンに足す 1 項目（裏のスレッドへ渡す）。`data` は手がかりと暗号文を包んだもの
     private struct KeychainRow: Sendable {
         var id: UUID
-        var sealed: Data
-        var hint: Data
+        var data: Data
     }
 
     private func importKeys(profileID: UUID) -> Set<String> {
@@ -363,7 +389,7 @@ final class PasswordStore {
                                       lastUsedAt: nil, fingerprint: sealer.fingerprint(item.password))
             do {
                 guard !item.password.isEmpty else { throw CocoaError(.coderInvalidValue) }
-                pending.append(PendingImport(entry: entry, row: KeychainRow(id: entry.id, sealed: try sealer.seal(item.password), hint: hint(entry))))
+                pending.append(PendingImport(entry: entry, row: KeychainRow(id: entry.id, data: itemData(sealed: try sealer.seal(item.password), entry: entry))))
             } catch {
                 result.skipped += 1
             }
@@ -395,7 +421,7 @@ final class PasswordStore {
     /// 新しい項目をキーチェーンに足す（どのスレッドからでも呼べる）。置けたか
     nonisolated private static func addKeychainItems(_ rows: [KeychainRow], service: String) -> [Bool] {
         rows.map { row in
-            let status = SecItemAdd(newItemQuery(row.id, data: row.sealed, hint: row.hint, service: service) as CFDictionary, nil)
+            let status = SecItemAdd(newItemQuery(row.id, data: row.data, service: service) as CFDictionary, nil)
             if status != errSecSuccess {
                 Logger(subsystem: "Vamos", category: "Passwords").error("取り込んだパスワードをキーチェーンに置けない：\(status, privacy: .public)")
             }
@@ -403,7 +429,8 @@ final class PasswordStore {
         }
     }
 
-    nonisolated private static func newItemQuery(_ id: UUID, data: Data, hint: Data, service: String) -> [String: Any] {
+    /// 新しい項目。手がかりは中身（`data`）に包んであり、ほかのアプリが確認なしで読める属性には置かない
+    nonisolated private static func newItemQuery(_ id: UUID, data: Data, service: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -411,8 +438,13 @@ final class PasswordStore {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             kSecAttrLabel as String: service,
-            kSecAttrGeneric as String: hint,
+            kSecAttrDescription as String: KeychainEnvelope.marker,
         ]
+    }
+
+    /// 中身を包み直す更新（暗号文と手がかりを中身へ、属性の手がかりは空に、版の印を付ける）。1 回の SecItemUpdate で替わる
+    nonisolated private static func envelopeUpdate(_ data: Data) -> [String: Any] {
+        [kSecValueData as String: data, kSecAttrGeneric as String: Data(), kSecAttrDescription as String: KeychainEnvelope.marker]
     }
 
     // MARK: 書き出し
@@ -464,9 +496,7 @@ final class PasswordStore {
         guard let file, !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(Contents(entries: storedEntries, neverSave: storedNeverSave))
+            let data = try Self.encode(Contents(entries: storedEntries, neverSave: storedNeverSave))
             try DurableFile.write(data, to: file)
             if snapshot { snapshots?.take(data, at: Date()) }
         } catch {
@@ -482,8 +512,10 @@ final class PasswordStore {
         ]
     }
 
-    /// キーチェーンの項目に添える、秘密でない手がかり（`kSecAttrGeneric`）。passwords.json を失っても、ここから記録を作り直せる
-    private struct KeychainHint: Codable {
+    /// キーチェーンの項目に添える手がかり（サイト・ユーザー名・持ち主）。passwords.json を失っても、ここから記録を作り直せる。
+    /// 項目の中身（`kSecValueData`）に暗号文と一緒に包む（`KeychainEnvelope`）。属性（`kSecAttrGeneric`）はほかのアプリが確認なしで
+    /// 読めるので置かない。Secure Enclave の鍵では閉じない（記録を戻すときに Touch ID を求めない）
+    struct KeychainHint: Codable, Equatable {
         var profileID: UUID
         var origin: String
         var username: String
@@ -494,24 +526,36 @@ final class PasswordStore {
         (try? JSONEncoder().encode(KeychainHint(profileID: entry.profileID, origin: entry.origin, username: entry.username, createdAt: entry.createdAt))) ?? Data()
     }
 
+    /// キーチェーンに置く中身：手がかりと暗号文を包んだもの
+    private func itemData(sealed: Data, entry: PasswordEntry) -> Data {
+        KeychainEnvelope.wrap(hint: hint(entry), secret: sealed)
+    }
+
     /// - Parameter isNew: 作ったばかりの ID（キーチェーンにまだないので、更新を試さずに足す）
     private func storeSecret(_ password: String, entry: PasswordEntry, isNew: Bool = false) throws {
-        let data = try sealer.seal(password)
+        let data = itemData(sealed: try sealer.seal(password), entry: entry)
         var status = errSecItemNotFound
         if !isNew {
-            let update: [String: Any] = [kSecValueData as String: data, kSecAttrGeneric as String: hint(entry)]
-            status = SecItemUpdate(keychainQuery(entry.id) as CFDictionary, update as CFDictionary)
+            status = SecItemUpdate(keychainQuery(entry.id) as CFDictionary, Self.envelopeUpdate(data) as CFDictionary)
         }
         if status == errSecItemNotFound {
-            status = SecItemAdd(Self.newItemQuery(entry.id, data: data, hint: hint(entry), service: service) as CFDictionary, nil)
+            status = SecItemAdd(Self.newItemQuery(entry.id, data: data, service: service) as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
     // MARK: 記録を失ったときの立て直し
 
-    /// キーチェーンにある項目（アカウントと手がかり）。パスワードそのものは読まない
-    private func keychainItems() -> [(account: String, hint: Data?)] {
+    /// キーチェーンにある項目の属性（アカウント、前の版が属性に置いた手がかり、包んだ版の印）。中身は読まない
+    private struct KeychainItem {
+        var account: String
+        /// 前の版が `kSecAttrGeneric` に平文で置いた手がかり（空なら nil）
+        var legacyHint: Data?
+        /// 手がかりを中身に包んだ版（版 2）の印がある
+        var isEnveloped: Bool
+    }
+
+    private func keychainItems() -> [KeychainItem] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -522,12 +566,26 @@ final class PasswordStore {
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
         return items.compactMap { item in
             guard let account = item[kSecAttrAccount as String] as? String else { return nil }
-            return (account, item[kSecAttrGeneric as String] as? Data)
+            let generic = (item[kSecAttrGeneric as String] as? Data).flatMap { $0.isEmpty ? nil : $0 }
+            return KeychainItem(account: account, legacyHint: generic,
+                                isEnveloped: item[kSecAttrDescription as String] as? String == KeychainEnvelope.marker)
         }
     }
 
+    /// 項目の中身（Vamos が置いた項目なので、確認なしで読める。Secure Enclave の鍵は使わない）
+    private func itemData(_ id: UUID) -> Data? {
+        var query = keychainQuery(id)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
     /// 記録のないキーチェーンの項目を、手がかりから記録に戻す。手がかりのない古い項目は「不明なサイト」として一覧に出す
-    /// （消さない。利用者が中身を見て消せる）。記録にあって手がかりのない項目には、手がかりを足しておく。
+    /// （消さない。利用者が中身を見て消せる）。
+    /// あわせて、前の版の項目を今の形へ移す（`migrateItem`）：属性に平文で置いた手がかりを中身へ包み直し、属性からは消す。
+    /// 起動のたびに呼ぶ。移し終えた項目の中身は読まないので、ふだんの起動では属性を 1 回引くだけ
     /// - Parameter fallbackProfileID: 手がかりのない項目を置くプロファイル
     /// - Returns: 戻した数
     @discardableResult
@@ -538,13 +596,16 @@ final class PasswordStore {
         for item in keychainItems() {
             guard let id = UUID(uuidString: item.account) else { continue }
             if let entry = known[id] {
-                if item.hint == nil {
-                    SecItemUpdate(keychainQuery(id) as CFDictionary, [kSecAttrGeneric as String: hint(entry)] as CFDictionary)
-                }
+                if item.legacyHint != nil || (!item.isEnveloped && entry.origin != Self.unknownOrigin) { migrateItem(id, entry: entry) }
                 continue
             }
-            if let data = item.hint, let hint = try? JSONDecoder().decode(KeychainHint.self, from: data) {
-                storedEntries.append(PasswordEntry(id: id, profileID: hint.profileID, origin: hint.origin, username: hint.username, createdAt: hint.createdAt, lastUsedAt: nil))
+            // 記録にない項目：中身に包んだ手がかり、なければ前の版が属性に置いた手がかりから戻す
+            let wrapped = itemData(id).flatMap { KeychainEnvelope.unwrap($0).hint }
+            if let hintData = wrapped ?? item.legacyHint, let hint = try? JSONDecoder().decode(KeychainHint.self, from: hintData) {
+                let entry = PasswordEntry(id: id, profileID: hint.profileID, origin: hint.origin, username: hint.username,
+                                          createdAt: hint.createdAt, lastUsedAt: nil)
+                storedEntries.append(entry)
+                if item.legacyHint != nil || !item.isEnveloped { migrateItem(id, entry: entry) }
             } else {
                 orphanedAccounts.append(id)
                 storedEntries.append(PasswordEntry(id: id, profileID: fallbackProfileID, origin: Self.unknownOrigin, username: "", createdAt: now, lastUsedAt: nil))
@@ -558,6 +619,25 @@ final class PasswordStore {
             persist()
         }
         return recovered
+    }
+
+    /// 前の版の項目を今の形へ移す：中身を「手がかり＋暗号文」に包み直し、属性の手がかりを空にし、版の印を付ける。
+    /// 1 項目を 1 回の SecItemUpdate で替えるので、途中で落ちても項目は前の形か今の形のどちらか（次の起動で続きを移す）。
+    /// 何度呼んでも同じ（包んだものは包み直さない）。前の版の平文のパスワードは、公開鍵だけで閉じる（本人確認は要らない）
+    private func migrateItem(_ id: UUID, entry: PasswordEntry) {
+        guard let data = itemData(id) else { return }
+        var secret = KeychainEnvelope.unwrap(data).secret
+        if !PasswordSealer.isSealed(secret) {
+            guard let plain = String(data: secret, encoding: .utf8), !plain.isEmpty, let sealed = try? sealer.seal(plain) else { return }
+            secret = sealed
+            if let index = storedEntries.firstIndex(where: { $0.id == id }), let fingerprint = sealer.fingerprint(plain),
+               storedEntries[index].fingerprint != fingerprint {
+                storedEntries[index].fingerprint = fingerprint
+                persist(snapshot: false)
+            }
+        }
+        let status = SecItemUpdate(keychainQuery(id) as CFDictionary, Self.envelopeUpdate(itemData(sealed: secret, entry: entry)) as CFDictionary)
+        if status != errSecSuccess { logger.error("キーチェーンの項目を今の形へ移せない：\(status, privacy: .public)") }
     }
 
     /// 手がかりのない項目のサイト。本物のオリジンとは一致しないので、自動入力には使われない
@@ -587,23 +667,12 @@ final class PasswordStore {
         return PasswordNeverSave(profileID: adoption.profile, origin: item.origin)
     }
 
-    /// テスト用：そのサービス名の項目をすべて消す。利用者の本物の項目には、Release・Debug のどちらの名前にも使えない
+    /// テスト用：そのサービス名の項目（パスワード、同じ名前に置いたパスキーの鍵、`<名前> Keys` の鍵）をすべて消す。
+    /// 利用者の本物の項目には、Release・Debug のどちらの名前にも使えない
     nonisolated static func removeAllKeychainItems(service: String) {
         guard KeychainWipeGuard.allowsWipe(service: service) else { return }
         PasswordSealer.removeKeys(service: service)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecReturnAttributes as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
-        for item in items {
-            guard let account = item[kSecAttrAccount as String] as? String else { continue }
-            SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                           kSecAttrAccount as String: account] as CFDictionary)
-        }
+        KeychainWipeGuard.deleteAll(service: service)
     }
 
     /// テスト用：そのサービス名の項目の数
@@ -617,5 +686,38 @@ final class PasswordStore {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return 0 }
         return (result as? [[String: Any]])?.count ?? 0
+    }
+}
+
+/// キーチェーンの項目の中身の形（版 2）。手がかり（サイト・ユーザー名・持ち主の JSON）と暗号文を 1 つに包む（9.7、13 章）。
+/// `VPH1` ＋ 手がかりの長さ（4 バイト、ビッグエンディアン）＋ 手がかり ＋ 暗号文（PasswordSealer の `VPW1…`）。
+/// 中身はほかのアプリが読もうとすると macOS が確認を出す。属性（`kSecAttrGeneric` など）は確認なしで読めるので、手がかりは置かない。
+/// 前の版の項目（暗号文だけ、または平文のパスワード）は、包んでいないものとして読む
+nonisolated enum KeychainEnvelope {
+    static let magic = Data("VPH1".utf8)
+    /// 包んだ版の項目に付ける印（`kSecAttrDescription`）。起動のたびに中身を読まずに、移し終えたかを見分ける
+    static let marker = "Vamos password v2"
+    /// 手がかりの長さの上限（それより長いものは包んだものとみなさない）
+    static let maxHint = 64 * 1024
+
+    static func wrap(hint: Data, secret: Data) -> Data {
+        let length = UInt32(hint.count)
+        let prefix = Data([UInt8(length >> 24 & 0xFF), UInt8(length >> 16 & 0xFF), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)])
+        return magic + prefix + hint + secret
+    }
+
+    /// 包んだものなら手がかりと暗号文。包んでいない前の版の中身なら、手がかりなしでそのまま返す。
+    /// 形が合っても、手がかりが JSON でないか、残りが暗号文でなければ包んでいないものとみなす
+    /// （前の版の平文のパスワードが、たまたま `VPH1` で始まっても取り違えない）
+    static func unwrap(_ data: Data) -> (hint: Data?, secret: Data) {
+        let bytes = [UInt8](data)
+        let start = magic.count + 4
+        guard bytes.count > start, Data(bytes[0..<magic.count]) == magic else { return (nil, data) }
+        let length = bytes[magic.count..<start].reduce(0) { $0 << 8 | Int($1) }
+        guard length <= maxHint, bytes.count >= start + length else { return (nil, data) }
+        let hint = Data(bytes[start..<(start + length)])
+        let secret = Data(bytes[(start + length)...])
+        guard PasswordSealer.isSealed(secret), (try? JSONSerialization.jsonObject(with: hint)) is [String: Any] else { return (nil, data) }
+        return (hint, secret)
     }
 }

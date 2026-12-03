@@ -62,7 +62,7 @@ final class ReviewLifecycleTests {
         try Data([1, 2, 3]).write(to: tabState)
         PasskeyStore(file: directory.appending(path: "passkeys.json")).add(passkey(profileID: work))
 
-        let session = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosReviewTests-\(UUID().uuidString)")
+        let session = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosReviewTests-"))
 
         // 起動はしたが、中身は空（1 プロファイル・タブなし）
         #expect(session.browser.state.profiles.count == 1)
@@ -85,13 +85,13 @@ final class ReviewLifecycleTests {
         for url in [store.stateURL, store.mirrorURL] { try Data("{壊れた".utf8).write(to: url) }
         try? FileManager.default.removeItem(at: directory.appending(path: "backups"))
 
-        let first = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosReviewTests-\(UUID().uuidString)")
+        let first = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosReviewTests-"))
         #expect(first.notice != nil)
         #expect(first.browser.state.profiles.count == 1)
 
         // 利用者が残された元の状態を戻す
         try good.write(to: store.stateURL)
-        let restored = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosReviewTests-\(UUID().uuidString)")
+        let restored = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosReviewTests-"))
         #expect(restored.browser.state.profiles.map(\.id).contains(work))
         // 失敗する：パスキーは既定のプロファイルのもののまま（仕事の Space では使えず、既定の Space で出る）
         #expect(restored.runtime.passkeys.store.records.map(\.profileID) == [work])
@@ -119,7 +119,7 @@ final class ReviewLifecycleTests {
 @MainActor @Suite(.serialized)
 final class ReviewWindowTests {
     let directory = FileManager.default.temporaryDirectory.appending(path: "VamosReviewWindows-\(UUID().uuidString)")
-    let service = "Vamos Passwords Test \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Test ")
     let session: AppSession
     let manager: WindowManager
 

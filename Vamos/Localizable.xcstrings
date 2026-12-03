@@ -634,6 +634,16 @@
         }
       }
     },
+    "= + - @ などで始まる値は、表計算ソフトで式として開かれないよう、先頭に ' を付けています。Vamos で読み込むと元に戻ります。ほかのアプリへ移すときは、その ' を消してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Values that start with =, +, -, @ and similar characters have a ' added in front so that spreadsheet apps don't open them as formulas. Importing the file into Vamos removes it again. If you move the passwords to another app, delete that '."
+          }
+        }
+      }
+    },
     "AdGuard 日本語フィルタ" : {
       "localizations" : {
         "en" : {
@@ -1593,6 +1603,16 @@
         }
       }
     },
+    "このプロファイルで見たページの記録と、閉じたタブ（アーカイブ）、サイトごとの拡大率を消します。ほかで使っていないサイトのアイコン、Arc から取り込んだときの写し、状態の古い控えも消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deletes the pages you visited in this profile, its closed tabs (Archive) and its per-site zoom levels. Site icons no longer used elsewhere, the copy kept from an Arc import and older backups of the browser state are deleted too. What external link routing has learned is also reset. This can't be undone."
+          }
+        }
+      }
+    },
     "このプロファイルに保存したパスワード %lld 件とパスキー %lld 件も削除されます。" : {
       "localizations" : {
         "en" : {
@@ -2189,16 +2209,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pages you've visited, shown in the command bar and the Library"
-          }
-        }
-      }
-    },
-    "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This clears the record of pages visited in this profile, which the command bar suggests. What Space routing for external links has learned is reset too. This can't be undone."
           }
         }
       }
@@ -3969,6 +3979,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ad blocking is on for every site"
+          }
+        }
+      }
+    },
+    "引用符（\"）が閉じられないままファイルが終わっています。ほかの行の値が混ざるおそれがあるため、1 件も読み込んでいません。ファイルを書き出し直してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file ends inside a quoted value (an opening \" without a closing one). To avoid mixing values from other rows, nothing was imported. Export the file again."
           }
         }
       }

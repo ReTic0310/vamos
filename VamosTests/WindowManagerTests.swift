@@ -8,7 +8,7 @@ import WebKit
 @MainActor @Suite(.serialized)
 final class WindowManagerTests {
     let directory = FileManager.default.temporaryDirectory.appending(path: "VamosWindows-\(UUID().uuidString)")
-    let service = "Vamos Passwords Test \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Test ")
     let session: AppSession
     let manager: WindowManager
 

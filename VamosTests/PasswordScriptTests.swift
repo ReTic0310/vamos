@@ -178,7 +178,7 @@ final class PasswordScriptTests {
 /// アプリ側（PasswordService）を本物の WKWebView でつなぐ。別サイトの iframe を作るため、自前のスキームで 2 つのホストを出す
 @MainActor
 final class PasswordServiceTests {
-    let service = "Vamos Passwords Test \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Test ")
 
     deinit { PasswordStore.removeAllKeychainItems(service: service) }
 

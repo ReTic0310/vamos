@@ -139,7 +139,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             Task { await explainNotInstalled(tabID, name: nil) }
             return
         }
-        logger.error("翻訳できない：\(String(describing: error), privacy: .public)")
+        logger.error("翻訳できない：\(String(describing: error), privacy: .private)")
         onNotice?(String(localized: "翻訳できませんでした"))
     }
 

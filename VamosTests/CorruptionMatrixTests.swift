@@ -361,7 +361,7 @@ extension HeavyDataTests {
                 try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
                 let file = dir.appending(path: "passkeys.json")
                 do {
-                    let store = PasskeyStore(file: file, keychainService: "Vamos Passkeys Test \(UUID().uuidString)")
+                    let store = PasskeyStore(file: file, keychainService: TestKeychain.service("Vamos Passkeys Test "))
                     for n: UInt8 in 1...3 { store.add(passkey(n)) }
                 }
                 let corrupted = try corruption.applyAndObserve(to: file, scratch: scratch)
@@ -383,7 +383,7 @@ extension HeavyDataTests {
         }
 
         @Test func パスワードの記録をどう壊しても_控えかキーチェーンから戻し_元の中身を残す() async throws {
-            let service = "Vamos Passwords Test \(UUID().uuidString)"
+            let service = TestKeychain.service("Vamos Passwords Test ")
             defer { PasswordStore.removeAllKeychainItems(service: service) }
             var rows: [Row] = []
             let profile = UUID()

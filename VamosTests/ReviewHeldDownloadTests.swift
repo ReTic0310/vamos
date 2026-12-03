@@ -28,7 +28,7 @@ struct ReviewHeldDownloadTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let downloads = directory.appending(path: "Downloads", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests HeldReview \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests HeldReview "),
                                  downloadsDirectory: downloads)
         let shownView = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))

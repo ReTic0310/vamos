@@ -212,11 +212,11 @@ sequenceDiagram
 | 利用者の入力（コマンドバー） | `CommandInput.url(for:engine:)`（Services/CommandInput.swift:8-23） | 読み込まないスキーム・ローカルのパスは開かず検索もしない（:27-29） | TabRuntime.load（`URLSchemePolicy.isLoadable` をもう一度。Services/TabRuntime.swift:537-546） |
 | ほかのアプリ（Apple Event） | `handleGetURL`（App/AppDelegate.swift:43-45）、`application(_:open:)`（:424-427） | http・https だけ（:430）、20 件まで（App/ExternalLinkRouting.swift:267）、送り元は `keySenderPIDAttr`（App/ExternalLinkRouting.swift:429-441 の `LinkSource`） | WindowManager.openExternal → ExternalLinkRouting.open |
 | 広告ブロックのリストの取り直し | `BlockerUpdater.liveFetch`（Services/Blocker/BlockerUpdater.swift:62-77） | 1 リスト 20 MB まで（:55、70-75）、`trusted-` の規則は同梱の版が当たるドメインだけ（:51-53） | FilterConverter → WKContentRuleListStore、ScriptletIndex → ページの世界のスクリプト |
-| Arc の取り込み | `importFromArc`（App/AppDelegate.swift:268-290） | `StorableSidebar.json` を `ArcImport.parse`（:316）、URL は `URLSchemePolicy.isRestorable`（Services/ArcImport.swift:98）、履歴は写してから読む（App/AppDelegate.swift:329-336） | Browser.importArc、HistoryStore.merge、`Imports/` に控え（:408-413） |
+| Arc の取り込み | `importFromArc`（App/AppDelegate.swift:268-290） | `StorableSidebar.json` を `ArcImport.parse`（:316）、URL は `URLSchemePolicy.isRestorable`（Services/ArcImport.swift:98）、履歴は写してから読む（App/AppDelegate.swift:329-336） | Browser.importArc、HistoryStore.merge、`Imports/` に控え（ImportCopies.keep） |
 | パスワードの CSV | `SettingsModel.importPasswordsCSV`（UI/Settings/SettingsModel.swift:429-466） | UTF-8・列の名前（`PasswordCSV.parse`） | PasswordStore.importCSV（キーチェーンへは裏で。Services/Passwords/PasswordStore.swift:281-303、372） |
 | カレンダー | `CalendarLookup`（Services/Routing/RoutingContent.swift:100-130） | 設定で入れたときだけ、読むだけ | 振り分けの特徴 |
 | oEmbed（YouTube・Vimeo） | `RoutingContentFetcher.content`（Services/Routing/RoutingContent.swift:32-56） | Cookie なしの一時のセッション、200 かつ 64 KB 未満、200 件までメモリ | 振り分けの特徴 |
-| Apple Intelligence | `AppleIntelligenceAdvisor.pick`（Services/Routing/RoutingContent.swift:156-200） | 使える Mac だけ（:157-163）、判定の 1.5 秒の中で（App/ExternalLinkRouting.swift:17-18） | 振り分けの専門家 (c) |
+| Apple Intelligence | `AppleIntelligenceAdvisor.pick`（Services/Routing/RoutingContent.swift:156-200） | 使える Mac だけ（:157-163）、判定の 1.5 秒の中で（App/ExternalLinkRouting.swift:17-18）。ページ・予定が書ける文と名前は `quotedText` で 1 行にし、長さを切り、「」で囲んだ資料として渡す | 振り分けの専門家 (c) |
 | ファビコン | `FaviconStore.pageDidFinish`（Services/FaviconStore.swift:60-79） | http・https の URL だけ、200 かつ 1 MB 未満、画素数を見てから縮小しながら開く（:118-158） | `icons/` |
 | Web エンジンの更新 | `WebKitUpdateWatcher`（Services/WebKitUpdateWatcher.swift） | ディスクの版と読み込んだ版の違い | 再起動の確認 |
 
@@ -230,26 +230,26 @@ sequenceDiagram
 | `state.mirror.json` | 同上 | 毎回 `state.json` のあと | 同上 | 同上（:279） | 書かない |
 | `state.prev.json` | StateStore.load | 起動時に読めた直後の写し | メイン | DurableFile（:92） | — |
 | `state.daily.json` | writeJob | その日の最初の書き込みの前 | `Vamos.StateStore` | DurableFile（:257-263） | — |
-| `backups/state-<日時>_s<n>.json` | writeJob → Snapshots | その時間の最初の書き込み | `Vamos.StateStore` | 24 時間は 1 時間ごと、7 日は 1 日ごと、計 64 MB まで（Services/DurableFile.swift:90-189） | — |
+| `backups/state-<日時>_s<n>.json` | writeJob → Snapshots | その時間の最初の書き込み | `Vamos.StateStore` | 24 時間は 1 時間ごと、7 日は 1 日ごと、計 64 MB まで（Services/DurableFile.swift:90-189）。履歴を消したとき・プロファイルを消したときは、`StateStore.replaceBackups` が今の状態を書いてから、prev・daily・世代の控えを今の状態の写し 1 つずつに置き換え、`state.v<N>.json`・`state.unreadable.json`・`state.*broken-*` を消す（`queue.sync`） | — |
 | `state.v<N>.json` | StateMigration | 版の移行の前に 1 回 | 読む側（メイン） | DurableFile（Services/StateStore.swift:163-169） | — |
 | `state.broken-*`、`*.broken-*` | DurableFile.moveAside | 読めなかったとき | 呼んだ側 | 改名、だめなら写す（Services/DurableFile.swift:57-74） | — |
 | `tabs/<ID>.state`（`interactionState`） | TabRuntime | アンロード時（`discard` の `removeSavedState: false`）、終了・スリープ（Services/TabRuntime.swift:613-624、669-680） | メイン | `Data.write(.atomic)`（fsync なし）（:676）。戻したら消す（:232）。閉じたら消す（:620-621）。起動時に持ち主のないものを消す（:683-691） | 書かない（:618-619、674） |
 | `history.sqlite`（＋ -wal・-shm） | HistoryStore → HistoryDatabase（開く・確かめる・作り直すのもキューの上。読み込みが届くまでの記録はメインで溜めて、届いてから流す） | ページの確定・題名の変更のたび、Arc の履歴の取り込み | 直列キュー `Vamos.History`（Services/HistoryStore.swift:160-161）。メインのメモリ上の写しが先に変わる（:77-89） | WAL、`synchronous=NORMAL`、`secure_delete=ON`（:200-203）。消したあと `wal_checkpoint(TRUNCATE)`（:541）。1 年で消す（:44）。壊れていたら脇へ残して作り直す（:166-195） | 記録しない（プライベートの TabRuntime に `onCommit` を付けない。App/PrivateSession.swift:19-30） |
 | `passwords.json` | PasswordStore | 保存・更新・削除・取り込みの最後はすぐ。使った日時（`markUsed`）は 5 秒まとめて書き、終了・スリープで `flush`（AppSession.saveEverything） | メイン（`@MainActor`。DurableFile の `F_FULLFSYNC` もメイン） | DurableFile。読めないファイルは改名して残し、控えから戻す（:91-117） | 使った日時を書かない（Services/Passwords/PasswordService.swift:267） |
-| `backups/passwords-*.json` | PasswordStore | 中身が変わった書き込みのたび（使った日時だけの書き込みでは取らない） | メイン | Snapshots | — |
-| キーチェーン「Vamos Passwords」 | PasswordStore | 保存・更新・削除、CSV の取り込み | メイン（取り込みの `SecItemAdd` だけ `Task.detached`。:303） | 汎用パスワード、`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`、暗号文（PasswordSealer）、`kSecAttrGeneric` に秘密でない手がかり（:383-392、456-467） | 読むだけ |
+| `backups/passwords-*.json` | PasswordStore | 中身が変わった書き込みのたび（使った日時だけの書き込みでは取らない）。削除・プロファイルの削除のあとは、ほかの世代から消した記録を除いて書き直す（`Snapshots.rewriteAll`、読めない控えは消す） | メイン | Snapshots | — |
+| キーチェーン「Vamos Passwords」 | PasswordStore | 保存・更新・削除、CSV の取り込み、起動時の移し替え（`recoverFromKeychain` → `migrateItem`） | メイン（取り込みの `SecItemAdd` だけ `Task.detached`） | 汎用パスワード、`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。中身は `KeychainEnvelope`（`VPH1`＋手がかりの JSON＋暗号文）。属性は ID・サービス名・版の印（`kSecAttrDescription`）だけで、`kSecAttrGeneric` は空。前の版が属性に置いた手がかりは、起動時に 1 項目ずつ 1 回の `SecItemUpdate` で中身へ移す | 読むだけ |
 | キーチェーン「Vamos Passwords Keys」 | PasswordSealer | 初めて封をするとき | メイン | Secure Enclave の鍵の表現（`.privateKeyUsage`・`.userPresence`）と HMAC の鍵（Services/Passwords/PasswordSealer.swift:134-199） | — |
 | `passkeys.json` | PasskeyStore | 作成・削除 | メイン | DurableFile。書けなければ鍵を捨てて失敗を返す（Services/Passkeys/PasskeyStore.swift:165-185、Services/Passkeys/PasskeyService.swift:83-98） | 受け口を入れない（使わない） |
-| `backups/passkeys-*.json` | PasskeyStore | 書くたびに毎回（Services/Passkeys/PasskeyStore.swift:180） | メイン | Snapshots。Secure Enclave の鍵の表現はこの記録の中にしかない（:58-59） | — |
+| `backups/passkeys-*.json` | PasskeyStore | 書くたびに毎回。削除・プロファイルの削除のあとは、ほかの世代から消した記録を除いて書き直す（`Snapshots.rewriteAll`） | メイン | Snapshots。Secure Enclave の鍵の表現はこの記録の中にしかない（:58-59） | — |
 | Secure Enclave の鍵（パスキー） | PasskeyStore.makeKey | 作成時 | メイン | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`、`.privateKeyUsage`・`.userPresence`（:196-201）。Secure Enclave のない Mac だけキーチェーン「Vamos Passkeys」（:205-216、237-245） | — |
 | `routing.json` | SpaceRouter | 変更のあと裏で（`scheduleSave`）、終了・スリープは同期（Services/SpaceRouter.swift:286-294） | 直列キュー `Vamos.SpaceRouter.save`（:43）。同期のときはメインが `sync` で待つ（:291） | DurableFile。1 時間に 1 回 `backups/routing-*.json`（:297-307）。読めなければ改名して控えから戻す（:56-70） | 学ばない（App/WindowManager.swift:40-42） |
-| `icons/<ホスト>.png` | FaviconStore | 読み込みの完了時（7 日に 1 回まで）、ピン留め・お気に入りの先取り | メイン（画像の変換だけ `Task.detached`。Services/FaviconStore.swift:122） | `Data.write(.atomic)`（:170） | 書かない（`persistent: false`。:16、166-173） |
+| `icons/<ホスト>.png` | FaviconStore | 読み込みの完了時（7 日に 1 回まで）、ピン留め・お気に入りの先取り | メイン（画像の変換だけ `Task.detached`） | `Data.write(.atomic)`。プロファイルで分けない。履歴を消したとき・プロファイルを消したとき（`AppSession.forgetTraces`）に、どこにも使われないホストのものを消す。起動時に 60 日より古く、サイドバー・アーカイブに出ていないものを裏で消す（`FaviconStore.pruneUnused`） | 書かない（`persistent: false`） |
 | 縮小画像 | TabThumbnails | タブを離れるとき・一覧を出す直前 | メイン | メモリだけ 12 枚 | 自分の TabRuntime の中だけ |
 | 広告ブロック `Blocker/state.json`・`raw/`・`current/`・WKContentRuleListStore | BlockerUpdater、ContentBlocker | 1 日 1 回の取り直し・初回のコンパイル | メイン（変換は `Task.detached`。Services/Blocker/BlockerUpdater.swift:197） | `.atomic`（:122、243）。新しい一式は `next/` に作ってから `current/` と入れ替える（:231-239）。コンパイル済みの規則は WebKit の `WKContentRuleListStore.default()`（Services/Blocker/ContentBlocker.swift:65） | 共有（読むだけ） |
 | サイトの権限 `permissions` | Browser.setPermission | 確認の答え | メイン → StateStore | `state.json` の一部（State/Browser.swift:808-813） | プライベートの Browser の中だけ（保存しない） |
 | サイトごとの拡大率 `Profile.zoom` | Browser.setZoom | ⌘+・⌘-・⌘0 | メイン → StateStore | `state.json` の一部（State/Browser.swift:857-875） | `transientZoom` にだけ（Services/TabRuntime.swift:498-501） |
 | ダウンロードしたファイル | DownloadManager | WKDownload | WebKit | `~/Downloads`、隔離の属性（Services/DownloadManager.swift:251-269） | 保存する。隔離の属性に元の URL を残さない（:266） |
-| `Imports/Arc-<日時>.json` | AppDelegate.backup | Arc の取り込み | メイン | `copyItem`（App/AppDelegate.swift:408-413） | — |
+| `Imports/Arc-<日時>.json` | ImportCopies.keep | Arc の取り込み | メイン | `copyItem`。最新の 1 つだけ。30 日で起動時に消す（AppSession の init）。履歴を消したとき・プロファイルを消したときに消す（Services/ImportCopies.swift） | — |
 | UserDefaults（このアプリの領域） | L10n.setChoice | 設定の「言語」 | メイン | `AppleLanguages`（App/L10n.swift:40-45） | — |
 | UserDefaults（旧ウィンドウ位置） | なし（読むだけ） | — | — | `setFrameUsingName("MainWindow")` は前の版の位置を読むだけ（UI/MainWindowController.swift:95-99） | — |
 | サイトのデータ（Cookie など） | WebKit | — | WebKit | `WKWebsiteDataStore(forIdentifier:)` をプロファイルごと（Services/TabRuntime.swift:107-113）。プロファイルを消すと `removeDataStore`、使用中なら次回の起動でやり直す（:650-661、App/AppSession.swift:70） | `nonPersistent()`（Services/TabRuntime.swift:160） |

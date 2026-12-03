@@ -21,7 +21,7 @@ struct RegressionReviewTests {
     @Test func 取り込みの途中でプロファイルを消すと_残りが孤児になって別のプロファイルに出る() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let file = directory.appending(path: "passwords.json")
         let store = PasswordStore(file: file, service: service)
@@ -48,7 +48,7 @@ struct RegressionReviewTests {
     @Test func 取り込み中に消したパスワードは_途中で終了すると戻る() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let file = directory.appending(path: "passwords.json")
         let store = PasswordStore(file: file, service: service)
@@ -71,7 +71,7 @@ struct RegressionReviewTests {
     @Test func 取り込み中の削除はすぐ書き_一覧を描き直す() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let file = directory.appending(path: "passwords.json")
         let store = PasswordStore(file: file, service: service)
@@ -103,7 +103,7 @@ struct RegressionReviewTests {
     @Test func 取り込み中はプロファイルを消せない() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let session = AppSession(directory: directory, dataStores: .memory, passwordService: service)
         let spare = session.browser.createProfile(name: "Spare")
@@ -130,7 +130,7 @@ struct RegressionReviewTests {
         let exporter = browser.openTab(url: URL(string: "about:blank")!, origin: .user, select: false)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests Regression \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests Regression "),
                                  downloadsDirectory: directory.appending(path: "Downloads"))
         var clock = Date()
         runtime.now = { clock }
@@ -183,7 +183,7 @@ struct RegressionReviewTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let downloads = directory.appending(path: "Downloads", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests Regression \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests Regression "),
                                  downloadsDirectory: downloads)
         let shownView = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))
@@ -247,7 +247,7 @@ struct RegressionReviewTests {
         let background = browser.openTab(url: URL(string: "about:blank")!, origin: .user, select: false)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests Regression \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests Regression "),
                                  downloadsDirectory: directory.appending(path: "Downloads"))
         let view = try #require(runtime.view(for: background))
         let frames = try await FrameCollector.collect(origin: "https://app.example/")
@@ -300,7 +300,7 @@ struct RegressionReviewTests {
     @Test func プロファイルを消しても_ほかのプロファイルの振り分けの学習は残る() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let session = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosTests Regression \(UUID())")
+        let session = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests Regression "))
         let browser = session.browser
         _ = browser.createSpace(name: "Work", color: SpaceColor.swatches[1], profileID: browser.state.profiles[0].id)
         var clock = Date()

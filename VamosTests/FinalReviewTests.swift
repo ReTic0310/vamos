@@ -66,20 +66,20 @@ final class FinalReviewStateTests {
         try? FileManager.default.removeItem(at: directory.appending(path: "backups"))
 
         // 1 回目：空の状態。仕事のパスキーは、ただ一つのプロファイルからも見えない
-        let first = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosFinalReview-\(UUID().uuidString)")
+        let first = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosFinalReview-"))
         #expect(first.browser.state.profiles.count == 1)
         let visible = first.runtime.passkeys.store.records(profileID: first.browser.state.profiles[0].id)
         #expect(!visible.isEmpty, "回復した回は、仕事のプロファイルのパスキーをどこからも使えない")
         first.saveEverything() // 終了
 
         // 2 回目：1 回目の state.json をふつうに読む（recovered ではない）
-        let second = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosFinalReview-\(UUID().uuidString)")
+        let second = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosFinalReview-"))
         #expect(second.notice == nil)
         #expect(FileManager.default.fileExists(atPath: tabState.path), "2 回目の起動で、元のタブの戻る・進むの記録を消した")
 
         // 利用者が、残された元の状態を戻す
         try good.write(to: store.stateURL)
-        let restored = AppSession(directory: directory, dataStores: .memory, passwordService: "VamosFinalReview-\(UUID().uuidString)")
+        let restored = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosFinalReview-"))
         #expect(restored.browser.state.profiles.map(\.id).contains(work))
         #expect(restored.runtime.passkeys.store.records.map(\.profileID) == [work], "パスキーの持ち主が 2 回目の起動で書き換わり、戻らない")
     }
@@ -88,7 +88,7 @@ final class FinalReviewStateTests {
 /// ダウンロードの関門（9.11）。本物の WKWebView と TabRuntime で確かめる
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct FinalReviewDownloadTests {
-    let passwordService = "VamosTests FinalReviewDownload \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests FinalReviewDownload ")
 
     /// 業務・銀行のサイトでよくある「隠した同じオリジンの iframe に /export を読ませてダウンロードする」作り。
     /// 書き出しに時間がかかる間に、利用者がほかのタブへ移った。応答が来たとき、そのタブは表示中でない。

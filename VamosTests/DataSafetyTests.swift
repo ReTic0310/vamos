@@ -333,7 +333,7 @@ extension HeavyDataTests {
 
         /// passwords.json を失うと、キーチェーンのパスワードが宙に浮き、どのサイトのものか分からなくなった
         @Test func パスワードの記録を失ってもキーチェーンから戻し_キーチェーンの項目は消さない() throws {
-            let service = "Vamos Passwords Test \(UUID().uuidString)"
+            let service = TestKeychain.service("Vamos Passwords Test ")
             defer { PasswordStore.removeAllKeychainItems(service: service) }
             let file = directory.appending(path: "passwords.json")
             let profile = UUID()
@@ -363,7 +363,7 @@ extension HeavyDataTests {
 
         /// 状態を失ってプロファイルが作り直されても、パスキーとパスワードの記録は先頭のプロファイルで見える
         @Test func 今はないプロファイルの記録は先頭のプロファイルへ移す() throws {
-            let service = "Vamos Passwords Test \(UUID().uuidString)"
+            let service = TestKeychain.service("Vamos Passwords Test ")
             defer { PasswordStore.removeAllKeychainItems(service: service) }
             let lost = UUID()
             let passwords = PasswordStore(file: directory.appending(path: "passwords.json"), service: service)

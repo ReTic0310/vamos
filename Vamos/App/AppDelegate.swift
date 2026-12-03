@@ -108,6 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let store = session.store, browser = session.browser, runtime = session.runtime, history = session.history
         let favicons = FaviconStore(directory: store.directory)
+        session.favicons = favicons
+        // 60 日開いていないサイトのアイコンを消す（サイドバー・アーカイブに出ているものは残す。7.4）
+        if session.newerVersion == nil { favicons.pruneUnused(keeping: browser.state.iconFileNames) }
         let windows = WindowManager(session: session, favicons: favicons)
         windows.onChanged = { [weak self] in self?.settings?.model.refresh() }
         // 外部リンクの振り分け（9.15）：動画の題名・チャンネルと会議の予定を手がかりにし、決めかねたら Apple Intelligence に聞く。何も知らせない
@@ -368,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "キャンセル"))
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            Self.backup(source.sidebar, into: directory)
+            ImportCopies.keep(source.sidebar, in: directory)
             browser.importArc(result, includeToday: today.state == .on)
             for (directory, profileID) in browser.arcProfileDirectories(result) {
                 guard let entries = histories[directory] else { continue }
@@ -410,13 +413,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         favicons.prefetch(browser.state.profiles.flatMap { $0.favorites.map { $0.savedURL ?? $0.url } } + browser.state.spaces.flatMap { urls($0.pinned) })
-    }
-
-    private static func backup(_ url: URL, into directory: URL) {
-        let folder = directory.appending(path: "Imports", directoryHint: .isDirectory)
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? FileManager.default.copyItem(at: url, to: folder.appending(path: "Arc-\(stamp).json"))
     }
 
     private func present(_ alert: NSAlert, _ handler: @escaping (NSApplication.ModalResponse) -> Void) {

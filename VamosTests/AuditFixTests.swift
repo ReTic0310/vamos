@@ -306,7 +306,7 @@ struct AuditFixTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "passwords.json")
         let entry = try seedPasswords(file, profileID: UUID())
-        let store = PasswordStore(file: file, service: "Vamos Passwords Test \(UUID().uuidString)")
+        let store = PasswordStore(file: file, service: TestKeychain.service("Vamos Passwords Test "))
         store.usedSaveDelay = .milliseconds(200)
         let used = Date(timeIntervalSince1970: 1_800_000_100)
         for i in 0..<5 { store.markUsed(entry.id, at: used.addingTimeInterval(Double(i))) }
@@ -326,7 +326,7 @@ struct AuditFixTests {
         let file = directory.appending(path: "passwords.json")
         let profile = UUID()
         let entry = try seedPasswords(file, profileID: profile)
-        let store = PasswordStore(file: file, service: "Vamos Passwords Test \(UUID().uuidString)")
+        let store = PasswordStore(file: file, service: TestKeychain.service("Vamos Passwords Test "))
         store.usedSaveDelay = .seconds(3600)
         let used = Date(timeIntervalSince1970: 1_800_000_200)
         store.markUsed(entry.id, at: used)
@@ -351,7 +351,7 @@ struct AuditFixTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "passwords.json")
         let entry = try seedPasswords(file, profileID: UUID())
-        let session = AppSession(directory: directory, dataStores: .memory, passwordService: "Vamos Passwords Test \(UUID().uuidString)")
+        let session = AppSession(directory: directory, dataStores: .memory, passwordService: TestKeychain.service("Vamos Passwords Test "))
         let store = session.runtime.passwords.store
         store.usedSaveDelay = .seconds(3600)
         let used = Date(timeIntervalSince1970: 1_800_000_300)

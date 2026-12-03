@@ -5,11 +5,18 @@ import WebKit
 import os
 
 /// ファビコン（7.2、12 章）。読み込み完了時に、ページの `link[rel~="icon"]` を隔離された世界から問い合わせ、
-/// なければ `/favicon.ico` を、Cookie を付けずに取得する。表示サイズに縮小して `icons/<ホスト名>.png` に置く
+/// なければ `/favicon.ico` を、Cookie を付けずに取得する。表示サイズに縮小して `icons/<ホスト名>.png` に置く。
+/// 置き場はプロファイルで分けない（同じサイトのアイコンは同じ）。そのかわり、見たサイトの名前を残さないよう、次のときに消す（7.4）：
+/// - 履歴を消したとき・プロファイルを消したとき：残るどのタブ・ピン留め・お気に入り・アーカイブ・（ほかのプロファイルの）履歴も使わないホストのもの
+/// - 起動時：`unusedAge`（60 日）より長く取り直していない（＝そのサイトを開いていない）もののうち、サイドバーに出ていないもの
 @MainActor
 final class FaviconStore {
     /// 取り直すまでの間隔
     private static let maxAge: TimeInterval = 7 * 24 * 3600
+    /// 使わなくなったとみなすまでの日数（ファイルの更新日時。開くたびに 7 日ごとに取り直すので、開いているサイトは新しい）
+    nonisolated static let unusedAge: TimeInterval = 60 * 24 * 3600
+    /// ファイルのないホストを覚える上限（多くのサイトを出しても増え続けない）
+    nonisolated static let missingLimit = 2000
     nonisolated static let pixelSize = 64
 
     private let directory: URL
@@ -51,6 +58,7 @@ final class FaviconStore {
         guard !missing.contains(host) else { return nil }
         diskReads += 1
         guard let image = NSImage(contentsOf: fileURL(host)) else {
+            if missing.count >= Self.missingLimit { missing.removeAll(keepingCapacity: true) }
             missing.insert(host)
             return nil
         }
@@ -215,7 +223,7 @@ final class FaviconStore {
             do {
                 try png.write(to: fileURL(host), options: .atomic)
             } catch {
-                logger.error("ファビコンを保存できない：\(String(describing: error), privacy: .public)")
+                logger.error("ファビコンを保存できない：\(String(describing: error), privacy: .private)")
                 return
             }
         }
@@ -227,8 +235,56 @@ final class FaviconStore {
     }
 
     private func fileURL(_ host: String) -> URL {
-        // ホスト名はファイル名に使える文字だけにする
-        let safe = host.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
-        return directory.appending(path: "\(safe).png")
+        directory.appending(path: Self.fileName(host: host))
+    }
+
+    /// ホスト名のファイル名（ファイル名に使える文字だけにする）
+    nonisolated static func fileName(host: String) -> String {
+        "\(host.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }).png"
+    }
+
+    /// その URL のアイコンのファイル名。http・https でなければ nil
+    nonisolated static func fileName(for url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host(percentEncoded: true)?.lowercased(), !host.isEmpty else { return nil }
+        return fileName(host: host)
+    }
+
+    // MARK: - 片付け（7.4）
+
+    /// `icons/` の中で、`keeping`（ファイル名）にないものを消す。`olderThan` を渡すと、更新日時がそれより前のものだけを消す。
+    /// 消したファイル名を返す
+    @discardableResult
+    nonisolated static func removeIcons(in directory: URL, keeping: Set<String>, olderThan date: Date? = nil) -> [String] {
+        let folder = directory.appending(path: "icons", directoryHint: .isDirectory)
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return [] }
+        var removed: [String] = []
+        for name in names where !keeping.contains(name) {
+            let url = folder.appending(path: name)
+            if let date {
+                let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? .distantPast
+                guard modified < date else { continue }
+            }
+            if (try? fm.removeItem(at: url)) != nil { removed.append(name) }
+        }
+        return removed
+    }
+
+    /// ディスクのアイコンを消したあと、メモリの写しも捨てる（次に描くときにディスクから読み直す）
+    func forgetRemoved() {
+        cache.removeAllObjects()
+        missing.removeAll()
+        onUpdate?()
+    }
+
+    /// 起動時：`unusedAge` より長く使っていない、`keeping`（サイドバーなどに出ているもの）にないアイコンを、裏のキューで消す
+    func pruneUnused(keeping: Set<String>, now: Date = Date()) {
+        guard persistent else { return }
+        let root = directory.deletingLastPathComponent()
+        let limit = now.addingTimeInterval(-Self.unusedAge)
+        Task.detached(priority: .utility) {
+            Self.removeIcons(in: root, keeping: keeping, olderThan: limit)
+        }
     }
 }

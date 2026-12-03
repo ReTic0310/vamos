@@ -208,8 +208,10 @@ enum CommandBarModel {
             // 語は空白を含まないので、題名と URL のどちらかに入っていれば「題名 URL」に入っているのと同じ
             needles.allSatisfy { key.title.utf8Contains($0) || key.url.utf8Contains($0) }
         }.map { historyRow($0.0) }
-        // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
-        rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
+        // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）。今の Space のプロファイルで閉じたものだけ
+        // （ほかのプロファイル＝別のアカウントで見たページを出さない。どのプロファイルのものか分からないものも出さない）
+        let archive = context.state.archive.filter { context.state.profileID(ofArchived: $0) == space.profileID }
+        rows += archive.filter { matches($0.title, $0.url) }.prefix(2).map {
             Suggestion(kind: .open($0.url), title: $0.title, detail: String(localized: "アーカイブ・") + shortURL($0.url), url: $0.url)
         }
         // 9. 検索候補（入力と同じ語は除く）

@@ -19,6 +19,15 @@ enum KeychainWipeGuard {
         guard !trimmed.isEmpty else { return false }
         return !(releaseServices + debugServices).contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
     }
+
+    /// そのサービス名の汎用パスワードの項目を、すべて消す（テストの片付け）。ファイルのキーチェーンでは SecItemDelete が
+    /// 1 回に 1 項目しか消さないことがあるので、無くなるまで繰り返す（回数に上限を置く）。消してよい名前かは呼ぶ側が確かめる
+    static func deleteAll(service: String, limit: Int = 10_000) {
+        guard allowsWipe(service: service) else { return }
+        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary
+        var count = 0
+        while count < limit, SecItemDelete(query) == errSecSuccess { count += 1 }
+    }
 }
 
 /// パスワードの暗号化（9.7）。キーチェーンには暗号文だけを置く。
@@ -186,10 +195,10 @@ final class PasswordSealer {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    /// テスト用：鍵の項目を消す（利用者の本物には、Release・Debug のどちらの名前にも使えない）
+    /// テスト用：鍵の項目（`<サービス名> Keys` のすべてのアカウント）を消す（利用者の本物には、Release・Debug のどちらの名前にも使えない）
     nonisolated static func removeKeys(service: String) {
         guard KeychainWipeGuard.allowsWipe(service: service) else { return }
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "\(service) Keys"] as CFDictionary)
+        KeychainWipeGuard.deleteAll(service: "\(service) Keys")
     }
 }
 

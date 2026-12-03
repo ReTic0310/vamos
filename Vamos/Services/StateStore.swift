@@ -173,7 +173,7 @@ final class StateStore {
                 }
             }
         } catch {
-            logger.error("\(url.lastPathComponent, privacy: .public) を読めない：\(String(describing: error), privacy: .public)")
+            logger.error("\(url.lastPathComponent, privacy: .public) を読めない：\(String(describing: error), privacy: .private)")
             return nil
         }
     }
@@ -251,7 +251,7 @@ final class StateStore {
             do {
                 data = try StateCoding.encoder().encode(state)
             } catch {
-                logger.error("エンコードに失敗：\(String(describing: error), privacy: .public)")
+                logger.error("エンコードに失敗：\(String(describing: error), privacy: .private)")
                 return
             }
             let fm = FileManager.default
@@ -270,7 +270,7 @@ final class StateStore {
             do {
                 _ = try StateMigration.decode(data) { _ in }
             } catch {
-                logger.error("書こうとした状態を読み戻せない。state.json は前のまま：\(String(describing: error), privacy: .public)")
+                logger.error("書こうとした状態を読み戻せない。state.json は前のまま：\(String(describing: error), privacy: .private)")
                 try? DurableFile.write(data, to: directory.appending(path: "state.unreadable.json"))
                 return
             }
@@ -290,6 +290,51 @@ final class StateStore {
     /// 書き込みの完了を待つ（テスト用）
     func waitForWrites() {
         queue.sync {}
+    }
+
+    /// 履歴を消したとき・プロファイルを消したとき（7.4、13 章）：`state` を今すぐ書き、すべての控えをその中身に置き換える。
+    /// 控え（`state.prev.json`・`state.daily.json`・`backups/state-*.json`）には、消した URL と題名（閉じたタブ、消したプロファイルのタブ）が
+    /// 残っているので、どれも今の状態の写しにする（古い世代は失う）。移行の前の写し（`state.v<N>.json`）・読み戻せなかった状態
+    /// （`state.unreadable.json`）・読めずに脇へ残した状態（`state.*broken-*`）も、同じものが残るので消す。
+    /// 安全のため、state.json と写しを書けて読み戻せてから、ほかを置き換える。書けなければ何も消さない
+    func replaceBackups(with state: BrowserState) {
+        guard !isReadOnly else { return }
+        latest = nil
+        pending?.cancel()
+        pending = nil
+        let stateURL = stateURL, mirrorURL = mirrorURL, prevURL = prevURL, dailyURL = dailyURL
+        let directory = directory, snapshots = snapshots, logger = logger
+        let date = now()
+        queue.sync {
+            let data: Data
+            do {
+                data = try StateCoding.encoder().encode(state)
+                _ = try StateMigration.decode(data) { _ in }
+                try DurableFile.write(data, to: stateURL)
+                try DurableFile.write(data, to: mirrorURL)
+            } catch {
+                logger.error("控えを置き換える前に、今の状態を書けない：\(String(describing: error), privacy: .private)")
+                return
+            }
+            let fm = FileManager.default
+            for url in [prevURL, dailyURL] where DurableFile.exists(url) {
+                if (try? DurableFile.write(data, to: url)) == nil { try? fm.removeItem(at: url) }
+                try? fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            }
+            snapshots.replaceAll(with: data, at: date)
+            let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+            for name in names where Self.isStaleCopy(name) {
+                try? fm.removeItem(at: directory.appending(path: name))
+            }
+        }
+    }
+
+    /// 消した記録を含みうる、状態の古い写しの名前（`state.v1.json`、`state.unreadable.json`、`state.broken-….json`、`state.prev.broken-….json` など）
+    nonisolated static func isStaleCopy(_ name: String) -> Bool {
+        guard name.hasPrefix("state.") else { return false }
+        if name == "state.unreadable.json" || name.contains(".broken-") { return true }
+        let rest = name.dropFirst("state.v".count)
+        return name.hasPrefix("state.v") && name.hasSuffix(".json") && rest.dropLast(".json".count).allSatisfy(\.isNumber) && rest.count > ".json".count
     }
 
     // MARK: - 部品
