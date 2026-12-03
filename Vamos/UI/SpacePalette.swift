@@ -20,6 +20,25 @@ struct SpacePalette: Equatable, Sendable {
     /// 強調の色
     var accent: String
 
+    /// 2・3 色を選んだ Space：それぞれの色を同じ作りで地の色にし、その順に並べたグラデーションにする。1 色なら `make(base:)` と同じ
+    static func make(colors: [String], dark: Bool, intensity: Double = 0.8, grain: Double = 0.2) -> SpacePalette {
+        guard let first = colors.first else { return make(base: "#808080", dark: dark, intensity: intensity, grain: grain) }
+        var palette = make(base: first, dark: dark, intensity: intensity, grain: grain)
+        guard colors.count > 1 else { return palette }
+        let tones = colors.map { make(base: $0, dark: dark, intensity: intensity, grain: grain).solid }
+        palette.stops = tones
+        palette.locations = tones.indices.map { Double($0) / Double(tones.count - 1) }
+        var average = tones[0]
+        for (i, tone) in tones.enumerated().dropFirst() { average = ColorMath.mix(average, tone, 1 / Double(i + 1)) }
+        palette.solid = average
+        let onLight = ColorMath.luminance(average) > 0.42
+        if onLight != palette.onLight {
+            palette.onLight = onLight
+            palette.fg = onLight ? ColorMath.mix(average, "#000000", 0.85) : ColorMath.mix(average, "#ffffff", 0.88)
+        }
+        return palette
+    }
+
     /// `intensity` は色の濃さ（0〜1、Arc の既定は 0.8）。`grain` は粒子の量（0〜1）
     static func make(base: String, dark: Bool, intensity: Double = 0.8, grain: Double = 0.2) -> SpacePalette {
         let base = ColorMath.normalize(base)

@@ -39,6 +39,28 @@ struct Space: Codable, Equatable, Identifiable, Sendable {
     /// その Space で最後に選んでいたタブ。お気に入りを指してもよい
     var selectedTabID: UUID?
     var split: Split?
+    /// 配色の細かな設定（Arc の配色の画面）。ない（前の版の状態）なら既定
+    var theme: SpaceTheme?
+}
+
+/// Space の配色（9.2）。`Space.color` が 1 色目で、ここには 2・3 色目と、外観・粒子・濃さを持つ
+struct SpaceTheme: Codable, Equatable, Sendable {
+    enum Mode: String, Codable, Sendable {
+        /// macOS の外観に従う
+        case auto
+        case light
+        case dark
+    }
+
+    var mode: Mode = .auto
+    /// 2・3 色目（`#RRGGBB`）。グラデーションになる
+    var extra: [String] = []
+    /// 粒子の量（0〜1）
+    var grain: Double = 0.2
+    /// 色の濃さ（0〜1）
+    var intensity: Double = 0.8
+
+    static let maxColors = 3
 }
 
 struct Tab: Codable, Equatable, Identifiable, Sendable {

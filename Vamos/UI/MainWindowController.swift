@@ -23,6 +23,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 検索バーを開いたときのタブ（タブを替えたら閉じる）
     private var findTabID: UUID?
     private var commandBar: CommandBarView?
+    /// Space の配色の画面（サイドバーの右に出すカード）
+    private var spaceCard: SpaceThemeOverlay?
 
     private var sidebarLeading: NSLayoutConstraint!
     private var sidebarTop: NSLayoutConstraint!
@@ -133,6 +135,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
 
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
+        sidebar.onEditSpace = { [weak self] id in self?.showSpaceCard(id) }
         sidebar.audioState = { [weak self] id in self?.runtime.audioState(of: id) ?? .silent }
         sidebar.onToggleMute = { [weak self] id in self?.runtime.toggleMute(id) }
         // サイドバーのタブを Web 表示の左右の半分へ落とすと並べる（9.13）
@@ -195,9 +198,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func render() {
         guard let window else { return }
         // 色はサイドバーの地と、Web 表示の周りの余白にだけ使う（9.2）
-        let palette = SpacePalette.make(base: browser.activeSpace.color, dark: Theme.isDark(root.effectiveAppearance))
+        let space = browser.activeSpace
+        let theme = space.theme ?? SpaceTheme()
+        let palette = SpacePalette.make(colors: [space.color] + theme.extra, dark: Self.isDark(theme, in: root.effectiveAppearance),
+                                        intensity: theme.intensity, grain: theme.grain)
         Theme.apply(palette)
         background.apply(palette)
+        if let spaceCard {
+            if spaceCard.spaceID != browser.state.activeSpaceID { spaceCard.close() } else { spaceCard.needsLayout = true }
+        }
         window.backgroundColor = Theme.colors.solid
         applyLayout(animated: layoutKey != nil)
         sidebar.render()
@@ -344,7 +353,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil,
+            guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil, self.spaceCard == nil,
                   let window = self.window else { return }
             // ポインタがまだサイドバーか左端にあれば隠さない
             let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -635,14 +644,55 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func selectPreviousSpace(_ sender: Any?) { browser.switchSpace(offset: -1) }
     @objc func selectSpaceAtIndex(_ sender: NSMenuItem) { browser.switchSpace(atIndex: sender.tag) }
 
-    @objc func newSpace(_ sender: Any?) {
+    @objc func newSpace(_ sender: Any?) { showSpaceCard(nil) }
+
+    @objc func editSpace(_ sender: Any?) { showSpaceCard(browser.activeSpace.id) }
+
+    /// 配色の画面（Arc と同じく、今の Space の地を見ながら選ぶ）。ほかの Space なら先にそこへ移る。
+    /// nil なら新しい Space を作り、名前の欄を選んだ状態で出す
+    private func showSpaceCard(_ id: UUID?) {
+        spaceCard?.close()
         if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
-        sidebar.showSpaceEditor(nil)
+        let isNew = id == nil
+        let spaceID = id ?? browser.createSpace(name: "Space \(browser.state.spaces.count + 1)",
+                                                color: SpaceColor.swatches[browser.state.spaces.count % SpaceColor.swatches.count],
+                                                profileID: browser.activeSpace.profileID)
+        if browser.state.activeSpaceID != spaceID { browser.switchSpace(spaceID) }
+        hideURLBar()
+        let card = SpaceThemeOverlay(browser: browser, spaceID: spaceID, focusName: isNew)
+        card.anchorX = { [weak self] in
+            guard let self else { return 0 }
+            return self.sidebar.isHidden ? 0 : self.sidebar.frame.maxX
+        }
+        card.onClose = { [weak self, weak card] in
+            guard let self, self.spaceCard === card else { return }
+            self.spaceCard = nil
+            if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
+            self.scheduleSidebarHide()
+        }
+        card.onDelete = { [weak self] id in self?.sidebar.confirmDeleteSpace(id) }
+        card.frame = root.bounds
+        card.autoresizingMask = [.width, .height]
+        root.addSubview(card)
+        spaceCard = card
+        card.layoutSubtreeIfNeeded()
+        card.focus()
+        if !Theme.reduceMotion {
+            card.alphaValue = 0
+            Theme.animate(0.16) { card.animator().alphaValue = 1 }
+        }
     }
 
-    @objc func editSpace(_ sender: Any?) {
-        if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
-        sidebar.showSpaceEditor(browser.activeSpace.id)
+    nonisolated static func isDark(_ theme: SpaceTheme, systemDark: Bool) -> Bool {
+        switch theme.mode {
+        case .auto: systemDark
+        case .light: false
+        case .dark: true
+        }
+    }
+
+    static func isDark(_ theme: SpaceTheme, in appearance: NSAppearance) -> Bool {
+        isDark(theme, systemDark: Theme.isDark(appearance))
     }
 
 

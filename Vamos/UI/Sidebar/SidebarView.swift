@@ -335,16 +335,10 @@ final class SidebarView: NSView {
 
     // MARK: - Space の作成・編集・削除
 
-    /// nil なら新しい Space を作る
-    func showSpaceEditor(_ id: UUID?) {
-        let editor = SpaceEditor(browser: browser, spaceID: id)
-        // カラーパネルを使っても閉じないように、外の窓の操作では閉じない
-        let popover = SolidPopover.make(editor, behavior: .semitransient)
-        editor.onDone = { [weak popover] in popover?.close() }
-        editor.onDelete = { [weak self] id in self?.confirmDeleteSpace(id) }
-        let anchor = switcher.anchor(for: id)
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-    }
+    /// 配色の画面を出す（nil なら新しい Space を作ってから）。カードはウィンドウが出す
+    var onEditSpace: ((UUID?) -> Void)?
+
+    func showSpaceEditor(_ id: UUID?) { onEditSpace?(id) }
 
     func confirmDeleteSpace(_ id: UUID) {
         guard let window, let space = browser.state.space(id), browser.state.spaces.count > 1 else { return }

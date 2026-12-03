@@ -270,10 +270,11 @@ extension Browser {
     }
 
     /// プロファイルを変えたら、その Space のタブは新しいプロファイルで読み込み直す
-    func updateSpace(_ id: UUID, name: String? = nil, color: String? = nil, profileID: UUID? = nil) {
+    func updateSpace(_ id: UUID, name: String? = nil, color: String? = nil, theme: SpaceTheme? = nil, profileID: UUID? = nil) {
         guard let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { state.spaces[s].name = name }
         if let color { state.spaces[s].color = color }
+        if let theme { state.spaces[s].theme = theme }
         if let profileID, profileID != state.spaces[s].profileID, state.profile(profileID) != nil {
             let space = state.spaces[s]
             let ids = space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
