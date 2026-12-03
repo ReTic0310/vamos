@@ -411,8 +411,9 @@ private final class RowView: NSTableRowView {
         hovered = false
     }
 
+    /// 上下を少し空け、選んでいる行とホバーの行が並んでもくっつかないようにする
     private var shape: NSBezierPath {
-        NSBezierPath(roundedRect: bounds.insetBy(dx: Theme.sidebarInset, dy: 0), xRadius: Theme.rowRadius, yRadius: Theme.rowRadius)
+        NSBezierPath(roundedRect: bounds.insetBy(dx: Theme.sidebarInset, dy: 1.5), xRadius: Theme.rowRadius, yRadius: Theme.rowRadius)
     }
 
     /// 選んでいる行は白く浮かせる（Arc と同じ）
