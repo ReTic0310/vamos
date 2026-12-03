@@ -18,6 +18,8 @@ enum Theme {
     static let sidebarInset: CGFloat = 8
     /// 信号機のボタンの行の高さ（サイドバーの上端と、上に出す URL バーで共通）
     static let headerHeight: CGFloat = 40
+    /// 上の URL バー（toolbar・hover とも）。Arc と同じく薄く
+    static let urlBarHeight: CGFloat = 30
     static let quick: TimeInterval = 0.15
     static let slide: TimeInterval = 0.2
 

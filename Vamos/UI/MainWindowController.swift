@@ -100,13 +100,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             toolbarLeading,
             urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
             urlBar.topAnchor.constraint(equalTo: root.topAnchor),
-            urlBar.heightAnchor.constraint(equalToConstant: Theme.headerHeight),
+            urlBar.heightAnchor.constraint(equalToConstant: Theme.urlBarHeight),
         ]
         hoverConstraints = [
             urlBar.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor, constant: 8),
             urlBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -8),
             hoverBarTop,
-            urlBar.heightAnchor.constraint(equalToConstant: 38),
+            urlBar.heightAnchor.constraint(equalToConstant: Theme.urlBarHeight),
         ]
         NSLayoutConstraint.activate([
             background.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -316,7 +316,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
         let changes = { [self] in
             webLeading.animator().constant = pinned ? width : margin
-            webTop.animator().constant = mode == .toolbar ? Theme.headerHeight : margin
+            webTop.animator().constant = mode == .toolbar ? Theme.urlBarHeight : margin
             sidebarTop.animator().constant = pinned ? 0 : inset
             sidebarBottom.animator().constant = pinned ? 0 : -inset
             sidebarLeading.animator().constant = pinned ? 0 : (isFloatingShown ? inset : -(width + 20))

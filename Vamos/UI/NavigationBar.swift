@@ -11,17 +11,23 @@ struct NavigationState: Equatable {
 /// 戻る・進む・再読み込み（読み込み中は中止）のボタンの組
 @MainActor
 final class NavigationButtons: NSStackView {
-    let back = IconButton("arrow.left", "戻る（⌘[）")
-    let forward = IconButton("arrow.right", "進む（⌘]）")
-    let reload = IconButton("arrow.clockwise", "再読み込み（⌘R）")
+    let back: IconButton
+    let forward: IconButton
+    let reload: IconButton
     var onBack: (() -> Void)?
     var onForward: (() -> Void)?
     var onReload: (() -> Void)?
     var onStop: (() -> Void)?
     private var isLoading = false
 
-    init() {
+    /// `compact`：URL バー用の小さなボタン
+    init(compact: Bool = false) {
+        let size: CGFloat = compact ? 24 : 28
+        back = IconButton("arrow.left", "戻る（⌘[）", size: size)
+        forward = IconButton("arrow.right", "進む（⌘]）", size: size)
+        reload = IconButton("arrow.clockwise", "再読み込み（⌘R）", size: size)
         super.init(frame: .zero)
+        if compact { for button in [back, forward, reload] { button.symbolSize = 12.5 } }
         orientation = .horizontal
         spacing = 2
         translatesAutoresizingMaskIntoConstraints = false
@@ -231,11 +237,11 @@ final class WindowControls: NSView {
 @MainActor
 final class URLBar: NSView {
     let controls = WindowControls()
-    let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）")
-    let navigation = NavigationButtons()
-    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 24)
+    let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）", size: 24)
+    let navigation = NavigationButtons(compact: true)
+    private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 22)
     /// 翻訳（日本語以外のページだけ出す。9.14）
-    private let translate = IconButton("translate", "日本語に翻訳", size: 24)
+    private let translate = IconButton("translate", "日本語に翻訳", size: 22)
     private let urlField = URLLabel()
     private let left = NSStackView()
     private let center = NSStackView()
@@ -267,6 +273,7 @@ final class URLBar: NSView {
         left.addArrangedSubview(controls)
         left.addArrangedSubview(toggle)
         left.addArrangedSubview(navigation)
+        toggle.symbolSize = 12.5
         center.orientation = .horizontal
         center.spacing = 0
         center.translatesAutoresizingMaskIntoConstraints = false
@@ -275,7 +282,7 @@ final class URLBar: NSView {
         center.addArrangedSubview(copy)
         center.addArrangedSubview(urlField)
         translate.isHidden = true
-        translate.symbolSize = 12.5
+        translate.symbolSize = 11.5
         translate.onClick = { [weak self] in self?.onTranslate?() }
         addSubview(left)
         addSubview(center)
@@ -290,7 +297,7 @@ final class URLBar: NSView {
             center.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
         ])
         copy.onClick = { [weak self] in self?.onCopy?() }
-        copy.symbolSize = 12
+        copy.symbolSize = 11
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.22)
         shadow.shadowBlurRadius = 14
@@ -324,7 +331,7 @@ final class URLBar: NSView {
         case .hover:
             // 地と同じ色の板を浮かせる
             layer?.backgroundColor = colors.solid.cgColor
-            layer?.cornerRadius = 12
+            layer?.cornerRadius = 10
             layer?.cornerCurve = .continuous
             layer?.borderWidth = 0.5
             layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor
@@ -360,10 +367,10 @@ private final class URLLabel: HoverView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    private var text: NSAttributedString { URLText.compact(url, size: 12.5) }
+    private var text: NSAttributedString { URLText.compact(url, size: 12) }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(text.size().width) + 12, height: 24)
+        NSSize(width: ceil(text.size().width) + 12, height: 22)
     }
 
     override func draw(_ dirtyRect: NSRect) {
