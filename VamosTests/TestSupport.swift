@@ -79,6 +79,13 @@ func runJS(_ webView: WKWebView, _ body: String, timeoutMS: Int = 5000, in frame
     return box.value
 }
 
+extension Browser {
+    /// 今のウィンドウから見た Browser（画面の部品に渡す）
+    var windowView: WindowBrowser {
+        WindowBrowser(model: self, windowID: focusedWindowID ?? state.windows[0].id)
+    }
+}
+
 // MARK: - 確認の画面
 
 /// 画面に出さない窓（ビューを窓に入れたときの動きを試す）

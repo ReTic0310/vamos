@@ -216,9 +216,9 @@ struct PerformanceTests {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfIcons-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let favicons = FaviconStore(directory: dir)
-        var outline = SidebarOutline(browser: browser, favicons: favicons)
+        var outline = SidebarOutline(browser: browser.windowView, favicons: favicons)
         let first = await Self.measure("sidebar first render 500 tabs", runs: 5) {
-            outline = SidebarOutline(browser: browser, favicons: favicons)
+            outline = SidebarOutline(browser: browser.windowView, favicons: favicons)
             outline.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
             outline.render()
         }
@@ -241,7 +241,7 @@ struct PerformanceTests {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfCover-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let browser = Browser(state: Self.bigState(tabs: 5_000))
-        let sidebar = SidebarView(browser: browser, favicons: FaviconStore(directory: dir))
+        let sidebar = SidebarView(browser: browser.windowView, favicons: FaviconStore(directory: dir))
         sidebar.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
         content.addSubview(sidebar)
         sidebar.render()

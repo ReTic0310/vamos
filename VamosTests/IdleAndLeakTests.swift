@@ -95,7 +95,7 @@ struct IdleAndLeakTests {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosLeakRows-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let browser = Browser(state: .initial())
-        let outline = SidebarOutline(browser: browser, favicons: FaviconStore(directory: dir))
+        let outline = SidebarOutline(browser: browser.windowView, favicons: FaviconStore(directory: dir))
         let ids = (0..<50).map { _ in browser.openTab(url: URL(string: "https://example.com/")!, origin: .user, select: false) }
         outline.render()
         // 区切り線と「新しいタブ」の 2 行を足す
@@ -170,17 +170,17 @@ struct IdleAndLeakTests {
         weak var library: LibraryView?
         weak var card: SpaceThemeOverlay?
         autoreleasepool {
-            let b = CommandBarView(browser: browser, favicons: favicons, history: history.all(profileID: browser.activeSpace.profileID), mode: .newTab)
+            let b = CommandBarView(browser: browser.windowView, favicons: favicons, history: history.all(profileID: browser.activeSpace.profileID), mode: .newTab)
             host.addSubview(b)
             b.close()
             bar = b
             for category in [LibraryView.Category.history, .archive, .downloads] {
-                let l = LibraryView(browser: browser, favicons: favicons, history: history, downloads: downloads, category: category)
+                let l = LibraryView(browser: browser.windowView, favicons: favicons, history: history, downloads: downloads, category: category)
                 host.addSubview(l)
                 l.close()
                 library = l
             }
-            let c = SpaceThemeOverlay(browser: browser, spaceID: browser.activeSpace.id)
+            let c = SpaceThemeOverlay(browser: browser.windowView, spaceID: browser.activeSpace.id)
             host.addSubview(c)
             c.close()
             card = c

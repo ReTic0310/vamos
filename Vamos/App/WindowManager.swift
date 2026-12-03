@@ -40,7 +40,9 @@ final class WindowManager {
 
     /// あるタブの実行環境からの知らせを、そのタブを持つウィンドウへ配る
     private func connect(_ runtime: TabRuntime, isPrivate: Bool) {
-        func targets() -> [MainWindowController] { controllers.filter { $0.runtimeID == ObjectIdentifier(runtime) } }
+        // runtime 自身は捕まえない（プライベートのものは、閉じたら手放す）
+        let runtimeID = ObjectIdentifier(runtime)
+        let targets: () -> [MainWindowController] = { [weak self] in self?.controllers.filter { $0.runtimeID == runtimeID } ?? [] }
         runtime.onFullscreenChange = { id, on in targets().forEach { $0.pageFullscreenChanged(id, on) } }
         runtime.onNavigationStateChange = { id in targets().forEach { $0.navigationStateChanged(id) } }
         runtime.onAudioChange = { _ in targets().forEach { $0.render() } }
