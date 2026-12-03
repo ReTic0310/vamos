@@ -33,6 +33,14 @@ enum MainMenu {
         }
     }
 
+    /// JIS 配列の ⌘^（US 配列の = と同じ位置のキー）でも拡大する。JIS では + が ⇧; にあり、= は ⇧− なので、
+    /// メニューの ⌘+・⌘= だけでは ⇧ なしで押せない。キーの位置と文字の両方で見る（ほかの配列の同じ位置のキーは奪わない）
+    static func zoomShortcut(_ event: NSEvent) -> Selector? {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard mods == [.command], event.keyCode == 24, event.charactersIgnoringModifiers == "^" else { return nil }
+        return Selector(("zoomIn:"))
+    }
+
     // MARK: - 各メニュー
 
     private static func appMenu() -> NSMenu {
@@ -112,6 +120,11 @@ enum MainMenu {
         menu.addItem(item(String(localized: "再読み込み"), "reloadPage:", "r"))                                 // F-01
         menu.addItem(item(String(localized: "読み込みを中止"), "stopLoading:", "."))
         menu.addItem(item(String(localized: "拡大"), "zoomIn:", "+"))
+        // ⌘=（⇧ なし）でも拡大する（Safari・Chrome・Arc と同じ）。同じ名前を 2 つ並べないよう、キーだけ効かせる
+        let zoomInEqual = item(String(localized: "拡大"), "zoomIn:", "=")
+        zoomInEqual.isHidden = true
+        zoomInEqual.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(zoomInEqual)
         menu.addItem(item(String(localized: "縮小"), "zoomOut:", "-"))
         menu.addItem(item(String(localized: "実寸"), "actualSize:", "0"))
         menu.addItem(.separator())

@@ -22,6 +22,9 @@ final class PrivateSession {
         runtime = TabRuntime(privateFor: main, browser: browser, passwordProfileID: passwordProfileID)
         favicons = FaviconStore(directory: iconDirectory, persistent: false)
         runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
+        // 自動アンロード（9.4、9.17）：ふだんのタブと同じ決まりで外す（読み込み済みの上限とメモリ逼迫）。プライベートはタブの状態を
+        // 書かないので、外したタブは選び直すと最後の URL を読み込み直し、戻る・進むの履歴はなくなる。外さないと、開くほど際限なく増える
+        if main.isAutoUnloadEnabled { runtime.startAutoUnload() }
         // persist は付けない（保存しない）
         browser.onEvent = { [weak self] in self?.handle($0) }
     }

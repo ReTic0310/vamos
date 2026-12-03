@@ -49,6 +49,8 @@ extension UnloadPolicy {
         var downloading = false
         /// 通知を許可したサイトのお気に入りとピン留め
         var notifies = false
+        /// 利用者が入力欄に打ち込み、まだ送っていない（UnsavedInput）。アンロードすると打った文字を失う
+        var unsavedInput = false
         /// 最後に表示した（表示から外れた）ときからの秒数
         var idle: TimeInterval = .infinity
     }
@@ -60,9 +62,9 @@ extension UnloadPolicy {
         case keepIfPlaying
     }
 
-    /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけを残す
+    /// アンロードしないタブ（9.4）。critical のときは、表示中・カメラ・マイクの使用中・送っていない入力のあるものだけを残す
     static func protection(_ s: Signals, critical: Bool) -> Protection {
-        if s.displayed || s.capturing { return .keep }
+        if s.displayed || s.capturing || s.unsavedInput { return .keep }
         if critical { return .unload }
         if s.loading || s.fullscreen || s.downloading || s.notifies || s.idle < grace { return .keep }
         return .keepIfPlaying
@@ -71,6 +73,30 @@ extension UnloadPolicy {
     /// 自動アーカイブで移さないタブ（9.5）：カメラ・マイクの使用中と、音や動画の再生中。表示中と分割の相手は Browser が見る
     static func archiveProtection(_ s: Signals) -> Protection {
         s.capturing ? .keep : .keepIfPlaying
+    }
+}
+
+/// 再生中かをまとめて尋ねる 1 回分（TabRuntime）。答えが揃うか、期限で `finish` されたら一度だけ返す。
+/// 答えなかったタブは守る側に入れる（応答しないページを、再生中でないと決めつけて外さない）
+@MainActor
+final class PlaybackQuery {
+    private var pending: Set<UUID>
+    private var playing = Set<UUID>()
+    var continuation: CheckedContinuation<Set<UUID>, Never>?
+
+    init(pending: Set<UUID>) { self.pending = pending }
+
+    func answer(_ id: UUID, playing isPlaying: Bool) {
+        guard continuation != nil, pending.remove(id) != nil else { return }
+        if isPlaying { playing.insert(id) }
+        if pending.isEmpty { finish() }
+    }
+
+    /// 今までの答えと、まだ答えていないタブを返す。2 回目からは何もしない
+    func finish() {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(returning: playing.union(pending))
     }
 }
 

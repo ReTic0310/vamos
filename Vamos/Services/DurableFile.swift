@@ -218,6 +218,11 @@ final class InstanceLock: @unchecked Sendable {
         }
     }
 
+    /// `acquire` と同じだが、待つ間もメインスレッドを止めない（起動し直したとき、起動を済ませてから待つ）
+    static func acquireWaiting(directory: URL, waiting: Duration, interval: Duration = .milliseconds(100)) async -> InstanceLock? {
+        await Task.detached { acquire(directory: directory, waiting: waiting, interval: interval) }.value
+    }
+
     deinit {
         guard fd >= 0 else { return }
         flock(fd, LOCK_UN)

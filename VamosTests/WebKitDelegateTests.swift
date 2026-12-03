@@ -36,6 +36,10 @@ struct WebKitDelegateTests {
             "webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:",
             "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:",
             "webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:",
+            // 非公開の受け口（WKUIDelegatePrivate）：ページの window.print() と、右クリックのダウンロード
+            "_webView:printFrame:pdfFirstPageSize:completionHandler:",
+            "_webView:printFrame:",
+            "_webView:contextMenuDidCreateDownload:",
         ]).isEmpty)
     }
 
@@ -47,6 +51,7 @@ struct WebKitDelegateTests {
         ]).isEmpty)
         #expect(missing(LinkHoverHandler.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
         #expect(missing(PageTranslator.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
+        #expect(missing(UnsavedInputHandler.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
         #expect(missing(PasskeyService.self, ["userContentController:didReceiveScriptMessage:replyHandler:"]).isEmpty)
         #expect(missing(NotificationService.self, [
             "userContentController:didReceiveScriptMessage:replyHandler:",

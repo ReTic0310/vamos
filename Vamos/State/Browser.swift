@@ -46,9 +46,12 @@ final class Browser {
     let display = TabDisplay()
     /// 保存しない拡大率（プライベートのウィンドウなど、state にないプロファイル）。終了で消える（9.0）
     var transientZoom: [UUID: [String: Double]] = [:]
+    /// どれかのウィンドウ（と今の見え方）で、選んでいるか分割に入っているタブ。ここから外れたタブに時刻を残す（自動アーカイブ。9.5）
+    private var heldTabIDs: Set<UUID> = []
 
     init(state: BrowserState) {
         self.state = state.repaired().withWindow()
+        heldTabIDs = currentlyHeldTabIDs()
     }
 
     // MARK: - 読み取り
@@ -80,6 +83,12 @@ final class Browser {
         if case .page(let opener) = origin, let window = window(showing: opener), window != state.focusedWindowID {
             return perform(in: window) { openTab(id: id, url: url, origin: origin, select: select, spaceID: spaceID) }
         }
+        // 開いた元をどのウィンドウも表示していない（裏の Space のタブ）：開いた元の Space に開く。今の Space ではないので選ばない
+        var spaceID = spaceID, select = select
+        if spaceID == nil, case .page(let opener) = origin, let home = homeSpaceID(of: opener), home != state.activeSpaceID {
+            spaceID = home
+            select = false
+        }
         if select, let spaceID, spaceID != state.activeSpaceID, state.space(spaceID) != nil {
             state.activeSpaceID = spaceID
         }
@@ -105,6 +114,14 @@ final class Browser {
 
     /// ページが開いたタブか（⌘ クリック・ページが開いた窓。開いた元を覚えているあいだ）
     func isOpenedByPage(_ id: UUID) -> Bool { openers[id] != nil }
+
+    /// そのタブのある Space（「タブ」かピン留め）。お気に入りは Space に属さないので nil
+    private func homeSpaceID(of tab: UUID) -> UUID? {
+        switch state.place(of: tab) {
+        case .tab(let spaceID)?, .pinned(let spaceID)?: spaceID
+        default: nil
+        }
+    }
 
     // MARK: - 選択
 
@@ -152,13 +169,7 @@ final class Browser {
     /// そのタブを今のウィンドウで表示する。今の Space から選べなければ、そのタブのある Space へ移ってから選ぶ（通知を押したときなど）
     func reveal(_ id: UUID) {
         if !state.reachableTabIDs(in: activeSpace).contains(id) {
-            let home: UUID? = {
-                switch state.place(of: id) {
-                case .tab(let spaceID)?, .pinned(let spaceID)?: spaceID
-                default: nil
-                }
-            }()
-            guard let target = home ?? state.spaces.first(where: { state.reachableTabIDs(in: $0).contains(id) })?.id else { return }
+            guard let target = homeSpaceID(of: id) ?? state.spaces.first(where: { state.reachableTabIDs(in: $0).contains(id) })?.id else { return }
             state.activeSpaceID = target
         }
         selectTab(id)
@@ -325,6 +336,7 @@ final class Browser {
     func commit() {
         pruneSplits()
         reconcileWindows()
+        stampReleasedTabs()
         persist?(state)
         onEvent?(.changed)
     }
@@ -347,6 +359,8 @@ extension Browser {
         state.load(state.windows[w])
         state.focusedWindowID = id
         visited = visitedByWindow.removeValue(forKey: id) ?? []
+        // 閉じたウィンドウの見え方が、ここで今の値から外れることがある
+        stampReleasedTabs()
         persist?(state)
     }
 
@@ -430,6 +444,34 @@ extension Browser {
     private func claimDisplayedTabs() {
         guard let focused = state.focusedWindowID else { return }
         for tab in wantedTabs(in: focused) { display.selected(tab, in: focused) }
+    }
+
+    /// 選んでいるか分割に入っているタブ：Space ごとの今の見え方（ウィンドウが 1 つもないときは、次に開くウィンドウが使う最後の見え方）と、
+    /// すべてのウィンドウの見え方。自動アーカイブが移さないタブと同じ（archiveStaleTabs）
+    private func currentlyHeldTabIDs() -> Set<UUID> {
+        var held = Set<UUID>()
+        for space in state.spaces {
+            held.formUnion([space.selectedTabID, space.split?.leftTabID, space.split?.rightTabID].compactMap { $0 })
+        }
+        for window in state.windows {
+            for view in window.spaces {
+                held.formUnion([view.selectedTabID, view.split?.leftTabID, view.split?.rightTabID].compactMap { $0 })
+            }
+        }
+        return held
+    }
+
+    /// 選んでいる・分割に入っている役から外れたタブに、外れた時刻を残す。selectTab を通らずに外れる道（ウィンドウを閉じた、
+    /// 別の Space へ移した、分割を解いた・組み替えた、ほかの変更で分割が解けた）でも、外れたとたんに自動アーカイブされないようにする（9.5）
+    private func stampReleasedTabs() {
+        let held = currentlyHeldTabIDs()
+        let released = heldTabIDs.subtracting(held)
+        heldTabIDs = held
+        guard !released.isEmpty else { return }
+        let date = now()
+        for id in released {
+            state.updateTab(id) { $0.lastActiveAt = max($0.lastActiveAt, date) }
+        }
     }
 
     private func syncFocusedWindow() {
@@ -871,6 +913,14 @@ extension Browser {
             }
         }
         if case .space(let target) = destination, target == space.id { return }
+        // 置けない先なら、取り除く前にやめる（取り除いてから置けないと、項目を失う）
+        switch destination {
+        case .space(let target):
+            guard state.space(target) != nil else { return }
+        case .favorites:
+            guard !isFolder, state.profile(space.profileID) != nil else { return }
+        default: break
+        }
         let fromProfile = isFolder ? space.profileID : state.profileID(ofTab: id)
         let movedTabIDs = isFolder ? (space.pinned.folder(id).map { Node.folder($0).allTabs.map(\.id) } ?? []) : [id]
 
@@ -913,12 +963,16 @@ extension Browser {
         case .tabs(let index):
             guard case .tab(var tab) = node else { return }
             tab.savedURL = nil
+            // ピン留めやお気に入りから「タブ」へ出したものは、今出した時刻から自動アーカイブの時間を数える（9.5）
+            if case .tab? = sourcePlace {} else { tab.lastActiveAt = max(tab.lastActiveAt, now()) }
             state.spaces[s].tabs.insert(tab, at: max(0, min(index - adjust, state.spaces[s].tabs.count)))
         case .space(let target):
             guard let t = state.spaces.firstIndex(where: { $0.id == target }) else { return }
             toProfile = state.spaces[t].profileID
             if case .tab(var tab) = node, sourcePlace.map({ !$0.isSaved }) ?? false {
                 tab.savedURL = nil
+                // 移した先では選ばれずに並ぶので、移した時刻から自動アーカイブの時間を数える（9.5）
+                tab.lastActiveAt = max(tab.lastActiveAt, now())
                 state.spaces[t].tabs.insert(tab, at: 0)
             } else {
                 var node = node

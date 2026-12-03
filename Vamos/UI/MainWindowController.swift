@@ -311,7 +311,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         updateTranslateButton()
         updateZoomBadge()
         findBar.render()
-        if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
+        // 選んでいるタブが変わったときに加え、同じタブでも Web 表示が替わった（アンロードして作り直した、ほかのウィンドウへ移った）ら閉じる。
+        // 古い Web 表示を指したまま検索しない
+        if !findBar.isHidden, findTabID != browser.selectedTabID || findBar.webView == nil || findBar.webView !== currentWebView {
+            closeFindBar(focusPage: false)
+        }
         updateNavigation()
         alignToast()
     }
@@ -781,9 +785,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     /// このページを日本語に訳す。訳しているときは原文に戻す
+    /// ページの右クリックの項目は、右クリックしたページのタブを持つ（分割では選んでいる側と限らない）。ほかは選んでいるタブ
     @objc func translatePage(_ sender: Any?) {
-        guard let id = browser.selectedTabID, runtime.webView(for: id) != nil else { return }
+        guard let id = translationTarget(sender), runtime.webView(for: id) != nil else { return }
         Task { await runtime.translator.toggle(id) }
+    }
+
+    private func translationTarget(_ sender: Any?) -> UUID? {
+        if let id = (sender as? NSMenuItem)?.representedObject as? UUID { return id }
+        return browser.selectedTabID
     }
 
     /// Web インスペクタを開く（設定で入れたときだけ）
@@ -1050,9 +1060,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(unsplit(_:)):
             return browser.displayedSplit != nil
         case #selector(translatePage(_:)):
-            let translated = browser.selectedTabID.map(runtime.translator.isTranslated) ?? false
-            item.title = translated ? String(localized: "原文に戻す") : String(localized: "このページを翻訳")
-            guard let scheme = currentWebView?.url?.scheme?.lowercased() else { return false }
+            let target = translationTarget(item)
+            let translated = target.map(runtime.translator.isTranslated) ?? false
+            if item.representedObject is UUID {
+                item.title = translated ? String(localized: "原文に戻す") : String(localized: "日本語に翻訳")
+            } else {
+                item.title = translated ? String(localized: "原文に戻す") : String(localized: "このページを翻訳")
+            }
+            let page = item.representedObject is UUID ? target.flatMap { runtime.webView(for: $0) } : currentWebView
+            guard let scheme = page?.url?.scheme?.lowercased() else { return false }
             return scheme == "http" || scheme == "https" || scheme == "file"
         case #selector(toggleMute(_:)):
             let state = browser.selectedTabID.map(runtime.audioState(of:)) ?? .silent
@@ -1206,7 +1222,7 @@ final class VamosWindow: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, keyInterceptor?(event) == true { return true }
-        if event.type == .keyDown, let action = MainMenu.splitShortcut(event), NSApp.sendAction(action, to: nil, from: self) {
+        if event.type == .keyDown, let action = MainMenu.splitShortcut(event) ?? MainMenu.zoomShortcut(event), NSApp.sendAction(action, to: nil, from: self) {
             return true
         }
         return super.performKeyEquivalent(with: event)

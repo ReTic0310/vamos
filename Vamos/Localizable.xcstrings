@@ -1200,12 +1200,12 @@
         }
       }
     },
-    "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻ります。" : {
+    "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A macOS update installed a new version of the engine that displays pages (WebKit). Restart Vamos so its security fixes take effect. Your open tabs will come back."
+            "value" : "A macOS update installed a new version of the engine that displays pages (WebKit). Restart Vamos so its security fixes take effect. Your open tabs will come back, but private windows will close and won't be restored."
           }
         }
       }
