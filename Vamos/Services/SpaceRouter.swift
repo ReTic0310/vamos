@@ -2,79 +2,12 @@ import Foundation
 import os
 
 /// 外部リンクを開く Space の振り分け（9.15）。
-/// サイト（登録可能なドメイン）ごとに、どの Space でよく使うかを覚え、ほかのアプリから開いたリンクを、そのサイトを使っている Space
-/// （＝そのアカウントでログインしているプロファイル）で開く。はっきりしないときは Arc と同じく今の Space で開く。
-/// - 覚えるのはドメインと数だけ。URL・題名は残さない
-/// - 数は時間とともに薄れる（半減期 30 日）。最近の使い方を重く見る
-/// - 振り分けたあと、利用者が開き直したり別の Space へ移したりしたら、それを強い手がかりとして覚える
+/// ほかのアプリから開いたリンクを、そのリンクを使っている Space（＝そのアカウントでログインしているプロファイル）で開く。
+/// 何も言わずに振り分けるので、はっきりしないときは Arc と同じく今の Space で開く（間違えて振り分けるより、振り分けないほうを選ぶ）。
+/// - 学ぶのは `RoutingModel`（URL・題名・チャンネル・予定・送り元・時間帯の特徴と、ピン留め・ログインなどの手がかり）
+/// - 覚えるのは特徴のハッシュと数だけ。URL・題名は残さない
 @MainActor
 final class SpaceRouter {
-    // MARK: 重みとしきい値
-
-    nonisolated enum Weight {
-        /// そのタブで新しくそのサイトに来た
-        static let visit = 1.0
-        /// 同じサイトの中での移動
-        static let sameSiteNavigation = 0.1
-        /// 表示していた時間 1 分あたり（1 回につき `maxActive` まで）
-        static let activePerMinute = 0.1
-        static let maxActive = 2.0
-        /// その Space のピン留めにそのサイトがある（いちばん強い）
-        static let pinned = 8.0
-        /// そのプロファイルのお気に入りにある
-        static let favorite = 6.0
-        /// そのプロファイルにパスワードかパスキーを保存している
-        static let credential = 4.0
-        /// そのプロファイルにログインらしい Cookie がある
-        static let sessionCookie = 3.0
-        /// 送り元のアプリの使い方は、サイトの使い方より弱く見る
-        static let sourceFactor = 0.5
-        static let maxSource = 4.0
-        /// 振り分けの訂正（開き直した・移した）
-        static let correction = 6.0
-        static let sourceCorrection = 3.0
-    }
-
-    /// 振り分けるのは、いちばんの Space が `minEvidence` 以上で、今の Space より `max(minMargin, marginRatio × いちばん)` 以上高いときだけ
-    nonisolated static let minEvidence = 3.0
-    nonisolated static let minMargin = 2.0
-    nonisolated static let marginRatio = 0.3
-    nonisolated static let halfLife: TimeInterval = 30 * 86_400
-    /// 大きさの上限
-    nonisolated static let maxDomains = 2_000
-    nonisolated static let maxSpacesPerEntry = 16
-    nonisolated static let maxSources = 100
-    /// これより小さくなった数は捨てる
-    nonisolated static let negligible = 0.05
-
-    // MARK: 記録
-
-    struct Affinity: Codable, Equatable, Sendable {
-        var value: Double
-        var at: Date
-
-        func value(at now: Date) -> Double {
-            let elapsed = max(0, now.timeIntervalSince(at))
-            return value * pow(0.5, elapsed / SpaceRouter.halfLife)
-        }
-
-        mutating func add(_ amount: Double, at now: Date) {
-            value = value(at: now) + amount
-            at = max(at, now)
-        }
-    }
-
-    struct Learned: Codable, Equatable, Sendable {
-        static let currentVersion = 1
-        var version = Learned.currentVersion
-        /// 設定の「外部リンクを合う Space で開く」
-        var enabled = true
-        /// ドメイン → Space の ID → 数
-        var domains: [String: [String: Affinity]] = [:]
-        /// 送り元のアプリのバンドル ID → Space の ID → 数
-        var sources: [String: [String: Affinity]] = [:]
-    }
-
     /// 判定の材料のうち、その場で集めるもの（プロファイルごと）
     struct Evidence: Equatable, Sendable {
         /// パスワードかパスキーを保存しているプロファイル
@@ -89,11 +22,17 @@ final class SpaceRouter {
         /// 今の Space から振り分けたか
         var routed: Bool
         var domain: String?
-        /// Space ごとの点（確かめ用）
-        var scores: [UUID: Double]
+        /// Space ごとの確率（確かめ用）
+        var probabilities: [UUID: Double]
+        var support: Double
+        /// L0（確かな手がかり）で決まった
+        var anchored: Bool
+        /// 決めかねている（Apple Intelligence に聞く価値がある）
+        var uncertain: Bool
     }
 
-    private(set) var data: Learned
+    private(set) var model: RoutingModel
+    var tuning = RoutingTuning.standard
     private let file: URL?
     private let snapshots: Snapshots?
     private let logger = Logger(subsystem: "Vamos", category: "SpaceRouter")
@@ -108,41 +47,66 @@ final class SpaceRouter {
         self.file = file
         snapshots = file.map { Snapshots(directory: $0.deletingLastPathComponent().appending(path: "backups", directoryHint: .isDirectory), name: "routing") }
         guard let file, DurableFile.exists(file) else {
-            data = Learned()
+            model = RoutingModel()
             return
         }
-        if let raw = try? Data(contentsOf: file), let decoded = try? JSONDecoder.routing.decode(Learned.self, from: raw),
-           decoded.version <= Learned.currentVersion {
-            data = Self.sanitized(decoded)
+        if let raw = try? Data(contentsOf: file), let decoded = Self.decode(raw, now: Date()) {
+            model = decoded
             return
         }
-        // 読めない：空から覚え直す。元のファイルは改名して残す（上書きしない）
-        data = Learned()
+        // 読めない（新しい版を含む）：元のファイルは改名して残す（上書きしない）
+        model = RoutingModel()
         if let broken = DurableFile.moveAside(file) {
             logger.error("routing.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
         }
         // 世代の控えのうち、読める一番新しいものから戻す
         for snapshot in snapshots?.list() ?? [] {
-            guard let raw = try? Data(contentsOf: snapshot),
-                  let decoded = try? JSONDecoder.routing.decode(Learned.self, from: raw), decoded.version <= Learned.currentVersion else { continue }
-            data = Self.sanitized(decoded)
+            guard let raw = try? Data(contentsOf: snapshot), let decoded = Self.decode(raw, now: Date()) else { continue }
+            model = decoded
             break
         }
     }
 
+    /// 版 2（今の形式）か、版 1（ドメインごとの数）を読む。新しい版は読まない
+    nonisolated static func decode(_ raw: Data, now: Date) -> RoutingModel? {
+        struct Peek: Decodable { var version: Int? }
+        guard let peek = try? JSONDecoder.routing.decode(Peek.self, from: raw) else { return nil }
+        switch peek.version ?? 1 {
+        case RoutingModel.currentVersion:
+            return (try? JSONDecoder.routing.decode(RoutingModel.self, from: raw))?.sanitized()
+        case 1:
+            return (try? JSONDecoder.routing.decode(RoutingLegacyV1.self, from: raw))?.migrated(now: now).sanitized()
+        default:
+            return nil
+        }
+    }
+
     var isEnabled: Bool {
-        get { data.enabled }
+        get { model.enabled }
         set {
-            guard data.enabled != newValue else { return }
-            data.enabled = newValue
+            guard model.enabled != newValue else { return }
+            model.enabled = newValue
             scheduleSave()
         }
     }
 
-    /// 設定の「学習した内容を消す」
+    /// カレンダーの予定を手がかりにするか（設定。許可は別に OS が聞く）
+    var calendarEnabled: Bool {
+        get { model.calendarEnabled }
+        set {
+            guard model.calendarEnabled != newValue else { return }
+            model.calendarEnabled = newValue
+            scheduleSave()
+        }
+    }
+
+    /// 設定の「学習した内容を消す」：学んだ重みを消す。塩も替える（前のハッシュと結び付けられないように）
     func clear() {
-        data.domains = [:]
-        data.sources = [:]
+        var fresh = RoutingModel()
+        fresh.enabled = model.enabled
+        fresh.calendarEnabled = model.calendarEnabled
+        fresh.tau = tuning.initialTau
+        model = fresh
         scheduleSave()
     }
 
@@ -159,117 +123,105 @@ final class SpaceRouter {
         return PublicSuffixList.shared.registrableDomain(of: host) ?? host
     }
 
-    // MARK: 覚える
+    // MARK: 材料
 
-    // 切っている間は覚えない
-
-    func recordVisit(domain: String, spaceID: UUID, amount: Double = Weight.visit) {
-        guard data.enabled else { return }
-        add(amount, to: &data.domains, key: domain, spaceID: spaceID)
-        scheduleSave()
-    }
-
-    func recordActive(domain: String, spaceID: UUID, seconds: TimeInterval) {
-        guard data.enabled, seconds >= 5 else { return }
-        let amount = min(Weight.maxActive, seconds / 60 * Weight.activePerMinute)
-        add(amount, to: &data.domains, key: domain, spaceID: spaceID)
-        scheduleSave()
-    }
-
-    /// 送り元のアプリから開いたリンクを、その Space で使った
-    func recordSource(_ bundleID: String, spaceID: UUID, amount: Double = 1) {
-        guard data.enabled else { return }
-        add(amount, to: &data.sources, key: bundleID, spaceID: spaceID)
-        scheduleSave()
-    }
-
-    /// 振り分けの訂正：`from` で開いたものを、利用者が `to` で開き直した・移した
-    func recordCorrection(domain: String, source: String?, from: UUID, to: UUID) {
-        guard data.enabled, from != to else { return }
-        add(-Weight.correction, to: &data.domains, key: domain, spaceID: from)
-        add(Weight.correction, to: &data.domains, key: domain, spaceID: to)
-        if let source {
-            add(-Weight.sourceCorrection, to: &data.sources, key: source, spaceID: from)
-            add(Weight.sourceCorrection, to: &data.sources, key: source, spaceID: to)
-        }
-        scheduleSave()
-    }
-
-    /// 今はない Space の数を捨てる
-    func forgetSpaces(except existing: Set<UUID>) {
-        let keep = Set(existing.map(\.uuidString))
-        var changed = false
-        for table in [\Learned.domains, \Learned.sources] as [WritableKeyPath<Learned, [String: [String: Affinity]]>] {
-            for (key, spaces) in data[keyPath: table] {
-                let filtered = spaces.filter { keep.contains($0.key) }
-                guard filtered.count != spaces.count else { continue }
-                data[keyPath: table][key] = filtered.isEmpty ? nil : filtered
-                changed = true
+    /// リンクの材料：特徴と、Space ごとの手がかり（ピン留め・お気に入り・ログイン・Apple Intelligence の答え）
+    func example(url: URL, content: RoutingFeatures.Content? = nil, source: String? = nil, date: Date? = nil,
+                 state: BrowserState, evidence: Evidence = .init(), advisorPick: UUID? = nil) -> RoutingExample {
+        let features = RoutingFeatures.extract(url: url, content: content, source: source, date: date ?? now())
+        var rules: [RoutingModel.Rule: Set<UUID>] = [:]
+        if let domain = Self.domain(of: url) {
+            for space in state.spaces {
+                if space.pinned.flatMap(\.allTabs).contains(where: { Self.matches($0, domain) }) { rules[.pinned, default: []].insert(space.id) }
+                if state.profile(space.profileID)?.favorites.contains(where: { Self.matches($0, domain) }) == true {
+                    rules[.favorite, default: []].insert(space.id)
+                }
+                if evidence.credentialProfiles.contains(space.profileID) { rules[.credential, default: []].insert(space.id) }
+                if evidence.cookieProfiles.contains(space.profileID) { rules[.cookie, default: []].insert(space.id) }
             }
         }
-        if changed { scheduleSave() }
+        if let advisorPick, state.space(advisorPick) != nil { rules[.advisor] = [advisorPick] }
+        return RoutingExample(features: features, salt: model.salt, spaces: state.spaces.map(\.id), rules: rules,
+                              exactSpace: Self.exactSpace(url, state: state))
     }
 
-    /// `table` は `data` の一部を inout で渡すので、ここでは `data` を読まない（同時アクセスになる）
-    private func add(_ amount: Double, to table: inout [String: [String: Affinity]], key: String, spaceID: UUID) {
-        guard amount.isFinite, !key.isEmpty else { return }
-        let date = now()
-        var spaces = table[key] ?? [:]
-        var affinity = spaces[spaceID.uuidString] ?? Affinity(value: 0, at: date)
-        affinity.add(amount, at: date)
-        spaces[spaceID.uuidString] = affinity
-        table[key] = spaces
-    }
-
-    // MARK: 決める
-
-    /// - Parameters:
-    ///   - current: 今の Space（前面のウィンドウ）。振り分けないときはここで開く
-    ///   - source: 送り元のアプリのバンドル ID（分からなければ nil）
-    func decide(url: URL, state: BrowserState, current: UUID, source: String?, evidence: Evidence) -> Decision {
-        let current = state.space(current) != nil ? current : state.activeSpaceID
-        guard let domain = Self.domain(of: url) else {
-            return Decision(spaceID: current, routed: false, domain: nil, scores: [:])
-        }
-        let date = now()
-        let usage = data.domains[domain] ?? [:]
-        let sourceUsage = source.flatMap { data.sources[$0] } ?? [:]
-        var scores: [UUID: Double] = [:]
+    /// ピン留め・お気に入りと同じ URL（フラグメントを除く）がある Space。1 つに決まるときだけ
+    static func exactSpace(_ url: URL, state: BrowserState) -> UUID? {
+        let key = strip(url)
+        var candidates = Set<UUID>()
         for space in state.spaces {
-            var score = usage[space.id.uuidString]?.value(at: date) ?? 0
-            if space.pinned.flatMap(\.allTabs).contains(where: { Self.matches($0, domain) }) { score += Weight.pinned }
-            if state.profile(space.profileID)?.favorites.contains(where: { Self.matches($0, domain) }) == true { score += Weight.favorite }
-            if evidence.credentialProfiles.contains(space.profileID) { score += Weight.credential }
-            if evidence.cookieProfiles.contains(space.profileID) { score += Weight.sessionCookie }
-            if let s = sourceUsage[space.id.uuidString]?.value(at: date) {
-                score += max(-Weight.maxSource, min(Weight.maxSource, s * Weight.sourceFactor))
+            if space.pinned.flatMap(\.allTabs).contains(where: { [$0.savedURL, $0.url].contains { $0.map(strip) == key } }) { candidates.insert(space.id) }
+            if state.profile(space.profileID)?.favorites.contains(where: { [$0.savedURL, $0.url].contains { $0.map(strip) == key } }) == true {
+                candidates.insert(space.id)
             }
-            scores[space.id] = score
         }
-        guard data.enabled, state.spaces.count > 1 else {
-            return Decision(spaceID: current, routed: false, domain: domain, scores: scores)
-        }
-        let currentProfile = state.space(current)?.profileID
-        let order = Dictionary(uniqueKeysWithValues: state.spaces.enumerated().map { ($1.id, $0) })
-        // 同点なら：今の Space、今と同じプロファイル、サイドバーの並び
-        let best = state.spaces.max { a, b in
-            let sa = scores[a.id] ?? 0, sb = scores[b.id] ?? 0
-            if sa != sb { return sa < sb }
-            // 小さいほうが後ろ（max は最後に大きいものを選ぶ）
-            func rank(_ s: Space) -> Int {
-                (s.id == current ? 2_000_000 : 0) + (s.profileID == currentProfile ? 1_000_000 : 0) - (order[s.id] ?? 0)
-            }
-            return rank(a) < rank(b)
-        }!
-        let bestScore = scores[best.id] ?? 0
-        let currentScore = scores[current] ?? 0
-        let margin = max(Self.minMargin, Self.marginRatio * bestScore)
-        let routed = best.id != current && bestScore >= Self.minEvidence && bestScore - currentScore >= margin
-        return Decision(spaceID: routed ? best.id : current, routed: routed, domain: domain, scores: scores)
+        return candidates.count == 1 ? candidates.first : nil
+    }
+
+    private static func strip(_ url: URL) -> String {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        return components?.string ?? url.absoluteString
     }
 
     private static func matches(_ tab: Tab, _ domain: String) -> Bool {
         [tab.savedURL, tab.url].contains { $0.flatMap(Self.domain(of:)) == domain }
+    }
+
+    // MARK: 決める
+
+    /// - Parameter current: 今の Space（前面のウィンドウ）。振り分けないときはここで開く
+    func decide(_ example: RoutingExample, url: URL, state: BrowserState, current: UUID) -> Decision {
+        let current = state.space(current) != nil ? current : state.activeSpaceID
+        guard let domain = Self.domain(of: url) else {
+            return Decision(spaceID: current, routed: false, domain: nil, probabilities: [:], support: 0, anchored: false, uncertain: false)
+        }
+        let evaluation = model.evaluate(example, now: now(), tuning: tuning)
+        guard model.enabled, state.spaces.count > 1 else {
+            return Decision(spaceID: current, routed: false, domain: domain, probabilities: evaluation.probabilities, support: evaluation.support,
+                            anchored: false, uncertain: false)
+        }
+        let target = model.route(evaluation, current: current, tuning: tuning)
+        return Decision(spaceID: target ?? current, routed: target != nil, domain: domain, probabilities: evaluation.probabilities,
+                        support: evaluation.support, anchored: evaluation.anchored != nil,
+                        uncertain: model.isUncertain(evaluation, current: current, tuning: tuning))
+    }
+
+    /// 決めかねているか（Apple Intelligence に聞く価値があるか）
+    func isUncertain(_ decision: Decision) -> Bool { decision.uncertain }
+
+    // MARK: 学ぶ
+
+    /// `space` で使った（切っている間は学ばない）。
+    /// - Parameter calibrate: 外部リンクの結果（開いたあと、どの Space で使ったか）のとき true。学ぶ前に、今の学習器ならどう決めたかで
+    ///   しきい値 τ を動かす（ACI）：自信を持って（τ 以上で）違う Space を選んでいたら誤り。振り分けなかったときも正解は分かるので数える
+    func learn(_ example: RoutingExample, space: UUID, weight: Double, calibrate: Bool = false) {
+        guard model.enabled, example.spaces.count >= 2, example.spaces.contains(space), weight > 0 else { return }
+        let date = now()
+        if calibrate {
+            let evaluation = model.evaluate(example, now: date, tuning: tuning)
+            if evaluation.anchored == nil, let best = evaluation.best, (evaluation.probabilities[best] ?? 0) >= model.tau,
+               evaluation.support >= tuning.minSupport {
+                model.calibrate(wrong: best != space, tuning: tuning)
+            } else {
+                // 自信を持てなかった：誤りではない（τ は少しずつ下がる）
+                model.calibrate(wrong: false, tuning: tuning)
+            }
+        }
+        model.train(example, label: space, weight: weight, now: date, tuning: tuning)
+        scheduleSave()
+    }
+
+    /// Apple Intelligence の答えが、使われた・直された
+    func recordAdvisor(kept: Bool) {
+        guard model.enabled else { return }
+        if kept { model.advisorKept += 1 } else { model.advisorCorrected += 1 }
+        scheduleSave()
+    }
+
+    /// 今はない Space の重みを捨てる
+    func forgetSpaces(except existing: Set<UUID>) {
+        if model.forgetSpaces(except: existing) { scheduleSave() }
     }
 
     // MARK: その場で集める材料
@@ -304,10 +256,10 @@ final class SpaceRouter {
         pendingSave?.cancel()
         pendingSave = nil
         guard let file else { return }
-        data = Self.pruned(data, now: now())
+        model = model.pruned(now: now(), tuning: tuning)
         let encoded: Data
         do {
-            encoded = try JSONEncoder.routing.encode(data)
+            encoded = try JSONEncoder.routing.encode(model)
         } catch {
             logger.error("routing.json をエンコードできない：\(String(describing: error), privacy: .public)")
             return
@@ -322,48 +274,10 @@ final class SpaceRouter {
             }
         }
     }
-
-    /// 数の大きさを抑える：小さくなった数を捨て、ドメインと送り元の数に上限を置く（古いものから）
-    nonisolated static func pruned(_ data: Learned, now: Date) -> Learned {
-        var data = data
-        func prune(_ table: [String: [String: Affinity]], limit: Int) -> [String: [String: Affinity]] {
-            var result: [String: [String: Affinity]] = [:]
-            for (key, spaces) in table {
-                var kept = spaces.filter { abs($0.value.value(at: now)) >= negligible }
-                if kept.count > maxSpacesPerEntry {
-                    let top = kept.sorted { abs($0.value.value(at: now)) > abs($1.value.value(at: now)) }.prefix(maxSpacesPerEntry)
-                    kept = Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) })
-                }
-                if !kept.isEmpty { result[key] = kept }
-            }
-            guard result.count > limit else { return result }
-            let latest = result.mapValues { $0.values.map(\.at).max() ?? .distantPast }
-            let keep = latest.sorted { $0.value > $1.value }.prefix(limit).map(\.key)
-            return result.filter { keep.contains($0.key) }
-        }
-        data.domains = prune(data.domains, limit: maxDomains)
-        data.sources = prune(data.sources, limit: maxSources)
-        return data
-    }
-
-    /// 読んだ値を正す（数でない値、先の日付）
-    nonisolated static func sanitized(_ data: Learned) -> Learned {
-        var data = data
-        let fix: ([String: [String: Affinity]]) -> [String: [String: Affinity]] = { table in
-            table.compactMapValues { spaces in
-                let kept = spaces.filter { UUID(uuidString: $0.key) != nil && $0.value.value.isFinite && $0.value.at.timeIntervalSinceReferenceDate.isFinite }
-                return kept.isEmpty ? nil : kept
-            }
-        }
-        data.domains = fix(data.domains)
-        data.sources = fix(data.sources)
-        data.version = Learned.currentVersion
-        return data
-    }
 }
 
-private extension JSONEncoder {
-    static var routing: JSONEncoder {
+extension JSONEncoder {
+    nonisolated static var routing: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .secondsSince1970
@@ -372,8 +286,8 @@ private extension JSONEncoder {
     }
 }
 
-private extension JSONDecoder {
-    static var routing: JSONDecoder {
+extension JSONDecoder {
+    nonisolated static var routing: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")

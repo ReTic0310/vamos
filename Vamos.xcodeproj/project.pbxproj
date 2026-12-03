@@ -343,6 +343,7 @@
 				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Vamos;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "会議のリンクを、その予定があるカレンダーのアカウントの Space で開くために、予定を読みます（設定で入れたときだけ）。";
 				INFOPLIST_KEY_NSCameraUsageDescription = "ページがカメラを使うときに必要です。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "ページが位置情報を使うときに必要です。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "ページが位置情報を使うときに必要です。";
@@ -370,6 +371,7 @@
 				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Vamos;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "会議のリンクを、その予定があるカレンダーのアカウントの Space で開くために、予定を読みます（設定で入れたときだけ）。";
 				INFOPLIST_KEY_NSCameraUsageDescription = "ページがカメラを使うときに必要です。";
 				INFOPLIST_KEY_NSLocationUsageDescription = "ページが位置情報を使うときに必要です。";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "ページが位置情報を使うときに必要です。";

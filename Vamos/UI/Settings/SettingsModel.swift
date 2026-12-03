@@ -28,6 +28,7 @@ final class SettingsModel {
     init(browser: Browser, runtime: TabRuntime, history: HistoryStore?, dataDirectory: URL, router: SpaceRouter? = nil) {
         self.router = router
         self.routingEnabled = router?.isEnabled ?? false
+        self.routingCalendar = router?.calendarEnabled ?? false
         self.browser = browser
         self.runtime = runtime
         self.history = history
@@ -155,11 +156,27 @@ final class SettingsModel {
         didSet { router?.isEnabled = routingEnabled }
     }
 
+    /// 会議のリンクを、カレンダーの予定（どのアカウントの予定か）で振り分ける。入れたときだけ OS が許可を聞く
+    var routingCalendar: Bool = false {
+        didSet {
+            guard routingCalendar != oldValue else { return }
+            router?.calendarEnabled = routingCalendar
+            guard routingCalendar, !CalendarLookup.isAuthorized else { return }
+            Task { @MainActor [weak self] in
+                let granted = await (self?.requestCalendarAccess() ?? false)
+                if !granted { self?.routingCalendar = false }
+            }
+        }
+    }
+
+    /// カレンダーの許可を求める（テストでは差し替える）
+    @ObservationIgnored lazy var requestCalendarAccess: @MainActor () async -> Bool = { await CalendarLookup().requestAccess() }
+
     /// 学習した内容を消す
     func clearRouting() {
         let alert = NSAlert()
         alert.messageText = "外部リンクの振り分けで学習した内容を消しますか？"
-        alert.informativeText = "サイトごとに、どの Space でよく使うかの記録を消します。ピン留めや保存したパスワードからの判断は残ります。"
+        alert.informativeText = "どのリンクをどの Space で使うかの記録を消します。ピン留めや保存したパスワードからの判断は残ります。"
         alert.addButton(withTitle: "消す")
         alert.addButton(withTitle: "キャンセル")
         alert.buttons.first?.hasDestructiveAction = true
