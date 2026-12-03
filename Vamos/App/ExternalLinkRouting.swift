@@ -209,6 +209,13 @@ final class ExternalLinkRouting {
         for route in routes.values where date.timeIntervalSince(route.at) > Self.correctionWindow { settle(route) }
     }
 
+    /// プロファイルを消した：今はない Space（消したプロファイルの Space）の重みだけを捨てる。ほかの Space の学習・塩・控えは残す。
+    /// プロファイルは Space がなくなってから消せる（Browser.canDeleteProfile）ので、ふつうは何も変わらない
+    func forgetRemovedSpaces() {
+        guard let browser else { return }
+        router.forgetSpaces(except: Set(browser.state.spaces.map(\.id)))
+    }
+
     /// 履歴を消した：学んだ内容（控えを含む）と、学ぶ途中のページ・見張っている振り分けを捨てる（9.15）
     func forgetLearned() {
         visits = [:]

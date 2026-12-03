@@ -85,8 +85,8 @@ struct RedTeam3Tests {
             #expect(try kind(blocked) == .blocked, "\(blocked)")
         }
         #expect(!URLSchemePolicy.isRestorable(try #require(URL(string: "mailto:a@example.com"))))
-        // コマンドバー：読み込まないスキームは検索にする。ほかのアプリへ渡すものと about:blank は URL のまま
-        #expect(CommandInput.url(for: "vbscript://x", engine: .google)?.host() == "www.google.com")
+        // コマンドバー：読み込まないスキームは開かず、検索にもしない（検索エンジンへ送らない）。ほかのアプリへ渡すものと about:blank は URL のまま
+        #expect(CommandInput.url(for: "vbscript://x", engine: .google) == nil)
         #expect(CommandInput.url(for: "mailto:a@example.com", engine: .google)?.scheme == "mailto")
         #expect(CommandInput.url(for: "about:blank", engine: .google)?.absoluteString == "about:blank")
     }
@@ -135,7 +135,7 @@ struct RedTeam3Tests {
 
         // 利用者が履歴を消す（設定の「履歴を消す」と同じ処理）
         let profileID = browser.state.profiles[0].id
-        session.history.clear(profileID: profileID)
+        session.history.clear(profileID: profileID, source: .user)
         session.history.flush()
         #expect(session.history.all(profileID: profileID).isEmpty)
         session.saveEverything()
@@ -166,7 +166,7 @@ struct RedTeam3Tests {
         session.history.flush()
         let profileID = session.browser.state.profiles[0].id
         #expect(session.history.all(profileID: profileID).contains { $0.url.host() == "secret-clinic.example" })
-        session.history.clear(profileID: profileID)
+        session.history.clear(profileID: profileID, source: .user)
         session.history.flush()
         session.saveEverything()
         var leaked: [String] = []
@@ -229,7 +229,7 @@ struct RedTeam3Tests {
     // MARK: - 取り直したフィルタリストの trusted- の規則（M3）
 
     /// 取り直した本文の `trusted-` は、同梱の版の `trusted-` が当たるドメイン（とそのサブドメイン）にだけ当てる。
-    /// ドメインなしのものと、新しいドメイン（銀行など）を含むものは捨てる
+    /// ドメインなしのものと、新しいドメイン（銀行など）だけのものは捨てる。範囲の外と並んだものは、範囲の中のドメインにだけ当てる
     @Test func 取り直したリストのtrustedは同梱の版のドメインに限る() {
         let scope: Set<String> = ["www.youtube.com", "example.*"]
         let lines = [
@@ -250,7 +250,9 @@ struct RedTeam3Tests {
         #expect(names(downloaded, "shop.example.com").contains(["trusted-set-constant", "wildcard", "json:6"]))
         #expect(names(downloaded, "bank.example") == [["set-constant", "ok", "true"]], "取り直したリストが新しいサイトで trusted- を動かす")
         #expect(downloaded.genericCalls().isEmpty)
-        #expect(downloaded.discarded == 4)
+        // 範囲の外と並んだ規則は、範囲の中のドメイン（www.youtube.com）にだけ当てる（bank.example には当てない）
+        #expect(names(downloaded, "www.youtube.com").contains(["trusted-set-constant", "mixed", "json:3"]))
+        #expect(downloaded.discarded == 3)
 
         // 同梱の版（scope なし）はこれまでどおり
         var bundled = ScriptletIndex()

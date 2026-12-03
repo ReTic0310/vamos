@@ -27,6 +27,24 @@ struct CommandInputTests {
         #expect(url("a&b=c#d", .duckDuckGo) == "https://duckduckgo.com/?q=a%26b%3Dc%23d")
     }
 
+    /// 読み込まないスキームは開かず、検索エンジンにも送らない（ローカルのパスが漏れない）
+    @Test func 読み込まないスキームは何もしない() {
+        for input in ["file:///Users/tao/Documents/給与明細.pdf", "file:///Users/tao/My Secret.pdf", "FILE:///etc/passwd",
+                      "javascript:alert(1)", "javascript://%0Aalert(1)", "vbscript:msgbox(1)", "data:text/html,hi",
+                      "blob:https://a.example/1", "view-source:https://a.example/", "about:config", "x-apple-ql-id://a"] {
+            #expect(url(input) == nil, "\(input)")
+            #expect(CommandInput.hasBlockedScheme(input), "\(input)")
+            #expect(CommandBarModel.suggestURL(for: input, engine: .google) == nil, "\(input)")
+        }
+        // 当たらないもの
+        #expect(url("about:blank") == "about:blank")
+        #expect(url("localhost:3000") == "http://localhost:3000")
+        #expect(url("mailto:a@example.com") == "mailto:a@example.com")
+        #expect(url("example.com:8080/x") == "https://example.com:8080/x")
+        #expect(url("note: buy milk") == "https://www.google.com/search?q=note:%20buy%20milk")
+        #expect(!CommandInput.hasBlockedScheme("https://example.com/file:x"))
+    }
+
     @Test func 空なら何もしない() {
         #expect(url("   ") == nil)
     }

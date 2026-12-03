@@ -56,8 +56,14 @@ final class AppSession {
             guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
             history.updateTitle(profileID: profileID, url: url, title: title)
         }
-        // 履歴を消したら、外部リンクの振り分けで学んだ内容（見たサイトのハッシュ）も消す（9.15）
-        history.onClear = { [weak routing] _ in routing?.forgetLearned() }
+        // 利用者が履歴を消したら、外部リンクの振り分けで学んだ内容（見たサイトのハッシュ）も消す（9.15）。
+        // プロファイルを消したときは、そのプロファイルの Space の分だけを捨てる（ほかのプロファイルの学習・塩・控えは残す）
+        history.onClear = { [weak routing] _, source in
+            switch source {
+            case .user: routing?.forgetLearned()
+            case .profileRemoved: routing?.forgetRemovedSpaces()
+            }
+        }
         browser.persist = { [weak store] in store?.scheduleSave($0) }
         browser.onEvent = { [weak self] in self?.handle($0) }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
@@ -75,7 +81,7 @@ final class AppSession {
         case .discard(let ids, let remove): runtime.discard(ids, removeSavedState: remove)
         case .removeDataStore(let id): runtime.removeDataStore(id)
         case .profileRemoved(let id):
-            history.clear(profileID: id)
+            history.clear(profileID: id, source: .profileRemoved)
             runtime.passkeys.store.deleteAll(profileID: id)
             runtime.passwords.store.deleteAll(profileID: id)
         case .blockerExceptionsChanged: runtime.refreshBlocker()

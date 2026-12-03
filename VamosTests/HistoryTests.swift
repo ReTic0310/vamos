@@ -44,7 +44,7 @@ struct HistoryTests {
         let entries = reopened.all(profileID: profile)
         #expect(entries.map(\.title) == ["新しい"])
         #expect(entries.first?.host == "new.example")
-        reopened.clear(profileID: profile)
+        reopened.clear(profileID: profile, source: .user)
         reopened.flush()
         #expect(HistoryStore(file: file, now: t0).all(profileID: profile).isEmpty)
     }

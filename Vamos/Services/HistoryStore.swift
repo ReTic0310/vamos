@@ -46,8 +46,16 @@ final class HistoryStore {
     /// 裏での読み込みを受け取った
     private var isLoaded = false
     private let database: HistoryDatabase?
-    /// プロファイルの履歴を消した（外部リンクの振り分けで学んだ内容も消す。9.15）
-    var onClear: ((UUID) -> Void)?
+    /// 履歴を消したわけ
+    enum ClearSource: Sendable {
+        /// 利用者が設定の「履歴を消す」を選んだ（外部リンクの振り分けで学んだ内容もすべて消す。9.15）
+        case user
+        /// プロファイルを消した（そのプロファイルの履歴だけを消す。振り分けの学習は、ほかのプロファイルの分を残す）
+        case profileRemoved
+    }
+
+    /// プロファイルの履歴を消した（9.15）
+    var onClear: ((UUID, ClearSource) -> Void)?
 
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?, now: Date = Date()) {
@@ -135,11 +143,11 @@ final class HistoryStore {
         database?.delete(profileID: profileID, url: url)
     }
 
-    func clear(profileID: UUID) {
+    func clear(profileID: UUID, source: ClearSource) {
         loadIfNeeded()
         entries[profileID] = nil
         database?.delete(profileID: profileID)
-        onClear?(profileID)
+        onClear?(profileID, source)
     }
 
     /// 書き込みを待つ（終了時）

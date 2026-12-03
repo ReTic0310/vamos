@@ -3,10 +3,11 @@ import Foundation
 /// コマンドバーの入力の解釈（9.3「入力の解釈」）
 enum CommandInput {
     /// 空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL。それ以外は検索。
-    /// `javascript:` など読み込まないスキーム（URLSchemePolicy）は URL とせず、検索する
+    /// `javascript:`・`file:` など読み込まないスキーム（URLSchemePolicy）で始まるものは、開かず検索もしない（nil）。
+    /// 検索にすると、ローカルのパスや書きかけのスクリプトが検索エンジンへ送られる
     static func url(for raw: String, engine: SearchEngine) -> URL? {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty else { return nil }
+        guard !input.isEmpty, !hasBlockedScheme(input) else { return nil }
         if !input.contains(where: \.isWhitespace) {
             let lower = input.lowercased()
             if lower.range(of: #"^[a-z][a-z0-9+.\-]*://"#, options: .regularExpression) != nil
@@ -19,6 +20,21 @@ enum CommandInput {
             }
         }
         return engine.searchURL(for: input)
+    }
+
+    /// 読み込まないスキーム（`file:`・`javascript:`・`data:`・`about:config` など）で始まる入力か。空白を含んでも見る
+    /// （`file:///Users/a/My File.pdf`）。`about:blank`・`mailto:`・`localhost:3000` などは当たらない
+    static func hasBlockedScheme(_ raw: String) -> Bool {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colon = input.firstIndex(of: ":") else { return false }
+        let scheme = input[..<colon].lowercased()
+        guard scheme.range(of: #"^[a-z][a-z0-9+.\-]*$"#, options: .regularExpression) != nil else { return false }
+        if scheme == "about" {
+            // about:blank・about:srcdoc は開く。それ以外の about: は読み込まない
+            let page = input[input.index(after: colon)...].prefix { $0 != "?" && $0 != "#" }.lowercased()
+            return !URLSchemePolicy.internalPages.contains(page)
+        }
+        return URLSchemePolicy.blockedSchemes.contains(scheme) || scheme.hasPrefix("webkit-") || scheme.hasPrefix("x-apple-")
     }
 }
 

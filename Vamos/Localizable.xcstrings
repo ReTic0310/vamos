@@ -24,6 +24,22 @@
         }
       }
     },
+    "%@ がファイル「%@」をダウンロードしようとしています。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wants to download the file “%2$@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ がファイル「%2$@」をダウンロードしようとしています。"
+          }
+        }
+      }
+    },
     "%@ が全画面で表示中。Esc で解除" : {
       "localizations" : {
         "en" : {

@@ -144,20 +144,22 @@ struct ScriptletIndex: Codable, Sendable, Equatable {
     /// - Parameters:
     ///   - trusted: `trusted-` で始まるスクリプトを使ってよいリストか
     ///   - trustedScope: 取り直したリストの本文のとき、`trusted-` の規則を当ててよいドメイン（同梱の版の `trusted-` の規則が当たるもの。
-    ///     `trustedDomains`）。ドメインを指定しない規則と、どれかのドメインがこの外にある規則は使わない（リストの配信元が乗っ取られても、
+    ///     `trustedDomains`）。ドメインを指定しない規則は使わず、この外のドメインは規則から除く（リストの配信元が乗っ取られても、
     ///     銀行など新しいサイトで任意のスクリプトを動かせないように）。nil は同梱の版（制限しない）
     mutating func add(lines: [Substring], trusted: Bool, trustedScope: Set<String>? = nil) {
         for raw in lines {
             guard raw.contains("+js(") else { continue }
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard let parsed = Self.parse(Substring(line)) else { continue }
-            guard let entry = parsed else { discarded += 1; continue }
+            guard var entry = parsed else { discarded += 1; continue }
             if let name = entry.call.first, name.hasPrefix("trusted-") {
                 guard trusted else { discarded += 1; continue }
-                if !entry.exception, let trustedScope,
-                   entry.include.isEmpty || !entry.include.allSatisfy({ Self.covers(trustedScope, $0) }) {
-                    discarded += 1
-                    continue
+                if !entry.exception, let trustedScope {
+                    // 範囲の外のドメインだけを除き、範囲の中のドメインが残れば使う（`~` の除外はそのまま）。
+                    // ドメインを指定しない規則と、範囲の中のドメインが 1 つもない規則は使わない
+                    let inScope = entry.include.filter { Self.covers(trustedScope, $0) }
+                    guard !inScope.isEmpty else { discarded += 1; continue }
+                    entry.include = inScope
                 }
             }
             if entry.exception {

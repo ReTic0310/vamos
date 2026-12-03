@@ -162,6 +162,54 @@ final class DownloadManager: NSObject {
     }
 }
 
+/// 裏のタブで利用者の操作なしに始まり、預かっているダウンロード（9.11）。WebKit には `.download` で答え、
+/// 保存先を決めるところ（`decideDestinationUsing`）で止めて、タブに確認を出す。許可したら DownloadManager へ渡して保存先を決め、
+/// 断った・ページを移った・タブを閉じたら保存先を返さずに止める（ファイルは作らない）
+@MainActor
+final class HeldDownload: NSObject, WKDownloadDelegate {
+    let download: WKDownload
+    let tabID: UUID
+    /// 始めたページのオリジン（確認に出す）
+    let site: String
+    /// 利用者に聞く（提案されたファイル名）。許可したら true
+    var confirm: ((HeldDownload, String) async -> Bool)?
+    /// 許可した：DownloadManager に加え、それを返す（ここから先の知らせはそちらが受ける）
+    var approved: ((WKDownload) -> DownloadManager?)?
+    /// 預かりが終わった（許可・断り・失敗）
+    var ended: ((HeldDownload) -> Void)?
+
+    init(download: WKDownload, tabID: UUID, site: String) {
+        self.download = download
+        self.tabID = tabID
+        self.site = site
+    }
+
+    /// ページを移った・タブを閉じた：保存せずに止める
+    func discard() {
+        confirm = nil
+        ended = nil
+        download.cancel { _ in }
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        let allowed = await confirm?(self, suggestedFilename) ?? false
+        ended?(self)
+        ended = nil
+        guard allowed, let manager = approved?(download) else { return nil }
+        return await manager.download(download, decideDestinationUsing: response, suggestedFilename: suggestedFilename)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        ended?(self)
+        ended = nil
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        ended?(self)
+        ended = nil
+    }
+}
+
 extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
         let destination = reserveDestination(for: suggestedFilename)

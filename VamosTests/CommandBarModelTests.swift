@@ -39,6 +39,15 @@ struct CommandBarModelTests {
         if case .search = rows[1].kind {} else { Issue.record("2 行目は検索") }
     }
 
+    /// `file:` などのローカルのパスは、検索の行を出さない（Enter で検索エンジンへ送らない）
+    @Test func 読み込まないスキームの入力には検索の行を出さない() {
+        for input in ["file:///Users/tao/Documents/a.pdf", "javascript:alert(1)"] {
+            let rows = CommandBarModel.suggestions(for: input, context())
+            #expect(!rows.contains { if case .search = $0.kind { true } else { false } }, "\(input)")
+            #expect(!rows.contains { if case .open = $0.kind { true } else { false } }, "\(input)")
+        }
+    }
+
     @Test func 上限は5行で_同じURLは先のものだけ() {
         let tabs = (0..<6).map { tab("Doc \($0)", "https://doc.com/\($0)") }
         let pinned = [tab("Doc 0 pinned", "https://doc.com/0", saved: true)]

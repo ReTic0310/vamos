@@ -57,6 +57,10 @@ final class PasswordStore {
     private let logger = Logger(subsystem: "Vamos", category: "Passwords")
     /// 変わった（設定の一覧を描き直す）
     var onChange: (() -> Void)?
+    /// この起動で消したプロファイル（`deleteAll`）。取り込みの途中で消されたら、残りの行を記録にもキーチェーンにも残さない
+    private var deletedProfiles: Set<UUID> = []
+    /// 取り込みの途中か（設定でプロファイルを消すボタンを止める）
+    var isImporting: Bool { importDepth > 0 }
 
     private struct Contents: Codable {
         var entries: [PasswordEntry]
@@ -222,6 +226,8 @@ final class PasswordStore {
     /// プロファイルを消したとき。パスワードと「保存しない」の一覧も消す。
     /// 持ち主のない記録（読むときだけ付け替えたもの）は消さない（元の状態を戻せば、まだ元のプロファイルで使う）
     func deleteAll(profileID: UUID) {
+        // 取り込みの途中なら、残りの行はこのプロファイルに入れない（commitImport）
+        deletedProfiles.insert(profileID)
         for entry in storedEntries where entry.profileID == profileID { SecItemDelete(keychainQuery(entry.id) as CFDictionary) }
         storedEntries.removeAll { $0.profileID == profileID }
         storedNeverSave.removeAll { $0.profileID == profileID }
@@ -262,10 +268,10 @@ final class PasswordStore {
     func importCSV(_ parsed: PasswordCSV.Parsed, into profileID: UUID, now: Date = Date()) -> ImportResult {
         var result = ImportResult(skipped: parsed.skipped)
         var seen = importKeys(profileID: profileID)
-        batch {
-            let pending = prepareImport(parsed.items[...], profileID: profileID, now: now, seen: &seen, result: &result)
-            commitImport(pending, stored: Self.addKeychainItems(pending.map(\.row), service: service), profileID: profileID, result: &result)
-        }
+        beginImport()
+        defer { endImport() }
+        let pending = prepareImport(parsed.items[...], profileID: profileID, now: now, seen: &seen, result: &result)
+        commitImport(pending, stored: Self.addKeychainItems(pending.map(\.row), service: service), profileID: profileID, result: &result)
         return result
     }
 
@@ -281,11 +287,16 @@ final class PasswordStore {
         let total = parsed.items.count
         let chunk = max(chunk, 1)
         let service = service
-        batchDepth += 1
-        defer { endBatch() }
+        beginImport()
+        defer { endImport() }
         progress(0, total)
         for start in stride(from: 0, to: total, by: chunk) {
             let end = min(start + chunk, total)
+            // 途中でプロファイルを消された：残りは入れない（読めなかった行として数える）
+            if deletedProfiles.contains(profileID) {
+                result.skipped += total - start
+                break
+            }
             let pending = prepareImport(parsed.items[start..<end], profileID: profileID, now: now, seen: &seen, result: &result)
             let rows = pending.map(\.row)
             mainSegment?(clock.now - segmentStart)
@@ -337,9 +348,15 @@ final class PasswordStore {
     }
 
     /// キーチェーンに置けたものを記録に足す。待つあいだに同じサイト・ユーザー名を保存していたら、今あるほうを残す
+    /// 待つあいだにプロファイルを消されていたら、キーチェーンに置いた分も消して何も足さない（次の起動で別のプロファイルに付け替えられないように）
     private func commitImport(_ pending: [PendingImport], stored: [Bool], profileID: UUID, result: inout ImportResult) {
         for (item, ok) in zip(pending, stored) {
             guard ok else { result.skipped += 1; continue }
+            if deletedProfiles.contains(profileID) {
+                SecItemDelete(keychainQuery(item.entry.id) as CFDictionary)
+                result.skipped += 1
+                continue
+            }
             if entries.contains(where: { $0.profileID == profileID && $0.origin == item.entry.origin && $0.username == item.entry.username }) {
                 SecItemDelete(keychainQuery(item.entry.id) as CFDictionary)
                 result.duplicates += 1
@@ -347,7 +364,7 @@ final class PasswordStore {
             }
             storedEntries.append(item.entry)
             result.added += 1
-            persist()
+            persist(deferredDuringImport: true)
         }
     }
 
@@ -390,28 +407,30 @@ final class PasswordStore {
 
     // MARK: 保存とキーチェーン
 
-    /// まとめて書くあいだ（`batch`）は、passwords.json と控えを最後に 1 回だけ書く
-    private var batchDepth = 0
+    /// 取り込みのあいだは、取り込んだ行の書き込みだけをまとめ、passwords.json と控えを最後に 1 回だけ書く。
+    /// ほかの変更（削除・保存など）はその場で書く（書く中身には、そこまでに取り込んだ行も入る）
+    private var importDepth = 0
     private var persistPending = false
 
-    private func batch<T>(_ body: () -> T) -> T {
-        batchDepth += 1
-        defer { endBatch() }
-        return body()
+    private func beginImport() {
+        importDepth += 1
     }
 
-    private func endBatch() {
-        batchDepth -= 1
-        guard batchDepth == 0, persistPending else { return }
+    private func endImport() {
+        importDepth -= 1
+        guard importDepth == 0, persistPending else { return }
         persistPending = false
         persist()
     }
 
-    private func persist() {
-        if batchDepth > 0 {
+    /// - Parameter deferredDuringImport: 取り込んだ行を足した。取り込みのあいだは書かず、終わりにまとめて書く
+    private func persist(deferredDuringImport: Bool = false) {
+        if deferredDuringImport, importDepth > 0 {
             persistPending = true
             return
         }
+        // 取り込みでたまった分も、ここで一緒に書く
+        persistPending = false
         onChange?()
         guard let file, !isReadOnly else { return }
         do {

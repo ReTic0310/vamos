@@ -134,8 +134,9 @@ final class SettingsModel {
         browser.renameProfile(id, name: name.trimmingCharacters(in: .whitespaces))
     }
 
+    /// パスワードの読み込みのあいだは、どのプロファイルも消せない（読み込み先を消すと、残りの行の行き場がなくなる）
     func canDelete(_ id: UUID) -> Bool {
-        browser.canDeleteProfile(id)
+        browser.canDeleteProfile(id) && passwordImportProgress == nil && !runtime.passwords.store.isImporting
     }
 
     /// 確認してから消す。そのプロファイルのお気に入り・サイトのデータ・権限も消える
@@ -216,7 +217,7 @@ final class SettingsModel {
         alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        history?.clear(profileID: id)
+        history?.clear(profileID: id, source: .user)
     }
 
     /// 選んだプロファイルのパスキー（新しい順）

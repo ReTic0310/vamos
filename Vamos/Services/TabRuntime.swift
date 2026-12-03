@@ -64,6 +64,17 @@ final class TabRuntime: NSObject {
     private var userActivation: [UUID: Date] = [:]
     /// 利用者の操作からこの秒数のあいだは、裏へ回ったタブでも一番上の枠のダウンロードを始める（クリックしてから別のタブへ移った）
     static let userActivationWindow: TimeInterval = 15
+    /// 次に始まる一番上の枠の移動を、利用者が始めたか（decidePolicyFor で決め、didStartProvisionalNavigation でその移動に結ぶ）
+    private var nextNavigationByUser: [UUID: Bool] = [:]
+    /// 利用者が始めた一番上の枠の移動（読み込み中のもの）。応答に何秒かかっても、その移動の応答のダウンロードは裏のタブでも始める
+    /// （サーバーが時間をかけて作る書き出し）。時刻の窓ではなく移動ごとに覚え、確定・失敗で外す（9.11）
+    private var userNavigation: [UUID: ObjectIdentifier] = [:]
+    /// 裏のタブで、利用者の操作なしに始まったダウンロード。捨てずに預かり、タブを表示したときに確認を出す。許可したら保存を始める（9.11）
+    private var heldDownloads: [UUID: [HeldDownload]] = [:]
+    /// 預かると決めて、まだ WKDownload になっていないもの（didBecome で結ぶ URL）
+    private var pendingHolds: [UUID: [URL]] = [:]
+    /// 1 つのタブで預かるダウンロードの数の上限。超えた分は断る（裏のタブが大量に始めても、確認を積み上げない）
+    static let maxHeldDownloads = 3
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -104,13 +115,14 @@ final class TabRuntime: NSObject {
     ///   - directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     ///   - passwordService: パスワードを置くキーチェーンのサービス名（テストでは別の名前にする）
     ///   - removesOrphanedStates: 今の状態にないタブの記録を消すか（控えや空の状態から始めたときは消さない）
+    ///   - downloadsDirectory: ダウンロードの保存先（テストでは一時フォルダにする）
     init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService,
-         removesOrphanedStates: Bool = true) {
+         removesOrphanedStates: Bool = true, downloadsDirectory: URL = .downloadsDirectory) {
         self.browser = browser
         self.dataStoreAccess = dataStores
         self.isPrivate = false
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
-        self.downloads = DownloadManager()
+        self.downloads = DownloadManager(directory: downloadsDirectory)
         self.blocker = ContentBlocker(directory: directory.appending(path: "Blocker", directoryHint: .isDirectory))
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.passwords = PasswordService(store: PasswordStore(file: directory.appending(path: "passwords.json"), service: passwordService))
@@ -340,7 +352,7 @@ final class TabRuntime: NSObject {
                 capturing: webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none,
                 loading: webView.isLoading,
                 fullscreen: webView.fullscreenState != .notInFullscreen,
-                downloading: downloading.contains(ObjectIdentifier(webView)),
+                downloading: downloading.contains(ObjectIdentifier(webView)) || heldDownloads[id]?.isEmpty == false,
                 notifies: notifies(id, url: webView.url),
                 idle: now.timeIntervalSince(view.lastUsed)
             )
@@ -535,6 +547,9 @@ final class TabRuntime: NSObject {
             observations[id] = nil
             uncommittedPopups.remove(id)
             userActivation[id] = nil
+            nextNavigationByUser[id] = nil
+            userNavigation[id] = nil
+            discardHeldDownloads(id)
             audioObservers[id] = nil
             translator.tabClosed(id)
             passwords.webViewClosed(view.webView)
@@ -610,13 +625,62 @@ final class TabRuntime: NSObject {
 
     /// 利用者がこのタブを操作した（コマンドバーから開いた・⌘ クリックで裏に開いた）
     func noteUserActivation(_ id: UUID) {
-        userActivation[id] = Date()
+        userActivation[id] = now()
     }
 
     /// 利用者がこのタブを操作して間もないか（ページの中のクリック・キーを含む）
     private func isUserActivated(_ id: UUID, webView: WKWebView) -> Bool {
         guard let last = [userActivation[id], (webView as? VamosWebView)?.lastUserInput].compactMap({ $0 }).max() else { return false }
-        return Date().timeIntervalSince(last) <= Self.userActivationWindow
+        return now().timeIntervalSince(last) <= Self.userActivationWindow
+    }
+
+    // MARK: - 預かったダウンロード（9.11）
+
+    /// 預かっているダウンロードの数（テスト用）
+    func heldDownloadCount(_ id: UUID) -> Int {
+        (heldDownloads[id]?.count ?? 0) + (pendingHolds[id]?.count ?? 0)
+    }
+
+    /// 預かると決めたダウンロードを WKDownload に結ぶ。預かるものでなければ false
+    private func holdIfPending(_ download: WKDownload, url: URL?, in webView: WKWebView) -> Bool {
+        guard let id = tabID(of: webView), let url, let index = pendingHolds[id]?.firstIndex(of: url) else { return false }
+        pendingHolds[id]?.remove(at: index)
+        let site = Self.originKey(webView.url) ?? Self.originKey(url) ?? url.host() ?? ""
+        let hold = HeldDownload(download: download, tabID: id, site: site)
+        hold.confirm = { [weak self] hold, filename in await self?.confirmHeldDownload(hold, filename: filename) ?? false }
+        hold.approved = { [weak self] download in
+            guard let self else { return nil }
+            self.downloads.add(download, isPrivate: self.isPrivate)
+            return self.downloads
+        }
+        hold.ended = { [weak self] hold in self?.heldDownloads[hold.tabID]?.removeAll { $0 === hold } }
+        download.delegate = hold
+        heldDownloads[id, default: []].append(hold)
+        logger.notice("裏のタブが利用者の操作なしに始めたダウンロードを預かった（表示したときに確認する）")
+        return true
+    }
+
+    /// タブに確認を出す（裏のタブなら、表示したときに見える）。許可したら true
+    private func confirmHeldDownload(_ hold: HeldDownload, filename: String) async -> Bool {
+        guard heldDownloads[hold.tabID]?.contains(where: { $0 === hold }) == true, let view = views[hold.tabID] else { return false }
+        let name = DownloadManager.sanitize(filename)
+        let host = URL(string: hold.site)?.host() ?? hold.site
+        let answer = await view.ask(.init(
+            origin: hold.site,
+            message: String(localized: "\(host) がファイル「\(name)」をダウンロードしようとしています。"),
+            buttons: [String(localized: "許可しない"), String(localized: "許可")],
+            cancelIndex: 0
+        ))
+        // 答えを待つあいだに、ページを移った・タブを閉じた
+        guard heldDownloads[hold.tabID]?.contains(where: { $0 === hold }) == true else { return false }
+        return answer.button == 1
+    }
+
+    /// ページを移った・タブを閉じた：預かったダウンロードを捨てる（確認は dismissPrompts が取り下げる）
+    private func discardHeldDownloads(_ id: UUID) {
+        pendingHolds[id] = nil
+        guard let held = heldDownloads.removeValue(forKey: id) else { return }
+        for hold in held { hold.discard() }
     }
 
     /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
@@ -693,7 +757,8 @@ extension TabRuntime: WKNavigationDelegate {
         if action.shouldPerformDownload {
             let source = action.sourceFrame.securityOrigin
             let from = Self.originKey(scheme: source.protocol, host: source.host, port: source.port)
-            return await allowsDownload(id, webView: webView, isMainFrame: action.sourceFrame.isMainFrame, from: from) ? .download : .cancel
+            let decision = await downloadDecision(id, webView: webView, isMainFrame: action.sourceFrame.isMainFrame, from: from)
+            return admit(decision, id: id, url: url) ? .download : .cancel
         }
         switch url.scheme?.lowercased() {
         case "http", "https", "about", "blob":
@@ -722,6 +787,8 @@ extension TabRuntime: WKNavigationDelegate {
         if isMainFrame {
             applyBlocker(to: webView, url: url)
             pendingMainOrigin[id] = Self.originKey(url)
+            // 利用者が始めた移動か（直前の操作・コマンドバー・⌘ クリック・クリックで開いた窓）。始まったら、その移動に結ぶ
+            nextNavigationByUser[id] = isUserActivated(id, webView: webView)
         } else if url.scheme?.lowercased().hasPrefix("http") == true {
             blocker.prepareFrame(webView.configuration.userContentController, host: url.host())
         }
@@ -739,21 +806,66 @@ extension TabRuntime: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let policy = Self.responsePolicy(contentDisposition: disposition, canShowMIMEType: response.canShowMIMEType)
-        guard policy == .download, let id = tabID(of: webView) else { return policy }
-        let from = Self.originKey(response.response.url)
-        return await allowsDownload(id, webView: webView, isMainFrame: response.isForMainFrame, from: from) ? .download : .cancel
+        guard policy == .download else { return policy }
+        return await downloadResponsePolicy(webView, url: response.response.url, isMainFrame: response.isForMainFrame)
+    }
+
+    /// ダウンロードになる応答を始めるか。一番上の枠の応答は、利用者が始めた移動のものなら、応答に何秒かかっても始める
+    func downloadResponsePolicy(_ webView: WKWebView, url: URL?, isMainFrame: Bool) async -> WKNavigationResponsePolicy {
+        guard let id = tabID(of: webView) else { return .cancel }
+        let byUser = isMainFrame && userNavigation[id] != nil
+        let decision = await downloadDecision(id, webView: webView, isMainFrame: isMainFrame, from: Self.originKey(url), byUserNavigation: byUser)
+        return admit(decision, id: id, url: url) ? .download : .cancel
+    }
+
+    /// ダウンロードの扱い（9.11）
+    enum DownloadDecision: Equatable {
+        /// すぐに始める
+        case allow
+        /// 預かり、タブを表示したときに聞く（`.download` で受け、保存先を決める前に止めておく）
+        case hold
+        /// 始めない
+        case deny
+    }
+
+    /// 決めたことを WebKit への答えにする。預かるときも `.download` で受ける（URL を覚えて取り直すと、POST の書き出しや
+    /// 使ったら消える blob: が取れないため）。預かったものは didBecome で結び、保存先を決める前で止めておく
+    private func admit(_ decision: DownloadDecision, id: UUID, url: URL?) -> Bool {
+        switch decision {
+        case .allow: return true
+        case .deny: return false
+        case .hold:
+            guard let url else { return false }
+            pendingHolds[id, default: []].append(url)
+            return true
+        }
     }
 
     /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは、表示中のタブか、利用者が操作して間もないタブ（クリックしてから
-    /// 別のタブへ移った、⌘ クリックで裏に開いた）なら始める。裏のタブのページが勝手に始めたものは断る。
+    /// 別のタブへ移った、⌘ クリックで裏に開いた）なら、すぐに始める。裏のタブのページが勝手に始めたものは、すぐには始めない
+    /// （WebKit の移動の判定では捨てずに預かる。`downloadDecision`）。
     /// 枠の中からは、一番上と同じオリジンなら（裏のタブでも）始める。
     /// それ以外（別オリジンの枠）は、表示中のタブでだけ、そのサイトにつきセッションで 1 回聞く。裏のタブの枠からは断る
     func allowsDownload(_ id: UUID, webView: WKWebView, isMainFrame: Bool, from origin: String?) async -> Bool {
+        await downloadDecision(id, webView: webView, isMainFrame: isMainFrame, from: origin) == .allow
+    }
+
+    /// 一番上の枠からのものは、表示中のタブ、利用者が操作して間もないタブ、利用者が始めた移動の応答（`byUserNavigation`。
+    /// 応答に何秒かかってもよい）なら始める。裏のタブのページが利用者の操作なしに始めたものは捨てずに預かる（`hold`。1 タブ 3 件まで）。
+    /// 枠からのものは `allowsDownload` と同じ（裏のタブの別オリジンの枠からは断る）
+    func downloadDecision(_ id: UUID, webView: WKWebView, isMainFrame: Bool, from origin: String?, byUserNavigation: Bool = false) async -> DownloadDecision {
         if isMainFrame {
-            if isDisplayed(id) || isUserActivated(id, webView: webView) { return true }
-            logger.notice("裏のタブが利用者の操作なしに始めたダウンロードを断った")
-            return false
+            if isDisplayed(id) || byUserNavigation || isUserActivated(id, webView: webView) { return .allow }
+            guard tabView(of: webView) != nil, heldDownloadCount(id) < Self.maxHeldDownloads else {
+                logger.notice("裏のタブが利用者の操作なしに始めたダウンロードを、預かれる数を超えたので断った")
+                return .deny
+            }
+            return .hold
         }
+        return await allowsFrameDownload(id, webView: webView, from: origin) ? .allow : .deny
+    }
+
+    private func allowsFrameDownload(_ id: UUID, webView: WKWebView, from origin: String?) async -> Bool {
         // 一番上のページと同じオリジンの枠は、裏へ回ったタブでも許す（明細の取得中に別のタブへ移っても、黙って捨てない）
         let top = Self.originKey(webView.url)
         if let top, origin == top, tabView(of: webView) != nil { return true }
@@ -782,10 +894,13 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        guard !holdIfPending(download, url: navigationAction.request.url, in: webView) else { return }
         downloads.add(download, isPrivate: isPrivate)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        // 預かったものは、確認を出すタブを閉じない
+        guard !holdIfPending(download, url: navigationResponse.response.url, in: webView) else { return }
         downloads.add(download, isPrivate: isPrivate)
         // ダウンロードの URL を開いただけの空のタブは閉じる（Arc と同じ）。アーカイブには残さない
         if navigationResponse.isForMainFrame, webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
@@ -796,6 +911,23 @@ extension TabRuntime: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tabView(of: webView)?.hideError()
+        // 利用者が始めた移動なら、この移動が続くあいだ（リダイレクトを含む）覚える。ほかの移動に替わったら外す
+        if let id = tabID(of: webView), let navigation { navigationStarted(id, key: ObjectIdentifier(navigation)) }
+    }
+
+    /// 一番上の枠の移動が始まった（`key` はその WKNavigation）。直前の decidePolicyFor で利用者が始めたと決めたものなら覚える
+    func navigationStarted(_ id: UUID, key: ObjectIdentifier) {
+        let byUser = nextNavigationByUser.removeValue(forKey: id) ?? false
+        userNavigation[id] = byUser ? key : nil
+    }
+
+    /// 一番上の枠の移動が終わった（確定・失敗）。利用者が始めた移動なら外す
+    func navigationEnded(_ id: UUID, key: ObjectIdentifier) {
+        if userNavigation[id] == key { userNavigation[id] = nil }
+    }
+
+    private func endUserNavigation(_ id: UUID, _ navigation: WKNavigation?) {
+        if let navigation { navigationEnded(id, key: ObjectIdentifier(navigation)) }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -804,6 +936,9 @@ extension TabRuntime: WKNavigationDelegate {
         tabView(of: webView)?.showLink(nil, immediately: true)
         // 前のページの依頼の確認を残さない（新しいページの上で押されて、前のページの依頼が通らないように。N-03）
         tabView(of: webView)?.dismissPromptsForNavigation()
+        // 前のページが始めて預かったダウンロードは捨てる
+        discardHeldDownloads(id)
+        endUserNavigation(id, navigation)
         pendingMainOrigin[id] = nil
         uncommittedPopups.remove(id)
         browser.pageCommitted(id, url: url)
@@ -823,12 +958,14 @@ extension TabRuntime: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         if let id = tabID(of: webView) {
             pendingMainOrigin[id] = nil
+            endUserNavigation(id, navigation)
             resetUncommittedURL(id, webView: webView)
         }
         showLoadError(error, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if let id = tabID(of: webView) { endUserNavigation(id, navigation) }
         showLoadError(error, in: webView)
     }
 
