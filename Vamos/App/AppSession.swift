@@ -24,7 +24,12 @@ final class AppSession {
         self.browser = browser
         self.runtime = runtime
         self.history = history
-        notice = loaded.notice
+        let notices = [loaded.notice, runtime.passkeys.store.notice, runtime.passwords.store.notice].compactMap { $0 }
+        notice = notices.isEmpty ? nil : notices.joined(separator: "\n")
+        // 状態を失ってプロファイルが作り直されても、パスキーとパスワードの記録は先頭のプロファイルで見えるようにする（消さない）
+        let profiles = loaded.state.profiles.map(\.id)
+        runtime.passkeys.store.adoptOrphans(profiles: profiles)
+        runtime.passwords.store.adoptOrphans(profiles: profiles)
 
         // 履歴（F-13）：一番上の枠で確定したページと、その題名
         runtime.onCommit = { [weak browser, weak history] id, url, weight in

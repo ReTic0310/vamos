@@ -63,6 +63,15 @@ struct SpaceTheme: Codable, Equatable, Sendable {
     var intensity: Double = 0.8
 
     static let maxColors = 3
+
+    /// 粒子と濃さを 0〜1 に収める。数でない値（NaN・無限大）は既定に戻す
+    var sanitized: SpaceTheme {
+        var theme = self
+        let d = SpaceTheme()
+        theme.grain = grain.isFinite ? Swift.min(1, Swift.max(0, grain)) : d.grain
+        theme.intensity = intensity.isFinite ? Swift.min(1, Swift.max(0, intensity)) : d.intensity
+        return theme
+    }
 }
 
 struct Tab: Codable, Equatable, Identifiable, Sendable {
@@ -204,6 +213,53 @@ enum SearchEngine: String, Codable, CaseIterable, Sendable {
     case google, duckDuckGo, bing, perplexity, kagi, claude
 }
 
+// MARK: - URL の読み方
+
+// URL が 1 つ読めないだけで state.json 全体が読めなくならないよう、読めない URL は代わりのものにする
+// （空の URL などは書けても読めない）。書き方は変えない
+
+extension KeyedDecodingContainer {
+    /// URL として読めなければ、文字列から作り直す。それもできなければ nil
+    func lenientURL(forKey key: Key) -> URL? {
+        if let url = try? decodeIfPresent(URL.self, forKey: key) { return url }
+        return (try? decodeIfPresent(String.self, forKey: key)).flatMap { $0.flatMap(URL.init(string:)) }
+    }
+}
+
+extension URL {
+    /// state.json に書いて読み戻せる URL。読み戻せないもの（空の URL など）は about:blank にする
+    var storable: URL {
+        URL(string: absoluteString) != nil ? self : URL(string: "about:blank")!
+    }
+}
+
+extension Tab {
+    private enum CodingKeys: String, CodingKey { case id, url, title, customTitle, savedURL, lastActiveAt }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        savedURL = c.lenientURL(forKey: .savedURL)
+        url = c.lenientURL(forKey: .url) ?? savedURL ?? URL(string: "about:blank")!
+        title = try c.decode(String.self, forKey: .title)
+        customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle)
+        lastActiveAt = try c.decode(Date.self, forKey: .lastActiveAt)
+    }
+}
+
+extension ArchivedTab {
+    private enum CodingKeys: String, CodingKey { case url, title, spaceID, archivedAt, closedByUser }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = c.lenientURL(forKey: .url) ?? URL(string: "about:blank")!
+        title = try c.decode(String.self, forKey: .title)
+        spaceID = try c.decode(UUID.self, forKey: .spaceID)
+        archivedAt = try c.decode(Date.self, forKey: .archivedAt)
+        closedByUser = try c.decode(Bool.self, forKey: .closedByUser)
+    }
+}
+
 // MARK: - Node の保存形式
 
 // `{"tab": {...}}` か `{"folder": {...}}` の形で書く
@@ -266,15 +322,24 @@ extension BrowserState {
                 state.spaces[index].profileID = firstProfileID
             }
             state.spaces[index].color = SpaceColor.migrated(state.spaces[index].color)
+            if state.spaces[index].pinned.folderDepth > Folder.maxDepth {
+                state.spaces[index].pinned = state.spaces[index].pinned.limitingFolderDepth()
+            }
             let reachable = state.reachableTabIDs(in: state.spaces[index])
             if let selected = state.spaces[index].selectedTabID, !reachable.contains(selected) {
                 state.spaces[index].selectedTabID = nil
+            }
+            // 数でない値（NaN・無限大）は既定に戻す
+            if let ratio = state.spaces[index].split?.ratio, !ratio.isFinite { state.spaces[index].split?.ratio = 0.5 }
+            if let theme = state.spaces[index].theme, !theme.grain.isFinite || !theme.intensity.isFinite {
+                state.spaces[index].theme = theme.sanitized
             }
             if let split = state.spaces[index].split,
                split.leftTabID == split.rightTabID || !reachable.contains(split.leftTabID) || !reachable.contains(split.rightTabID) {
                 state.spaces[index].split = nil
             }
         }
+        if !state.settings.sidebarWidth.isFinite { state.settings.sidebarWidth = Settings.default.sidebarWidth }
         if !state.spaces.contains(where: { $0.id == state.activeSpaceID }) {
             state.activeSpaceID = state.spaces[0].id
         }

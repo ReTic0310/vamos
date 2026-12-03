@@ -42,21 +42,45 @@ final class PasswordStore {
         var neverSave: [PasswordNeverSave]
     }
 
+    /// 世代の控え（`backups/passwords-<日時>.json`）。書くたびに、書いた中身を置く
+    private let snapshots: Snapshots?
+    /// 読めなかったファイルを残せなかった。上書きしないよう、この起動では書かない
+    private(set) var isReadOnly = false
+    /// 起動時に画面へ出す知らせ（控えから読んだなど）
+    private(set) var notice: String?
+    /// キーチェーンにあるのに、記録も手がかりもない項目（`recoverFromKeychain` で数える）
+    private(set) var orphanedAccounts: [UUID] = []
+
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用。キーチェーンは使う）
     init(file: URL?, service: String = keychainService) {
         self.file = file
         self.service = service
-        guard let file, let data = try? Data(contentsOf: file) else { return }
-        do {
-            let contents = try JSONDecoder().decode(Contents.self, from: data)
+        snapshots = file.map { Snapshots(directory: $0.deletingLastPathComponent().appending(path: "backups", directoryHint: .isDirectory), name: "passwords") }
+        guard let file else { return }
+        if DurableFile.exists(file) {
+            if let contents = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode(Contents.self, from: $0) }) {
+                entries = contents.entries
+                neverSave = contents.neverSave
+                return
+            }
+            // 読めない記録を、次の保存で空の一覧に上書きしない（キーチェーンのパスワードが宙に浮く）。改名して残す。
+            // 残せなければ、この起動では書かない
+            if let broken = DurableFile.moveAside(file) {
+                logger.error("passwords.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
+            } else {
+                isReadOnly = true
+                logger.error("passwords.json を読めず、残すこともできない。この起動では書かない")
+            }
+        }
+        // 世代の控えのうち、読める一番新しいものから戻す
+        for snapshot in snapshots?.list() ?? [] {
+            guard let contents = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode(Contents.self, from: $0) }) else { continue }
             entries = contents.entries
             neverSave = contents.neverSave
-        } catch {
-            // 読めない記録を、次の保存で空の一覧に上書きしない（キーチェーンのパスワードが宙に浮く）。改名して残し、空の一覧で続ける
-            let stamp = Int(Date().timeIntervalSince1970)
-            let broken = file.deletingLastPathComponent().appending(path: "passwords.broken-\(stamp).json")
-            try? FileManager.default.moveItem(at: file, to: broken)
-            logger.error("passwords.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
+            notice = "パスワードの記録を読めなかったため、控えから戻しました。"
+            logger.error("パスワードの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
+            if !isReadOnly { persist() }
+            return
         }
     }
 
@@ -85,7 +109,7 @@ final class PasswordStore {
         }
         let entry = PasswordEntry(id: UUID(), profileID: profileID, origin: origin.description, username: username, createdAt: now, lastUsedAt: nil)
         do {
-            try storeSecret(password, account: entry.id)
+            try storeSecret(password, entry: entry)
         } catch {
             logger.error("パスワードをキーチェーンに置けない：\(String(describing: error), privacy: .public)")
             return nil
@@ -97,9 +121,9 @@ final class PasswordStore {
 
     @discardableResult
     func update(_ id: UUID, password: String) -> Bool {
-        guard entry(id) != nil, !password.isEmpty else { return false }
+        guard let entry = entry(id), !password.isEmpty else { return false }
         do {
-            try storeSecret(password, account: id)
+            try storeSecret(password, entry: entry)
         } catch {
             logger.error("パスワードを更新できない：\(String(describing: error), privacy: .public)")
             return false
@@ -190,13 +214,14 @@ final class PasswordStore {
 
     private func persist() {
         onChange?()
-        guard let file else { return }
+        guard let file, !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             let data = try encoder.encode(Contents(entries: entries, neverSave: neverSave))
-            try data.write(to: file, options: .atomic)
+            try DurableFile.write(data, to: file)
+            snapshots?.take(data, at: Date())
         } catch {
             logger.error("パスワードの記録を保存できない：\(String(describing: error), privacy: .public)")
         }
@@ -210,18 +235,100 @@ final class PasswordStore {
         ]
     }
 
-    private func storeSecret(_ password: String, account id: UUID) throws {
+    /// キーチェーンの項目に添える、秘密でない手がかり（`kSecAttrGeneric`）。passwords.json を失っても、ここから記録を作り直せる
+    private struct KeychainHint: Codable {
+        var profileID: UUID
+        var origin: String
+        var username: String
+        var createdAt: Date
+    }
+
+    private func hint(_ entry: PasswordEntry) -> Data {
+        (try? JSONEncoder().encode(KeychainHint(profileID: entry.profileID, origin: entry.origin, username: entry.username, createdAt: entry.createdAt))) ?? Data()
+    }
+
+    private func storeSecret(_ password: String, entry: PasswordEntry) throws {
         let data = Data(password.utf8)
-        let update: [String: Any] = [kSecValueData as String: data]
-        var status = SecItemUpdate(keychainQuery(id) as CFDictionary, update as CFDictionary)
+        let update: [String: Any] = [kSecValueData as String: data, kSecAttrGeneric as String: hint(entry)]
+        var status = SecItemUpdate(keychainQuery(entry.id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
-            var query = keychainQuery(id)
+            var query = keychainQuery(entry.id)
             query[kSecValueData as String] = data
             query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             query[kSecAttrLabel as String] = service
+            query[kSecAttrGeneric as String] = hint(entry)
             status = SecItemAdd(query as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+
+    // MARK: 記録を失ったときの立て直し
+
+    /// キーチェーンにある項目（アカウントと手がかり）。パスワードそのものは読まない
+    private func keychainItems() -> [(account: String, hint: Data?)] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            guard let account = item[kSecAttrAccount as String] as? String else { return nil }
+            return (account, item[kSecAttrGeneric as String] as? Data)
+        }
+    }
+
+    /// 記録のないキーチェーンの項目を、手がかりから記録に戻す。手がかりのない古い項目は「不明なサイト」として一覧に出す
+    /// （消さない。利用者が中身を見て消せる）。記録にあって手がかりのない項目には、手がかりを足しておく。
+    /// - Parameter fallbackProfileID: 手がかりのない項目を置くプロファイル
+    /// - Returns: 戻した数
+    @discardableResult
+    func recoverFromKeychain(fallbackProfileID: UUID, now: Date = Date()) -> Int {
+        let known = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var recovered = 0
+        orphanedAccounts = []
+        for item in keychainItems() {
+            guard let id = UUID(uuidString: item.account) else { continue }
+            if let entry = known[id] {
+                if item.hint == nil {
+                    SecItemUpdate(keychainQuery(id) as CFDictionary, [kSecAttrGeneric as String: hint(entry)] as CFDictionary)
+                }
+                continue
+            }
+            if let data = item.hint, let hint = try? JSONDecoder().decode(KeychainHint.self, from: data) {
+                entries.append(PasswordEntry(id: id, profileID: hint.profileID, origin: hint.origin, username: hint.username, createdAt: hint.createdAt, lastUsedAt: nil))
+            } else {
+                orphanedAccounts.append(id)
+                entries.append(PasswordEntry(id: id, profileID: fallbackProfileID, origin: Self.unknownOrigin, username: "", createdAt: now, lastUsedAt: nil))
+            }
+            recovered += 1
+        }
+        if recovered > 0 {
+            logger.error("キーチェーンから \(recovered) 件の記録を戻した")
+            persist()
+        }
+        return recovered
+    }
+
+    /// 手がかりのない項目のサイト。本物のオリジンとは一致しないので、自動入力には使われない
+    static let unknownOrigin = "不明なサイト"
+
+    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルへ移す。消さない
+    func adoptOrphans(profiles: [UUID]) {
+        guard let first = profiles.first else { return }
+        let valid = Set(profiles)
+        var changed = false
+        for i in entries.indices where !valid.contains(entries[i].profileID) {
+            entries[i].profileID = first
+            changed = true
+        }
+        for i in neverSave.indices where !valid.contains(neverSave[i].profileID) {
+            neverSave[i].profileID = first
+            changed = true
+        }
+        if changed { persist() }
     }
 
     /// テスト用：そのサービス名の項目をすべて消す。利用者の本物の項目（`keychainService`）には使えない

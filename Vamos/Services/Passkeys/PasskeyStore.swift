@@ -38,23 +38,56 @@ final class PasskeyStore {
     /// 変わった（設定の一覧を描き直す）
     var onChange: (() -> Void)?
 
+    /// 世代の控え（`backups/passkeys-<日時>.json`）。Secure Enclave の鍵はこの記録の中にしかないので、書くたびに置く
+    private let snapshots: Snapshots?
+    /// 読めなかったファイルを残せなかった。上書きしないよう、この起動では書かない
+    private(set) var isReadOnly = false
+    /// 起動時に画面へ出す知らせ（控えから読んだなど）
+    private(set) var notice: String?
+
     /// - Parameters:
     ///   - file: `nil` ならメモリの上だけ（テスト用）
     ///   - keychainService: キーチェーンの項目名
     init(file: URL?, keychainService: String = PasskeyStore.defaultKeychainService) {
         self.file = file
         self.keychainService = keychainService
-        guard let file, let data = try? Data(contentsOf: file) else { return }
-        do {
-            records = try JSONDecoder().decode([PasskeyRecord].self, from: data)
-        } catch {
+        snapshots = file.map { Snapshots(directory: $0.deletingLastPathComponent().appending(path: "backups", directoryHint: .isDirectory), name: "passkeys") }
+        guard let file else { return }
+        if DurableFile.exists(file) {
+            if let records = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode([PasskeyRecord].self, from: $0) }) {
+                self.records = records
+                return
+            }
             // 読めない記録を、次の保存で空の一覧に上書きしない（鍵は残るのに記録が消え、サイトに入れなくなる）。
-            // 改名して残し、空の一覧で続ける
-            let stamp = Int(Date().timeIntervalSince1970)
-            let broken = file.deletingLastPathComponent().appending(path: "passkeys.broken-\(stamp).json")
-            try? FileManager.default.moveItem(at: file, to: broken)
-            logger.error("passkeys.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
+            // 改名して残す。残せなければ、この起動では書かない
+            if let broken = DurableFile.moveAside(file) {
+                logger.error("passkeys.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
+            } else {
+                isReadOnly = true
+                logger.error("passkeys.json を読めず、残すこともできない。この起動では書かない")
+            }
         }
+        // 世代の控えのうち、読める一番新しいものから戻す
+        for snapshot in snapshots?.list() ?? [] {
+            guard let records = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode([PasskeyRecord].self, from: $0) }) else { continue }
+            self.records = records
+            notice = "パスキーの記録を読めなかったため、控えから戻しました。"
+            logger.error("パスキーの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
+            if !isReadOnly { save() }
+            return
+        }
+    }
+
+    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルへ移す。消さない
+    func adoptOrphans(profiles: [UUID]) {
+        guard let first = profiles.first else { return }
+        let valid = Set(profiles)
+        var changed = false
+        for i in records.indices where !valid.contains(records[i].profileID) {
+            records[i].profileID = first
+            changed = true
+        }
+        if changed { save() }
     }
 
     func records(profileID: UUID) -> [PasskeyRecord] {
@@ -86,11 +119,12 @@ final class PasskeyStore {
 
     private func save() {
         onChange?()
-        guard let file else { return }
+        guard let file, !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(records)
-            try data.write(to: file, options: .atomic)
+            try DurableFile.write(data, to: file)
+            snapshots?.take(data, at: Date())
         } catch {
             logger.error("パスキーの記録を保存できない：\(String(describing: error), privacy: .public)")
         }
