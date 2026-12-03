@@ -49,9 +49,19 @@ final class TabRuntime: NSObject {
     /// 音が鳴り始めた・止まった・消した（サイドバーの印を描き直す）
     var onAudioChange: ((UUID) -> Void)?
 
-    /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
-    init(browser: Browser, directory: URL) {
+    /// プロファイルのデータストア ID から、データストアを作る（テストではメモリだけのものに差し替え、利用者のコンテナに作らない）
+    private let makeDataStore: (UUID) -> WKWebsiteDataStore
+    /// ほかのアプリへの受け渡し（N-07）。渡す先のアプリを探す・開く（テストで差し替える）
+    var appForExternalURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
+    /// - Parameters:
+    ///   - directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
+    ///   - makeDataStore: プロファイルのデータストアの作り方。既定は ID ごとの永続のもの
+    init(browser: Browser, directory: URL, makeDataStore: ((UUID) -> WKWebsiteDataStore)? = nil) {
         self.browser = browser
+        // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
+        self.makeDataStore = makeDataStore ?? { StateStore.isUITest ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: $0) }
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.notifications = NotificationService(browser: browser)
@@ -264,8 +274,7 @@ final class TabRuntime: NSObject {
     private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
-        // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
-        let store = StateStore.isUITest ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
+        let store = makeDataStore(identifier)
         dataStores[profileID] = store
         return store
     }
@@ -443,6 +452,9 @@ extension TabRuntime: WKNavigationDelegate {
             if isMainFrame { return .cancel }
         case "file":
             return .cancel
+        case "javascript":
+            // ほかのアプリへは渡さない（ページの中のスクリプトは WebKit が移動とせずに扱う）
+            return .cancel
         default:
             await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
             return .cancel
@@ -567,7 +579,7 @@ extension TabRuntime: WKNavigationDelegate {
     /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）
     private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID) async {
         guard isDisplayed(id), let view = tabView(of: webView),
-              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+              let app = appForExternalURL(url) else { return }
         let appName = FileManager.default.displayName(atPath: app.path)
         let answer = await view.ask(.init(
             origin: originText(frame, in: webView),
@@ -575,7 +587,7 @@ extension TabRuntime: WKNavigationDelegate {
             buttons: ["キャンセル", "開く"],
             cancelIndex: 0
         ))
-        if answer.button == 1 { NSWorkspace.shared.open(url) }
+        if answer.button == 1 { openExternalURL(url) }
     }
 }
 

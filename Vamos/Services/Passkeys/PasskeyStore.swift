@@ -32,13 +32,18 @@ final class PasskeyStore {
     private let file: URL?
     private(set) var records: [PasskeyRecord] = []
     private let logger = Logger(subsystem: "Vamos", category: "Passkeys")
-    static let keychainService = "Vamos Passkeys"
+    static let defaultKeychainService = "Vamos Passkeys"
+    /// キーチェーンの項目名（テストでは使い捨ての名前にして、利用者の鍵に触れない）
+    let keychainService: String
     /// 変わった（設定の一覧を描き直す）
     var onChange: (() -> Void)?
 
-    /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
-    init(file: URL?) {
+    /// - Parameters:
+    ///   - file: `nil` ならメモリの上だけ（テスト用）
+    ///   - keychainService: キーチェーンの項目名
+    init(file: URL?, keychainService: String = PasskeyStore.defaultKeychainService) {
         self.file = file
+        self.keychainService = keychainService
         guard let file, let data = try? Data(contentsOf: file) else { return }
         do {
             records = try JSONDecoder().decode([PasskeyRecord].self, from: data)
@@ -67,14 +72,14 @@ final class PasskeyStore {
 
     func delete(_ id: Data) {
         guard let record = records.first(where: { $0.id == id }) else { return }
-        if record.storage == .keychain { Self.deleteKeychainKey(id) }
+        if record.storage == .keychain { Self.deleteKeychainKey(id, service: keychainService) }
         records.removeAll { $0.id == id }
         save()
     }
 
     /// プロファイルを消したとき
     func deleteAll(profileID: UUID) {
-        for record in records(profileID: profileID) where record.storage == .keychain { Self.deleteKeychainKey(record.id) }
+        for record in records(profileID: profileID) where record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
         records.removeAll { $0.profileID == profileID }
         save()
     }
@@ -94,7 +99,7 @@ final class PasskeyStore {
     // MARK: - 鍵
 
     /// 新しい鍵を作る。Secure Enclave を先に試し、だめならキーチェーンの通常の鍵にする（15 章の確認）
-    static func makeKey(credentialID: Data, context: LAContext) throws -> (PasskeyRecord.Storage, P256.Signing.PublicKey) {
+    static func makeKey(credentialID: Data, context: LAContext, service: String) throws -> (PasskeyRecord.Storage, P256.Signing.PublicKey) {
         if SecureEnclave.isAvailable {
             do {
                 var error: Unmanaged<CFError>?
@@ -109,41 +114,41 @@ final class PasskeyStore {
             }
         }
         let key = P256.Signing.PrivateKey()
-        try storeKeychainKey(key.rawRepresentation, id: credentialID)
+        try storeKeychainKey(key.rawRepresentation, id: credentialID, service: service)
         return (.keychain, key.publicKey)
     }
 
     /// 署名（DER）。呼ぶ前に `context` で本人確認を済ませておく
-    static func sign(_ data: Data, with record: PasskeyRecord, context: LAContext) throws -> Data {
+    static func sign(_ data: Data, with record: PasskeyRecord, context: LAContext, service: String = defaultKeychainService) throws -> Data {
         switch record.storage {
         case .secureEnclave(let blob):
             let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: context)
             return try key.signature(for: data).derRepresentation
         case .keychain:
-            let raw = try loadKeychainKey(record.id)
+            let raw = try loadKeychainKey(record.id, service: service)
             let key = try P256.Signing.PrivateKey(rawRepresentation: raw)
             return try key.signature(for: data).derRepresentation
         }
     }
 
-    private static func keychainQuery(_ id: Data) -> [String: Any] {
+    private static func keychainQuery(_ id: Data, service: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: Base64URL.encode(id),
         ]
     }
 
-    private static func storeKeychainKey(_ raw: Data, id: Data) throws {
-        var query = keychainQuery(id)
+    private static func storeKeychainKey(_ raw: Data, id: Data, service: String) throws {
+        var query = keychainQuery(id, service: service)
         query[kSecValueData as String] = raw
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    private static func loadKeychainKey(_ id: Data) throws -> Data {
-        var query = keychainQuery(id)
+    private static func loadKeychainKey(_ id: Data, service: String) throws -> Data {
+        var query = keychainQuery(id, service: service)
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -151,7 +156,7 @@ final class PasskeyStore {
         return data
     }
 
-    private static func deleteKeychainKey(_ id: Data) {
-        SecItemDelete(keychainQuery(id) as CFDictionary)
+    private static func deleteKeychainKey(_ id: Data, service: String) {
+        SecItemDelete(keychainQuery(id, service: service) as CFDictionary)
     }
 }

@@ -39,7 +39,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func handle(_ request: PasskeyRequest?, isMainFrame: Bool, tabID: UUID?, scheme: String, host: String, port: Int) async -> [String: Any] {
+    func handle(_ request: PasskeyRequest?, isMainFrame: Bool, tabID: UUID?, scheme: String, host: String, port: Int) async -> [String: Any] {
         // 一番上の枠の https（または localhost）だけ（N-03 (1)(2)）
         guard isMainFrame, let tabID, let origin = WebAuthn.origin(scheme: scheme, host: host, port: port) else {
             return PasskeyFailure.security.reply
@@ -79,7 +79,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         var credentialID = Data(count: 16)
         _ = credentialID.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
         do {
-            let (storage, publicKey) = try PasskeyStore.makeKey(credentialID: credentialID, context: context)
+            let (storage, publicKey) = try PasskeyStore.makeKey(credentialID: credentialID, context: context, service: store.keychainService)
             store.add(PasskeyRecord(id: credentialID, profileID: profileID, rpID: rpID, userHandle: request.userID ?? Data(),
                                     userName: request.userName, userDisplayName: request.userDisplayName, createdAt: Date(),
                                     publicKey: publicKey.x963Representation, storage: storage))
@@ -123,9 +123,10 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         let record = choices[button - 1]
         let context = LAContext()
         guard await authenticate(context, reason: "\(rpID) にログイン") else { return PasskeyFailure.notAllowed.reply }
+        let service = store.keychainService
         do {
             return try PasskeyCeremony.assertionReply(rpID: rpID, origin: origin, challenge: request.challenge, record: record) { data in
-                try PasskeyStore.sign(data, with: record, context: context)
+                try PasskeyStore.sign(data, with: record, context: context, service: service)
             }
         } catch {
             logger.error("署名できない：\(String(describing: error), privacy: .public)")

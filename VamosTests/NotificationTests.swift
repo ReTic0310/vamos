@@ -57,18 +57,20 @@ struct NotificationTests {
         let delegate = LoadWaiter()
         webView.navigationDelegate = delegate
         webView.loadHTMLString("<p>x</p>", baseURL: URL(string: "https://example.com/"))
-        await delegate.wait()
+        try await delegate.wait()
 
-        let first = try await webView.callAsyncJavaScript("""
+        // show の知らせを待つ（時間で待たない。届かなければ期限で失敗する）
+        let first = try await runJS(webView, """
             window.__events = [];
             const before = Notification.permission;
             const answer = await Notification.requestPermission();
             window.__n = new Notification('こんにちは', { body: '本文', tag: 't' });
+            const shown = new Promise((resolve, reject) => { __n.addEventListener('show', resolve); __n.addEventListener('error', reject); });
             __n.onshow = () => __events.push('show');
             __n.addEventListener('click', () => __events.push('click'));
-            await new Promise(r => setTimeout(r, 100));
+            await shown;
             return [before, answer, Notification.permission].join('|');
-            """, contentWorld: .page) as? String
+            """) as? String
         #expect(first == "default|granted|granted")
         #expect(stub.shown == ["こんにちは"])
         // 利用者が通知を押した（アプリと同じ呼び出し）
@@ -81,20 +83,5 @@ struct NotificationTests {
             """, contentWorld: .page) as? String
         #expect(second == "show,click|granted")
         #expect(stub.closed == 1)
-    }
-}
-
-@MainActor
-final class LoadWaiter: NSObject, WKNavigationDelegate {
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var finished = false
-    func wait() async {
-        if finished { return }
-        await withCheckedContinuation { continuation = $0 }
-    }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        finished = true
-        continuation?.resume()
-        continuation = nil
     }
 }
