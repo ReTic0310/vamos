@@ -234,6 +234,14 @@ final class SidebarView: NSView {
     private func itemMenu(_ id: UUID) -> NSMenu? {
         let menu = NSMenu()
         if browser.activeSpace.pinned.folder(id) != nil {
+            // フォルダの中にもフォルダを作れる（Arc と同じ）
+            menu.addItem(Action("新しいフォルダ") { [weak self] in
+                guard let self else { return }
+                self.browser.setFolderOpen(id, true)
+                let child = self.browser.createFolder(parent: id)
+                self.outline.beginRenaming(child)
+            }.item)
+            menu.addItem(.separator())
             menu.addItem(Action("名前を変更") { [weak self] in self?.outline.beginRenaming(id) }.item)
             menu.addItem(Action("フォルダを削除") { [weak self] in self?.browser.deleteFolder(id) }.item)
             return menu

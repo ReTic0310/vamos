@@ -158,7 +158,7 @@ private final class DownloadRow: HoverView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         icon.imageScaling = .scaleProportionallyUpOrDown
-        name.font = .systemFont(ofSize: 13, weight: .medium)
+        name.font = .systemFont(ofSize: Theme.textSize, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detail.font = .systemFont(ofSize: 11)

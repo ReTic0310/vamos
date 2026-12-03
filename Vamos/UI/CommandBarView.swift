@@ -48,8 +48,8 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     var onOpen: ((UUID) -> Void)?
 
     private static let maxWidth: CGFloat = 766
-    private static let inputHeight: CGFloat = 64
-    private static let rowHeight: CGFloat = 50
+    private static let inputHeight: CGFloat = 58
+    private static let rowHeight: CGFloat = 44
 
     init(browser: Browser, favicons: FaviconStore, history: [HistoryEntry] = [], mode: Mode) {
         self.browser = browser
@@ -92,7 +92,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 19)
+        field.font = .systemFont(ofSize: 17)
         field.placeholderString = "検索するか URL を入力"
         field.setAccessibilityIdentifier("commandBar.field")
         field.delegate = self
@@ -103,7 +103,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         icon.contentTintColor = .secondaryLabelColor
         icon.imageScaling = .scaleProportionallyDown
 
-        badge.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        badge.font = .systemFont(ofSize: 12, weight: .semibold)
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 6
         badge.layer?.cornerCurve = .continuous
@@ -111,7 +111,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
 
         // 入力欄の右に、既定の検索エンジンの名前を出す
         engineLabel.stringValue = browser.state.settings.searchEngine.name
-        engineLabel.font = .systemFont(ofSize: 12)
+        engineLabel.font = .systemFont(ofSize: 11.5)
         engineLabel.textColor = .tertiaryLabelColor
         engineLabel.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -234,7 +234,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
             let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID,
                                                   actions: actions, suggestions: fetched, history: history, inlineHost: completionHost)
             if case .currentTab = mode, input == browser.selectedTab?.url.absoluteString {
-                rows = []
+                rows = CommandBarModel.currentTab(context)
             } else {
                 rows = CommandBarModel.suggestions(for: input, context)
             }
@@ -483,7 +483,7 @@ private final class RowView: NSView {
         if row.isOpenTab {
             let hint = NSTextField(labelWithString: "タブに切り替え")
             hint.textColor = selected ? .secondaryLabelColor : .tertiaryLabelColor
-            hint.font = .systemFont(ofSize: 13, weight: .semibold)
+            hint.font = .systemFont(ofSize: 12, weight: .semibold)
             hint.setContentHuggingPriority(.required, for: .horizontal)
             let go = NSImageView(image: Theme.symbol("arrow.right", size: 11, weight: .bold) ?? NSImage())
             go.wantsLayer = true
@@ -529,7 +529,7 @@ private final class RowView: NSView {
 
     /// 「題名 — 短くした URL」。入力の最初の語に一致する部分を太字にする
     private static func title(_ row: Suggestion, highlight: String?) -> NSAttributedString {
-        let size: CGFloat = 14.5
+        let size: CGFloat = 13.5
         let text = NSMutableAttributedString(string: row.title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: NSColor.labelColor])
         if let highlight, let range = row.title.lowercased().range(of: highlight) {
             let start = row.title.distance(from: row.title.startIndex, to: range.lowerBound)
@@ -537,7 +537,7 @@ private final class RowView: NSView {
         }
         if let detail = row.detail, !detail.isEmpty {
             let separator = row.isSearchLike ? "  " : "  —  "
-            text.append(NSAttributedString(string: separator + detail, attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: NSColor.secondaryLabelColor]))
+            text.append(NSAttributedString(string: separator + detail, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail

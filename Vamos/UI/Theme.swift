@@ -20,6 +20,8 @@ enum Theme {
     static let headerHeight: CGFloat = 40
     /// 上の URL バー（toolbar・hover とも）。Arc と同じく薄く
     static let urlBarHeight: CGFloat = 30
+    /// サイドバーの行・トースト・小さなバーの文字（Arc と同じく小さめ）
+    static let textSize: CGFloat = 12.5
     static let quick: TimeInterval = 0.15
     static let slide: TimeInterval = 0.2
 

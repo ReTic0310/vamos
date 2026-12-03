@@ -24,3 +24,24 @@ struct SpaceThemeTests {
         #expect(!MainWindowController.isDark(SpaceTheme(mode: .light), systemDark: true))
     }
 }
+
+struct CurrentTabSuggestionTests {
+    @Test @MainActor func URLを押すと今のタブと最近のタブ() {
+        let browser = Browser(state: .initial())
+        let a = browser.openTab(url: URL(string: "https://a.example/")!, origin: .user, select: true)
+        let b = browser.openTab(url: URL(string: "https://b.example/")!, origin: .user, select: true)
+        let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: b, actions: [])
+        let rows = CommandBarModel.currentTab(context)
+        #expect(rows.first?.kind == .showItem(b))
+        #expect(rows.contains { $0.kind == .switchTab(a) })
+    }
+}
+
+struct NestedFolderTests {
+    @Test @MainActor func フォルダの中にフォルダ() {
+        let browser = Browser(state: .initial())
+        let outer = browser.createFolder()
+        let inner = browser.createFolder(parent: outer)
+        #expect(browser.activeSpace.pinned.folder(outer)?.children.contains { $0.id == inner } == true)
+    }
+}

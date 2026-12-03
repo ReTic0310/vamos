@@ -23,7 +23,7 @@ final class FindBar: CardView, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 13)
+        field.font = .systemFont(ofSize: Theme.textSize)
         field.placeholderString = "ページ内を検索"
         field.setAccessibilityIdentifier("findBar.field")
         field.delegate = self

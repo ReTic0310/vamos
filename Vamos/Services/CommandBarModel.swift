@@ -131,6 +131,14 @@ enum CommandBarModel {
         return Array(dedupe(rows).prefix(maxRows))
     }
 
+    /// URL を押したとき（入力をまだ変えていない）：先頭に今のタブ、続けて最近使ったタブ（Arc と同じ）
+    static func currentTab(_ context: Context) -> [Suggestion] {
+        guard let id = context.selectedTabID, let tab = context.state.tab(id) else { return recent(context) }
+        // 今のタブには「タブに切り替え」を出さない（選ぶとそのまま閉じる）
+        let current = Suggestion(kind: .showItem(id), title: tab.customTitle ?? tab.title, detail: nil, url: tab.url)
+        return Array(([current] + recent(context)).prefix(maxRows))
+    }
+
     private static func historyRow(_ entry: HistoryEntry) -> Suggestion {
         Suggestion(kind: .open(entry.url), title: entry.title.isEmpty ? shortURL(entry.url) : entry.title, detail: shortURL(entry.url), url: entry.url)
     }

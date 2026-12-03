@@ -141,7 +141,7 @@ enum FullscreenNotice {
 
     static func show(_ message: String, for seconds: Double) {
         let label = NSTextField(labelWithString: message)
-        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.font = .systemFont(ofSize: Theme.textSize, weight: .medium)
         label.textColor = .white
         let size = label.fittingSize
         let frame = NSRect(x: 0, y: 0, width: size.width + 28, height: size.height + 14)

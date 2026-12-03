@@ -656,18 +656,18 @@ private final class Cell: NSTableCellView {
         switch row.kind {
         case .header:
             // Space の名前：上を空け、小さく薄く出す
-            title.font = .systemFont(ofSize: 12, weight: .semibold)
+            title.font = .systemFont(ofSize: 11.5, weight: .semibold)
             title.textColor = colors.fg2
             icon.isHidden = true
             titleCenter.constant = 5
         case .newTab:
             title.stringValue = "新しいタブ"
-            title.font = .systemFont(ofSize: 13, weight: .medium)
+            title.font = .systemFont(ofSize: Theme.textSize, weight: .medium)
             title.textColor = colors.fg2
             icon.isHidden = false
             titleCenter.constant = 0
         default:
-            title.font = .systemFont(ofSize: 13, weight: .medium)
+            title.font = .systemFont(ofSize: Theme.textSize, weight: .medium)
             title.textColor = colors.fg
             icon.isHidden = false
             titleCenter.constant = 0
