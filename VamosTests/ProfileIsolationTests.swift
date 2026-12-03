@@ -6,8 +6,9 @@ import WebKit
 /// v0.1 完了条件 (1) の土台：プロファイルが違えば、タブのデータストアが別になり、Cookie が混ざらない（9.2）
 @MainActor
 struct ProfileIsolationTests {
-    /// 確かめて、作ったデータストアの ID を返す
-    private func isolation() async throws -> [UUID] {
+    /// 試験の宿主は Vamos なので、永続のデータストアを作ると利用者と同じコンテナに残る。
+    /// 作り方を差し替え、プロファイルのデータストア ID ごとに、メモリだけのものを渡す
+    @Test func プロファイルの違うタブはCookieを共有しない() async throws {
         let browser = Browser(state: .initial())
         let home = browser.state.profiles[0]
         let workID = browser.createProfile(name: "仕事")
@@ -25,15 +26,25 @@ struct ProfileIsolationTests {
 
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIsolation-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory)
+        var requested: [UUID] = []
+        var made: [UUID: WKWebsiteDataStore] = [:]
+        let runtime = TabRuntime(browser: browser, directory: directory) { identifier in
+            requested.append(identifier)
+            let store = WKWebsiteDataStore.nonPersistent()
+            made[identifier] = store
+            return store
+        }
         let homeStore = try #require(runtime.view(for: homeTab)?.webView.configuration.websiteDataStore)
         let workStore = try #require(runtime.view(for: workTab)?.webView.configuration.websiteDataStore)
         let homeStore2 = try #require(runtime.view(for: homeTab2)?.webView.configuration.websiteDataStore)
 
-        #expect(homeStore.identifier == home.dataStoreID)
-        #expect(workStore.identifier == work.dataStoreID)
+        // プロファイルのデータストア ID で 1 回ずつ作り、同じプロファイルの別の Space では使い回す
+        #expect(requested == [home.dataStoreID, work.dataStoreID])
+        #expect(homeStore === made[home.dataStoreID])
+        #expect(workStore === made[work.dataStoreID])
         #expect(homeStore === homeStore2)
-        #expect(homeStore.identifier != workStore.identifier)
+        #expect(homeStore !== workStore)
+        #expect(!homeStore.isPersistent && !workStore.isPersistent)
 
         // 同じサイトに、プロファイルごとに別のログイン Cookie を置く
         func cookie(_ value: String) -> HTTPCookie {
@@ -47,20 +58,5 @@ struct ProfileIsolationTests {
         #expect(workCookies.map(\.value) == ["work"])
 
         runtime.discard([homeTab, workTab, homeTab2], removeSavedState: true)
-        return [home.dataStoreID, work.dataStoreID]
-    }
-
-    /// 試験の宿主は Vamos なので、作ったデータストアは利用者と同じコンテナに残る。WebView を手放してから消す
-    @Test func プロファイルの違うタブはCookieを共有しない() async throws {
-        let ids = try await isolation()
-        for _ in 0..<50 {
-            var left = 0
-            for id in ids {
-                do { try await WKWebsiteDataStore.remove(forIdentifier: id) } catch { left += 1 }
-            }
-            if left == 0 { return }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        Issue.record("試験のデータストアを消せなかった")
     }
 }

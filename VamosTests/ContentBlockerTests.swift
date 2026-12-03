@@ -174,9 +174,14 @@ struct ContentBlockerTests {
     }
 
     /// 規則で消せない広告のスクリプトは、規則と一緒に付け外し、ほかのスクリプトは残す
-    @Test func 広告のスクリプトも付け外す() async {
+    @Test func 広告のスクリプトも付け外す() async throws {
+        // アプリの規則の保存場所（WKContentRuleListStore.default()）には触れない
+        let directory = FileManager.default.temporaryDirectory.appending(path: "VamosRuleTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let blocker = ContentBlocker()
-        await blocker.load()
+        await blocker.load(store: try #require(WKContentRuleListStore(url: directory)))
+        #expect(blocker.manifest != nil)
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(source: "/* other */", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         blocker.apply(to: controller, enabled: true)
