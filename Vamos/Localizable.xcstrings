@@ -50,6 +50,22 @@
         }
       }
     },
+    "%@ が複数のファイルをダウンロードしようとしています。\n次のファイル：「%@」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wants to download multiple files.\nNext file: “%2$@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ が複数のファイルをダウンロードしようとしています。\n次のファイル：「%2$@」"
+          }
+        }
+      }
+    },
     "%@ で使える Vamos のパスキーはありません。\nほかの方法でログインしてください。" : {
       "localizations" : {
         "en" : {
@@ -228,6 +244,16 @@
         }
       }
     },
+    "%@ の埋め込みページ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Embedded page from %@"
+          }
+        }
+      }
+    },
     "%@ 用のパスキーを作成します。\nアカウント：%@\n鍵はこの Mac に保存され、ほかの端末では使えません。" : {
       "localizations" : {
         "en" : {
@@ -376,22 +402,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@・%2$@ に作成"
-          }
-        }
-      }
-    },
-    "%@（%@ の埋め込み）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ (embedded in %2$@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@（%2$@ の埋め込み）"
           }
         }
       }
@@ -1379,6 +1389,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear the history for “%@”?"
+          }
+        }
+      }
+    },
+    "「%@」は、開くと Mac の上でコマンドやアプリを動かせる種類のファイルです。信頼できるサイトのものでなければ保存しないでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is a type of file that can run commands or apps on your Mac when opened. Don’t save it unless it comes from a site you trust."
           }
         }
       }
@@ -3319,6 +3339,16 @@
         }
       }
     },
+    "保存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save"
+          }
+        }
+      }
+    },
     "保存したパスワード" : {
       "localizations" : {
         "en" : {
@@ -3335,6 +3365,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved Passwords (%lld)"
+          }
+        }
+      }
+    },
+    "保存しない" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don’t Save"
           }
         }
       }

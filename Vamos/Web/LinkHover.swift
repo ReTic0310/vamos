@@ -138,15 +138,18 @@ final class LinkStatusView: CardView {
         self.href = href
         renderCard()
         let colors = themeColors
-        let text = NSMutableAttributedString(string: parts.head, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: colors.fg,
-        ])
+        let headAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: colors.fg]
+        // 札の文字の幅（タブの表示の 6 割から左右の余白を除く。まだ置かれていなければ既定の幅）
+        let width = superview.map { $0.bounds.width * 0.6 - 16 } ?? Self.defaultTextWidth
+        // パスが続くときは、末尾を省いた印（…）とラベルの余白の分を残す（ホストの最後の文字が印に替わらないように）
+        let headWidth = parts.tail.isEmpty ? width - 6 : width - 24
+        let text = NSMutableAttributedString(string: Self.elidedHead(parts.head, width: headWidth, attributes: headAttributes), attributes: headAttributes)
         text.append(NSAttributedString(string: parts.tail, attributes: [
             .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: colors.fg2,
         ]))
-        // 属性つきの文字はラベルの lineBreakMode を使わないので、段落の書式で中ほどを省く（末尾のパスも見えるように）
+        // ホストは先に左から省いて幅に収めた（登録可能なドメインを必ず残す。URL バーと同じ。10.2、N-04）。残りの幅にパスを入るだけ出し、末尾を省く
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingMiddle
+        paragraph.lineBreakMode = .byTruncatingTail
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
         label.attributedStringValue = text
         if alphaValue < 1 {
@@ -155,6 +158,30 @@ final class LinkStatusView: CardView {
                 animator().alphaValue = 1
             }
         }
+    }
+
+    /// タブに置かれる前の札の文字の幅
+    static let defaultTextWidth: CGFloat = 400
+
+    /// 先頭（スキームとホストとポート）を幅に収める。ホストは左から省き、登録可能なドメインを残す（URLText.elideHost）
+    static func elidedHead(_ head: String, width: CGFloat, attributes: [NSAttributedString.Key: Any]) -> String {
+        // `https://` は parts が省いている。ほかのスキームは「スキーム://」で始まる。mailto: などホストのないものは省かない
+        guard NSAttributedString(string: head, attributes: attributes).size().width > width else { return head }
+        var scheme = ""
+        var host = head
+        if let range = head.range(of: "://") {
+            scheme = String(head[..<range.upperBound])
+            host = String(head[range.upperBound...])
+        } else if head.contains(":") && !head.contains(".") {
+            return head
+        }
+        var port = ""
+        if !host.hasPrefix("["), let colon = host.lastIndex(of: ":") {
+            port = String(host[colon...])
+            host = String(host[..<colon])
+        }
+        let fixed = NSAttributedString(string: scheme + port, attributes: attributes).size().width
+        return scheme + URLText.elideHost(host, width: width - fixed, attributes: attributes) + port
     }
 
     /// すぐに消す（ページが変わった、タブを外したとき）

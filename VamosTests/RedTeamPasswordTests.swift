@@ -64,7 +64,7 @@ final class RedTeamPasswordTests {
         webView.navigationDelegate = waiter
         webView.load(URLRequest(url: URL(string: "vamostest://login.victim.com/")!))
         try await waiter.wait()
-        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').focus()", contentWorld: .page)
         #expect(await wait { passwords.lastField != nil })
         let field = try #require(passwords.lastField)
 

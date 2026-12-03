@@ -24,6 +24,10 @@ final class PasswordMenuView: CardView {
     /// 選ばずに閉じた（タブを外した、窓の大きさが変わったなど）
     var onDismiss: (() -> Void)?
     private var area: NSTrackingArea?
+    /// 見えるようになった時刻。これから `inputDelay` のあいだのクリックは捨てる（ページのボタンを押すつもりのクリックが、
+    /// 出たばかりの一覧に落ちて選ばれないように。Chrome と同じ 500ms。9.7）
+    private var shownAt: ContinuousClock.Instant?
+    static let inputDelay: Duration = .milliseconds(500)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -110,7 +114,13 @@ final class PasswordMenuView: CardView {
         if hovered != nil { selected = nil }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        shownAt = window == nil ? nil : .now
+    }
+
     override func mouseDown(with event: NSEvent) {
+        guard let shownAt, ContinuousClock.now - shownAt >= Self.inputDelay else { return }
         let point = convert(event.locationInWindow, from: nil)
         if let index = rows.indices.first(where: { rowRect($0).contains(point) }) {
             onChoose?(index)

@@ -61,7 +61,8 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
 
     private func create(_ request: PasskeyRequest, origin: String, host: String, profileID: UUID, view: TabView) async -> [String: Any] {
         let rpID: String
-        switch PasskeyCeremony.validateCreate(request, host: host, existing: store.records(profileID: profileID)) {
+        // 除外の一覧は、確認で同意を得てから調べる（下）
+        switch PasskeyCeremony.validateCreate(request, host: host, existing: []) {
         case .failure(let failure): return failure.reply
         case .success(let value): rpID = value
         }
@@ -73,6 +74,10 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
             cancelIndex: 0
         ))
         guard answer.button == 1 else { return PasskeyFailure.notAllowed.reply }
+        // 同意のあとで、手持ちの資格情報が除外の一覧にあれば作らない（サイトはこの端末で登録済みと知る）
+        if PasskeyCeremony.isExcluded(request, rpID: rpID, existing: store.records(profileID: profileID)) {
+            return PasskeyFailure.invalidState.reply
+        }
         let context = LAContext()
         guard await authenticate(context, reason: String(localized: "\(rpID) のパスキーを作成")) else { return PasskeyFailure.notAllowed.reply }
 

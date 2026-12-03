@@ -48,6 +48,8 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     var onClose: (() -> Void)?
     /// URL を開いた（そのタブ）。履歴の重みに使う
     var onOpen: ((UUID) -> Void)?
+    /// 検索候補を取りに送るか。プライベートウィンドウでは送らない（打った文字を外へ出さない。9.3、9.17）
+    var fetchesSuggestions = true
 
     private static let maxWidth: CGFloat = 766
     private static let inputHeight: CGFloat = 58
@@ -305,7 +307,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         selected = 0
         fetched = []
         update()
-        guard browser.state.settings.suggestions else { return }
+        guard fetchesSuggestions, browser.state.settings.suggestions else { return }
         suggester.fetch(input, engine: browser.state.settings.searchEngine) { [weak self] words in
             guard let self, !self.isComposing else { return }
             self.fetched = words
