@@ -140,6 +140,22 @@ struct IdleAndLeakTests {
         #expect(await released { webView })
     }
 
+    /// はじめの案内は窓いっぱいの WKWebView（動き続ける CSS）を持つので、閉じたら WebView ごと手放す
+    @Test func 閉じたはじめの案内はWebViewごと残らない() async {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        weak var welcome: WelcomeView?
+        weak var webView: WKWebView?
+        autoreleasepool {
+            let view = WelcomeView(currentColor: "#e8664a", isDefaultBrowser: false)
+            host.addSubview(view)
+            welcome = view
+            webView = view.subviews.compactMap { $0 as? WKWebView }.first
+            view.removeFromSuperview()
+        }
+        #expect(await released { welcome })
+        #expect(await released { webView })
+    }
+
     @Test func 閉じたコマンドバーとライブラリとSpaceの配色は残らない() async {
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosLeak-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

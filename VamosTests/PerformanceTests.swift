@@ -34,6 +34,16 @@ struct PerformanceTests {
         }
     }
 
+    /// 今のプロセスの物理メモリ（phys_footprint、MB）
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
     /// タブを n 個（Space 10 個に分け、ピン留めのフォルダも入れる）
     static func bigState(tabs n: Int) -> BrowserState {
         var state = BrowserState.initial()
@@ -156,6 +166,11 @@ struct PerformanceTests {
             }
             store.flush()
         }
+        let before = Self.footprintMB()
+        var kept: HistoryStore? = HistoryStore(file: file, now: now)
+        _ = kept?.all(profileID: profile).count
+        Self.log("[perf] history 100k in memory: +\(String(format: "%.1f", Self.footprintMB() - before)) MB footprint")
+        kept = nil
         var count = 0
         // 起動の道筋で待つのは、ファイルを開くところまで（読み込みは裏で進む）
         var stores: [HistoryStore] = []
