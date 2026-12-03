@@ -6,7 +6,7 @@ import WebKit
 /// 004e667 のあとの最終確認。ページが開いた窓のスクリプトの置き場・開いた元の守り（回帰テスト）
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)))
 struct FinalPass004e667Tests {
-    let passwordService = "VamosTests FinalPass \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests FinalPass ")
 
     private func tempDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "VamosFinalPass-\(UUID().uuidString)", directoryHint: .isDirectory)

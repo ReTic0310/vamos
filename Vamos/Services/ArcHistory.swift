@@ -28,7 +28,7 @@ enum ArcHistory {
             }
             return query(copy, since: since, limit: limit)
         } catch {
-            logger.error("Arc の履歴を写せない：\(String(describing: error), privacy: .public)")
+            logger.error("Arc の履歴を写せない：\(String(describing: error), privacy: .private)")
             return []
         }
     }

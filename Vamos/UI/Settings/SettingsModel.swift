@@ -216,7 +216,7 @@ final class SettingsModel {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "「\(profile.name)」の履歴を消しますか？")
-        alert.informativeText = String(localized: "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。")
+        alert.informativeText = String(localized: "このプロファイルで見たページの記録と、閉じたタブ（アーカイブ）、サイトごとの拡大率を消します。ほかで使っていないサイトのアイコン、Arc から取り込んだときの写し、状態の古い控えも消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。")
         alert.addButton(withTitle: String(localized: "消す"))
         alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
@@ -461,9 +461,14 @@ final class SettingsModel {
             passwordImportProgress = nil
             alert.alertStyle = .warning
             alert.messageText = String(localized: "読み込めませんでした")
-            alert.informativeText = (error as? PasswordCSV.Failure) == .missingColumns
-                ? String(localized: "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。")
-                : String(localized: "ファイルを UTF-8 の CSV として読めません。")
+            switch error as? PasswordCSV.Failure {
+            case .missingColumns:
+                alert.informativeText = String(localized: "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。")
+            case .unterminatedQuote:
+                alert.informativeText = String(localized: "引用符（\"）が閉じられないままファイルが終わっています。ほかの行の値が混ざるおそれがあるため、1 件も読み込んでいません。ファイルを書き出し直してください。")
+            default:
+                alert.informativeText = String(localized: "ファイルを UTF-8 の CSV として読めません。")
+            }
         }
         presentAlert(alert)
     }
@@ -490,6 +495,9 @@ final class SettingsModel {
             outcome = .exported(items.count, failed: failed)
             alert.messageText = String(localized: "「\(profile.name)」の \(items.count) 件を書き出しました")
             alert.informativeText = String(localized: "ファイルにはパスワードがそのまま書かれています。移し終えたら削除してください。")
+            if PasswordCSV.needsEscaping(items) {
+                alert.informativeText += "\n" + String(localized: "= + - @ などで始まる値は、表計算ソフトで式として開かれないよう、先頭に ' を付けています。Vamos で読み込むと元に戻ります。ほかのアプリへ移すときは、その ' を消してください。")
+            }
             if failed > 0 { alert.informativeText += "\n" + String(localized: "開けなかった \(failed) 件は書き出していません。") }
         } catch {
             outcome = .failed

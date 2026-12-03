@@ -16,6 +16,8 @@ final class AppSession {
     let newerVersion: Int?
     /// 状態が変わった（UI を描き直す）
     var onChanged: (() -> Void)?
+    /// サイトのアイコン（アプリが作って渡す。履歴を消したときに、メモリの写しも捨ててもらう）
+    weak var favicons: FaviconStore?
 
     init(directory: URL, dataStores: TabRuntime.DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService) {
         // 状態ファイルからウィンドウとサイドバーを描いてから、選択中のタブの WebView を作る（11.1）
@@ -57,13 +59,17 @@ final class AppSession {
             history.updateTitle(profileID: profileID, url: url, title: title)
         }
         // 利用者が履歴を消したら、外部リンクの振り分けで学んだ内容（見たサイトのハッシュ）も消す（9.15）。
-        // プロファイルを消したときは、そのプロファイルの Space の分だけを捨てる（ほかのプロファイルの学習・塩・控えは残す）
-        history.onClear = { [weak routing] _, source in
+        // プロファイルを消したときは、そのプロファイルの Space の分だけを捨てる（ほかのプロファイルの学習・塩・控えは残す）。
+        // どちらも、見たページの跡（閉じたタブ・拡大率・アイコン・Arc の取り込みの写し・状態の控え）を消す（7.4）
+        history.onClear = { [weak self, weak routing] profileID, source in
             switch source {
             case .user: routing?.forgetLearned()
             case .profileRemoved: routing?.forgetRemovedSpaces()
             }
+            self?.forgetTraces(of: profileID)
         }
+        // Arc の取り込みの写しは 30 日で消す（9.12）。新しい版の保存場所には手を付けない
+        if loaded.newerVersion == nil { ImportCopies.removeExpired(in: store.directory) }
         browser.persist = { [weak store] in store?.scheduleSave($0) }
         browser.onEvent = { [weak self] in self?.handle($0) }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
@@ -87,6 +93,28 @@ final class AppSession {
         case .blockerExceptionsChanged: runtime.refreshBlocker()
         case .zoomChanged(let profileID, let host): runtime.applyZoom(profileID: profileID, host: host)
         }
+    }
+
+    /// 履歴を消したあと・プロファイルを消したあと（7.4）：そのプロファイルで見たページの跡を、ディスクに残さない。
+    /// - 閉じたタブ（アーカイブ）とサイトごとの拡大率（`Browser.forgetBrowsing`）
+    /// - アイコン：残るタブ・ピン留め・お気に入り・アーカイブ・ほかのプロファイルの履歴のどれも使わないホストのもの
+    /// - Arc の取り込みの写し（`Imports/Arc-*.json`）と、読めずに脇へ残した履歴のファイル（`history.broken-*`）
+    /// - 状態の控え：今の状態を書いてから、控えをすべてその写しに置き換える（`StateStore.replaceBackups`）
+    /// 新しい版の状態を開いたとき（何も書かない）は何もしない
+    func forgetTraces(of profileID: UUID) {
+        guard newerVersion == nil else { return }
+        browser.forgetBrowsing(profileID: profileID)
+        var keep = browser.state.iconFileNames
+        for profile in browser.state.profiles where profile.id != profileID {
+            keep.formUnion(history.all(profileID: profile.id).compactMap { FaviconStore.fileName(for: $0.url) })
+        }
+        if !FaviconStore.removeIcons(in: store.directory, keeping: keep).isEmpty { favicons?.forgetRemoved() }
+        ImportCopies.removeAll(in: store.directory)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: store.directory.path)) ?? []
+        for name in names where name.hasPrefix("history.broken-") {
+            try? FileManager.default.removeItem(at: store.directory.appending(path: name))
+        }
+        store.replaceBackups(with: browser.state)
     }
 
     /// 終了時とスリープ前：タブの状態、パスワードの使った日時、履歴、state.json を同期で書き切る（13 章）

@@ -128,7 +128,7 @@ final class PreReleaseReviewTests {
     /// （AppDelegate.swift:78-82）。passwords.json と状態を両方失った起動では、戻した記録の持ち主が今のどのプロファイルにも当たらず、
     /// 一覧にも候補にも出ない（次の起動までパスワードがないように見える）
     @Test func キーチェーンから戻したパスワードは_その起動のうちに先頭のプロファイルで見える() throws {
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let lostProfile = UUID()
         do {
@@ -153,7 +153,7 @@ final class PreReleaseReviewTests {
     /// キーチェーン（ファイルのキーチェーン）への追加は 1 件で数十〜百ミリ秒かかり、securityd が 1 件ずつ並べるので
     /// 全体の時間は件数に比例するが、そのあいだもメインは止まらない
     @Test(.timeLimit(.minutes(5))) func 数百件のCSVを読み込んでもメインを数秒以上止めない() async throws {
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let file = directory.appending(path: "passwords.json")
         let store = PasswordStore(file: file, service: service)
@@ -182,7 +182,7 @@ final class PreReleaseReviewTests {
 
     /// 取り込みを少しずつ進める版も、同じ結果で、進みを知らせ、最後に 1 回だけ書く
     @Test func CSVの読み込みは進みを知らせながら少しずつ進める() async throws {
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let file = directory.appending(path: "passwords.json")
         let store = PasswordStore(file: file, service: service)
@@ -213,14 +213,14 @@ final class PreReleaseReviewTests {
             PasswordCSV.Item(title: "c.example", url: "https://c.example", username: "", password: "\"quoted\""),
         ]
         let text = PasswordCSV.export(tricky)
-        #expect(text.hasPrefix("name,url,username,password,note\n"))
+        #expect(text.hasPrefix("name,url,username,password,note,vamos_escaped\n"))
         let parsed = try PasswordCSV.parse(text)
         #expect(parsed.skipped == 0)
         #expect(parsed.items == tricky)
     }
 
     @Test func 設定から書き出すと_本人確認のあと持ち主だけが読めるCSVになり_読み込める() async throws {
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let session = AppSession(directory: directory, dataStores: .memory, passwordService: service)
         let profile = session.browser.state.profiles[0].id
@@ -255,7 +255,7 @@ final class PreReleaseReviewTests {
         #expect(alerts.count == 2)
 
         // 書き出したものを別のプロファイル（別の保管庫）へ読み込むと、同じパスワードになる
-        let otherService = "Vamos Passwords Test \(UUID().uuidString)"
+        let otherService = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: otherService) }
         let other = PasswordStore(file: nil, service: otherService)
         let parsed = try PasswordCSV.parse(String(contentsOf: target, encoding: .utf8))
@@ -272,7 +272,7 @@ final class PreReleaseReviewTests {
 
     /// 削除の確かめに出す数：そのプロファイルが持ち主のパスワードとパスキー
     @Test func プロファイルを消すと消えるパスワードとパスキーの数を数える() throws {
-        let service = "Vamos Passwords Test \(UUID().uuidString)"
+        let service = TestKeychain.service("Vamos Passwords Test ")
         defer { PasswordStore.removeAllKeychainItems(service: service) }
         let passwords = PasswordStore(file: nil, service: service)
         let passkeys = PasskeyStore(file: nil)

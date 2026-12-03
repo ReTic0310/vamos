@@ -38,7 +38,7 @@ final class DecisionRecorder: NSObject, WKNavigationDelegate, WKUIDelegate {
 
 @MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
 struct SkepticalReview7910c43Tests {
-    let passwordService = "VamosTests SR7910 \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests SR7910 ")
 
     private func tempDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "VamosSR7910-\(UUID().uuidString)", directoryHint: .isDirectory)

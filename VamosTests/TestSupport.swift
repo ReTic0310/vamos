@@ -1,8 +1,39 @@
 import AppKit
+import Synchronization
 import Testing
 import UserNotifications
 import WebKit
 @testable import Vamos
+
+/// テスト用のキーチェーンのサービス名（使い捨て）。作った名前を覚えておき、テストのプロセスが終わるときに、
+/// その名前と `<名前> Keys` の項目をすべて消す（テストごとに片付けを書き忘れても、項目が利用者のキーチェーンに溜まらない）。
+/// 利用者の本物の名前は KeychainWipeGuard が断る
+enum TestKeychain {
+    private static let names = Mutex<Set<String>>([])
+    private static let registered = Mutex(false)
+
+    /// `prefix` に UUID を付けた名前
+    static func service(_ prefix: String) -> String {
+        register(prefix + UUID().uuidString)
+    }
+
+    /// 決まった名前を、終わるときに消すものとして覚える
+    @discardableResult
+    static func register(_ name: String) -> String {
+        names.withLock { _ = $0.insert(name) }
+        let first = registered.withLock { done in
+            defer { done = true }
+            return !done
+        }
+        if first { atexit { TestKeychain.removeAll() } }
+        return name
+    }
+
+    /// 覚えた名前の項目をすべて消す
+    static func removeAll() {
+        for name in names.withLock({ $0 }) { PasswordStore.removeAllKeychainItems(service: name) }
+    }
+}
 
 /// 待ち合わせの道具。決まった時間を眠って待たず、条件か知らせを、期限つきで待つ
 

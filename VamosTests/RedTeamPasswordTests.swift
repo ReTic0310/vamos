@@ -10,7 +10,7 @@ import WebKit
 /// 攻撃の手順は診断のときのまま、本物の WKWebView と本物のサービスで再現し、防げていることを確かめる
 @MainActor
 final class RedTeamPasswordTests {
-    let service = "Vamos Passwords RedTeam \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords RedTeam ")
 
     deinit { PasswordStore.removeAllKeychainItems(service: service) }
 
@@ -123,7 +123,9 @@ final class RedTeamPasswordTests {
         var result: CFTypeRef?
         #expect(SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess)
         let raw = try #require(result as? Data)
-        #expect(PasswordSealer.isSealed(raw))
+        // 中身は手がかりと暗号文の包み（7.4）。パスワードの部分は暗号文
+        #expect(KeychainEnvelope.unwrap(raw).hint != nil)
+        #expect(PasswordSealer.isSealed(KeychainEnvelope.unwrap(raw).secret))
         #expect(raw.range(of: Data("no-userpresence-secret".utf8)) == nil)
         // 同じパスワードかは、復号せずに比べられる（保存を尋ねるかの判定で、本人確認を求めない）
         #expect(store.isSame(saved.id, password: "no-userpresence-secret") == true)
@@ -152,7 +154,9 @@ final class RedTeamPasswordTests {
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         #expect(SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess)
-        #expect(PasswordSealer.isSealed(try #require(result as? Data)))
+        let raw = try #require(result as? Data)
+        #expect(PasswordSealer.isSealed(KeychainEnvelope.unwrap(raw).secret))
+        #expect(raw.range(of: Data("legacy-plain".utf8)) == nil)
         #expect(store.isSame(entry.id, password: "legacy-plain") == true)
     }
 }

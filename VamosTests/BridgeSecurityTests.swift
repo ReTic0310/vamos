@@ -43,7 +43,7 @@ struct PasskeyBridgeTests {
 
     private func make() -> (Tabs, PasskeyService) {
         let tabs = Tabs()
-        let service = PasskeyService(browser: tabs.browser, store: PasskeyStore(file: nil, keychainService: "VamosTests-\(UUID().uuidString)"))
+        let service = PasskeyService(browser: tabs.browser, store: PasskeyStore(file: nil, keychainService: TestKeychain.service("VamosTests-")))
         let views = tabs.views
         service.promptHost = { views[$0] }
         return (tabs, service)
@@ -144,7 +144,7 @@ struct PasskeyBridgeTests {
     /// 本物の WKWebView から：送り元は WebKit の枠の情報で決まり、iframe から呼んでも一番上の枠のふりはできない
     @Test func 本物のページのiframeからは断る() async throws {
         let tabs = Tabs()
-        let service = PasskeyService(browser: tabs.browser, store: PasskeyStore(file: nil, keychainService: "VamosTests-\(UUID().uuidString)"))
+        let service = PasskeyService(browser: tabs.browser, store: PasskeyStore(file: nil, keychainService: TestKeychain.service("VamosTests-")))
         let configuration = WebViewSettings.configuration(dataStore: .nonPersistent(), passkeys: service)
         let view = TabView(webView: VamosWebView(tabID: tabs.shown, configuration: configuration))
         service.promptHost = { $0 == tabs.shown ? view : nil }

@@ -60,7 +60,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))
@@ -92,7 +92,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))
@@ -126,7 +126,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))
@@ -155,7 +155,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))
@@ -217,7 +217,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: opened))
@@ -238,7 +238,7 @@ struct IndependentReview7c59096Tests {
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosIR-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: "VamosTests IR \(UUID())",
+        let runtime = TabRuntime(browser: browser, directory: directory, dataStores: .memory, passwordService: TestKeychain.service("VamosTests IR "),
                                  downloadsDirectory: directory)
         _ = try #require(runtime.view(for: shown))
         let view = try #require(runtime.view(for: background))

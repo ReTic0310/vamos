@@ -478,7 +478,7 @@ struct LinkSourceTests {
 @MainActor
 final class ExternalLinkRoutingTests {
     let directory = FileManager.default.temporaryDirectory.appending(path: "VamosRoutingE2E-\(UUID().uuidString)")
-    let service = "Vamos Passwords Routing \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Routing ")
     var stores: [UUID: WKWebsiteDataStore] = [:]
 
     deinit {

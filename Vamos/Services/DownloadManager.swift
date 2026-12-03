@@ -310,7 +310,7 @@ extension DownloadManager: WKDownloadDelegate {
         guard let item = item(for: download), item.status == .running else { return }
         item.status = .failed(error.localizedDescription)
         release(item)
-        logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .public)")
+        logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .private)")
         onNotice?(String(localized: "ダウンロードできませんでした：\(item.filename)"))
         onChange?()
     }

@@ -157,6 +157,42 @@ struct Snapshots: Sendable {
         prune(keeping: url)
     }
 
+    /// 控えを書き換えるときの答え
+    enum Rewrite {
+        /// そのまま残す
+        case keep
+        /// この中身に置き換える（同じ名前のまま。新しさの順は変わらない）
+        case replace(Data)
+        /// 消す
+        case remove
+    }
+
+    /// 控えをすべて読み、`rewrite` の答えで書き換える・消す（消した記録を控えに残さない。9.6、9.7、13 章）。
+    /// 読めない控えには nil を渡す。置き換えを書けなければ、その控えは消す（消した記録を残すより、控えを 1 つ失うほうを選ぶ）
+    func rewriteAll(_ rewrite: (Data?) -> Rewrite) {
+        for url in list() {
+            switch rewrite(try? Data(contentsOf: url)) {
+            case .keep:
+                continue
+            case .replace(let data):
+                if (try? DurableFile.write(data, to: url)) == nil { try? FileManager.default.removeItem(at: url) }
+            case .remove:
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// `data` だけを控えとして残し、ほかの控えをすべて消す（履歴を消した・プロファイルを消したとき。13 章）。
+    /// 新しい控えを書けなければ、前の控えは消さない（読める控えを 1 つも残さないことにはしない）
+    @discardableResult
+    func replaceAll(with data: Data, at date: Date) -> Bool {
+        let before = Set(list())
+        take(data, at: date)
+        guard let newest = list().first, !before.contains(newest) else { return false }
+        for url in before { try? FileManager.default.removeItem(at: url) }
+        return true
+    }
+
     /// 1 時間ごとに最新の 1 つを `hourly` 時間分、1 日ごとに最新の 1 つを `daily` 日分残す。
     /// 時刻は写しの名前で数える（時計が戻っても、ある数より多くは残らない）。一番新しいもの（通し番号）と `keeping` は必ず残す
     func prune(keeping latest: URL? = nil) {

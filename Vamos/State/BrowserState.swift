@@ -158,6 +158,9 @@ struct ArchivedTab: Codable, Equatable, Sendable {
     var spaceID: UUID
     var archivedAt: Date
     var closedByUser: Bool
+    /// 閉じたときの Space のプロファイル（Space を消しても、どのプロファイルで見たものか分かるように）。
+    /// 前の版の記録にはないので、そのときは Space から引く（`BrowserState.profileID(ofArchived:)`）
+    var profileID: UUID? = nil
 }
 
 /// サイトの権限の決定 1 件。（プロファイル、オリジン、種類）ごと（9.9）
@@ -284,7 +287,7 @@ extension Tab {
 }
 
 extension ArchivedTab {
-    private enum CodingKeys: String, CodingKey { case url, title, spaceID, archivedAt, closedByUser }
+    private enum CodingKeys: String, CodingKey { case url, title, spaceID, archivedAt, closedByUser, profileID }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -293,6 +296,28 @@ extension ArchivedTab {
         spaceID = try c.decode(UUID.self, forKey: .spaceID)
         archivedAt = try c.decode(Date.self, forKey: .archivedAt)
         closedByUser = try c.decode(Bool.self, forKey: .closedByUser)
+        profileID = try? c.decodeIfPresent(UUID.self, forKey: .profileID)
+    }
+}
+
+extension BrowserState {
+    /// アーカイブの 1 件を見たプロファイル。記録になく、元の Space もなければ nil（どのプロファイルのものか分からない）
+    func profileID(ofArchived entry: ArchivedTab) -> UUID? {
+        entry.profileID ?? space(entry.spaceID)?.profileID
+    }
+
+    /// アイコン（`icons/<ホスト名>.png`）のうち、今の状態が使うもののファイル名：
+    /// すべての Space のタブとピン留め、すべてのプロファイルのお気に入り、アーカイブ
+    var iconFileNames: Set<String> {
+        var urls: [URL] = []
+        for space in spaces {
+            for tab in space.tabs + space.pinned.flatMap(\.allTabs) { urls += [tab.url, tab.savedURL].compactMap { $0 } }
+        }
+        for profile in profiles {
+            for tab in profile.favorites { urls += [tab.url, tab.savedURL].compactMap { $0 } }
+        }
+        urls += archive.map(\.url)
+        return Set(urls.compactMap(FaviconStore.fileName(for:)))
     }
 }
 

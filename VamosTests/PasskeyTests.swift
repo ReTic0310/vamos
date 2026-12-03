@@ -193,7 +193,7 @@ struct PasskeyCeremonyTests {
     @MainActor
     @Test func 記録はプロファイルごとに分かれ消せる() {
         // キーチェーンの鍵を消す呼び出しは、使い捨ての項目名に向ける（利用者の「Vamos Passkeys」に触れない）
-        let store = PasskeyStore(file: nil, keychainService: "VamosTests-\(UUID().uuidString)")
+        let store = PasskeyStore(file: nil, keychainService: TestKeychain.service("VamosTests-"))
         #expect(KeychainWipeGuard.allowsWipe(service: store.keychainService))
         var a = record(Data(repeating: 1, count: 16))
         let profile = a.profileID

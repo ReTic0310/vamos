@@ -145,6 +145,8 @@ final class PasskeyStore {
         }
         // 記録から消せてから鍵を消す（記録が残ったまま鍵だけ消えると、そのパスキーは使えないのに一覧に残る）
         if record.storage == .keychain { Self.deleteKeychainKey(id, service: keychainService) }
+        // 世代の控えからも除く。Secure Enclave の鍵の表現は記録の中にしかないので、控えに残すと、戻せば消したパスキーでまた入れる
+        scrubSnapshots { $0.id == id }
         return true
     }
 
@@ -161,7 +163,22 @@ final class PasskeyStore {
             return false
         }
         for record in removed where record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
+        scrubSnapshots { $0.profileID == profileID }
         return true
+    }
+
+    /// 世代の控えから、消した記録（`removed` に当たるもの）を除いて書き直す。今の中身の控えは `save` が直前に置いたので残る。
+    /// 読めない控えは、消した記録が残っているかもしれないので消す
+    private func scrubSnapshots(removed: (PasskeyRecord) -> Bool) {
+        guard let snapshots, !isReadOnly else { return }
+        snapshots.rewriteAll { data in
+            guard let data, var records = try? JSONDecoder().decode([PasskeyRecord].self, from: data) else { return .remove }
+            let before = records.count
+            records.removeAll(where: removed)
+            guard records.count != before else { return .keep }
+            guard let rewritten = try? JSONEncoder().encode(records) else { return .remove }
+            return .replace(rewritten)
+        }
     }
 
     /// passkeys.json と控えに書く。書けたか（メモリの上だけのときは true）

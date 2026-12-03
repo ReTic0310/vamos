@@ -7,7 +7,7 @@ import WebKit
 @MainActor
 final class PasswordStoreTests {
     let directory: URL
-    let service = "Vamos Passwords Test \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Test ")
     let site = PasswordOrigin("https://example.com")!
 
     init() throws {

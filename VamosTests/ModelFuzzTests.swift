@@ -294,7 +294,11 @@ final class FuzzRunner {
             browser.createProfile(name: name)
         case .deleteProfile(let n):
             let profile = pick(state.profiles, n)!
-            if browser.canDeleteProfile(profile.id) { e.removableTabs = Set(profile.favorites.map(\.id)) }
+            if browser.canDeleteProfile(profile.id) {
+                e.removableTabs = Set(profile.favorites.map(\.id))
+                // そのプロファイルで閉じたタブ（とどのプロファイルのものか分からないもの）も消す（7.4）
+                e.archiveRemovals = state.archive.count { [nil, profile.id].contains(state.profileID(ofArchived: $0)) }
+            }
             browser.deleteProfile(profile.id)
         case .archiveStale(let hours):
             clock.addTimeInterval(Double(hours) * 3600)

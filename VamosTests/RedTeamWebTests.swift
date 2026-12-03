@@ -9,7 +9,7 @@ import WebKit
 /// （アプリのサンドボックスはサーバーを立てられないので、外のサーバーに頼らない）
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct RedTeamWebTests {
-    let passwordService = "VamosTests RedTeamWeb \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests RedTeamWeb ")
 
     private struct Setup {
         let browser: Browser

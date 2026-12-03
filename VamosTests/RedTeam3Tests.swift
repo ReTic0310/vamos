@@ -7,7 +7,7 @@ import WebKit
 /// 直すまでは落ちる。外のネットワークには出ない（ページは loadHTMLString で作る）
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct RedTeam3Tests {
-    let passwordService = "VamosTests RedTeam3 \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests RedTeam3 ")
 
     private func tempDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "VamosRedTeam3-\(UUID().uuidString)", directoryHint: .isDirectory)

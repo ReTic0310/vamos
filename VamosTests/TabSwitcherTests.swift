@@ -256,7 +256,7 @@ struct TabSwitcherTests {
 @MainActor @Suite(.serialized)
 final class TabSwitcherWindowTests {
     let directory = FileManager.default.temporaryDirectory.appending(path: "VamosSwitcher-\(UUID().uuidString)")
-    let service = "Vamos Passwords Test \(UUID().uuidString)"
+    let service = TestKeychain.service("Vamos Passwords Test ")
     let session: AppSession
     let manager: WindowManager
 
