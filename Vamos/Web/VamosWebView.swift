@@ -123,6 +123,34 @@ final class VamosWebView: WKWebView {
     /// 本物の操作として時刻を残す（テスト用）
     func noteUserInput() { lastUserInput = Date() }
 
+    /// 本物の操作（クリック・キー）からこの秒数のうちのページの依頼を、利用者の操作によるものとみなす
+    /// （確認なしのダウンロード・窓・外のアプリ・通知の許可。9.0、9.8、9.11）
+    static let userActionWindow: TimeInterval = 5
+
+    /// 1 回の操作で 1 度だけ許すもの
+    enum UserActionUse: Hashable {
+        case download
+        case popup
+    }
+
+    /// 用途ごとに、最後に使った操作の時刻（WebView と一緒に消える）
+    private var usedUserActions: [UserActionUse: Date] = [:]
+    /// 本物の操作が見えないまま WebKit が通した窓を、最後に開いた時刻（TabRuntime の窓の判定）
+    var lastUnattributedPopup: Date?
+
+    /// 本物の操作から `userActionWindow` 秒のうちなら、その操作の時刻
+    func recentUserAction(now: Date = Date()) -> Date? {
+        guard let input = lastUserInput, now.timeIntervalSince(input) <= Self.userActionWindow else { return nil }
+        return input
+    }
+
+    /// 本物の操作を、その用途に 1 度だけ使う。`userActionWindow` 秒のうちの操作で、同じ用途にまだ使っていなければ true
+    func consumeUserAction(_ use: UserActionUse, now: Date = Date()) -> Bool {
+        guard let action = recentUserAction(now: now), usedUserActions[use] != action else { return false }
+        usedUserActions[use] = action
+        return true
+    }
+
     /// 本物のキー・クリックからこの秒数のうちに来た入力だけを、利用者が打ち込んだものとする（UnsavedInput）
     static let userInputWindow: TimeInterval = 3
 

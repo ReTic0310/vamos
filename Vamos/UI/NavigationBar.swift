@@ -450,7 +450,8 @@ private final class URLLabel: HoverView {
             themeColors.hover.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: Theme.buttonRadius, yRadius: Theme.buttonRadius).fill()
         }
-        let text = text
+        // 幅に合わせてホストを左から省く（登録可能なドメインを必ず残す。N-04）
+        let text = URLText.compact(url, size: 12, width: bounds.width - 12)
         let size = text.size()
         text.draw(with: NSRect(x: 6, y: (bounds.height - size.height) / 2, width: bounds.width - 12, height: size.height),
                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
@@ -505,11 +506,13 @@ enum URLText {
     }
 
     /// URL バー用（Arc と同じ）：ホスト名だけを 1 色で短く出す。先頭の `www.` は省く。
-    /// サブドメインとポートは別のサイトを示すので残し、`http:` には警告の印を付ける（N-04）。全体は ⌘L やクリックで見られる
-    static func compact(_ url: URL?, size: CGFloat) -> NSAttributedString {
+    /// サブドメインとポートは別のサイトを示すので残し、`http:` には警告の印を付ける（N-04）。全体は ⌘L やクリックで見られる。
+    /// `width` を渡すと、収まらないホストは左から省く（Chrome の ElideHost と同じく、登録可能なドメインは必ず残す）。
+    /// 渡さないときも、はみ出したら先頭から省く（末尾の登録可能なドメインとポートを残す）
+    static func compact(_ url: URL?, size: CGFloat, width: CGFloat? = nil) -> NSAttributedString {
         let colors = Theme.colors
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.lineBreakMode = .byTruncatingHead
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: colors.fg2, .paragraphStyle: paragraph]
         guard let url, var host = url.host(percentEncoded: true), !host.isEmpty else {
             let text = url.map { $0.scheme == "about" ? "" : $0.absoluteString } ?? String(localized: "検索するか URL を入力")
@@ -526,9 +529,31 @@ enum URLText {
         } else if url.scheme != "https" {
             text.append(NSAttributedString(string: (url.scheme ?? "") + "://", attributes: base))
         }
+        let port = url.port.map { NSAttributedString(string: ":\($0)", attributes: base) }
+        if let width {
+            let fixed = text.size().width + (port?.size().width ?? 0)
+            host = elideHost(host, width: width - fixed, attributes: base)
+        }
         text.append(NSAttributedString(string: host, attributes: base))
-        if let port = url.port { text.append(NSAttributedString(string: ":\(port)", attributes: base)) }
+        if let port { text.append(port) }
         return text
+    }
+
+    /// ホストを左から省く（Chrome の url_formatter の ElideHost）。登録可能なドメイン（eTLD+1）は必ず残し、その前のサブドメインは
+    /// 末尾から入るだけ残して、先頭に「…」を付ける。`width` に収まればそのまま。IP アドレスなど登録可能なドメインのないものは省かない
+    static func elideHost(_ host: String, width: CGFloat, attributes: [NSAttributedString.Key: Any]) -> String {
+        func measure(_ text: String) -> CGFloat { ceil(NSAttributedString(string: text, attributes: attributes).size().width) }
+        guard measure(host) > width, let registrable = PublicSuffixList.shared.registrableDomain(of: host),
+              host.count > registrable.count else { return host }
+        let kept = String(host.suffix(registrable.count))
+        let prefix = host.dropLast(registrable.count)
+        // サブドメインの末尾から何文字残せるか
+        var low = 0, high = prefix.count
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if measure("…" + prefix.suffix(mid) + kept) <= width { low = mid } else { high = mid - 1 }
+        }
+        return "…" + prefix.suffix(low) + kept
     }
 
 }

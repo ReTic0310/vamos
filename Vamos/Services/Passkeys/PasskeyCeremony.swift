@@ -75,9 +75,15 @@ enum PasskeyCeremony {
         guard let userID = request.userID, !userID.isEmpty, userID.count <= 64 else { return .failure(.notAllowed) }
         guard request.algorithms.contains(WebAuthn.es256) else { return .failure(.notSupported) }
         // 手持ちの資格情報が除外の一覧にあれば作らない
-        let mine = Set(existing.filter { $0.rpID == rpID }.map(\.id))
-        if request.exclude.contains(where: mine.contains) { return .failure(.invalidState) }
+        if isExcluded(request, rpID: rpID, existing: existing) { return .failure(.invalidState) }
         return .success(rpID)
+    }
+
+    /// 手持ちの資格情報が `excludeCredentials` にあるか。利用者の同意（確認）を取ってから調べる
+    /// （同意なしに InvalidStateError を返すと、サイトが黙って「この端末にこの資格情報があるか」を調べられる。WebAuthn の authenticatorMakeCredential 手順 3）
+    static func isExcluded(_ request: PasskeyRequest, rpID: String, existing: [PasskeyRecord]) -> Bool {
+        let mine = Set(existing.filter { $0.rpID == rpID }.map(\.id))
+        return request.exclude.contains(where: mine.contains)
     }
 
     /// 作成の応答（`fmt: "none"`、署名カウンタ 0、利用者の存在と本人確認のフラグ）

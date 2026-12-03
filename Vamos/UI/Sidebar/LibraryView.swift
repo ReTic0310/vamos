@@ -300,8 +300,9 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         case .history(let entry):
             browser.openTab(url: entry.url, origin: .user, select: true)
             close()
-        case .download:
-            if let url = item.url, FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
+        case .download(let id):
+            // 危ない種類とアプリは開かず、Finder で示す（9.11）
+            downloads.open(id)
         }
     }
 

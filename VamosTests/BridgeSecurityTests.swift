@@ -425,6 +425,12 @@ struct NavigationPolicyTests {
         let s = try await make(opened: opened)
         defer { try? FileManager.default.removeItem(at: s.directory) }
         let view = s.shownView
+        // タブの最初の読み込みが後から確定すると、出ている確認を取り下げる（9.0）。先に終わらせる（全体の実行で、確定が遅れて確認が消えていた。
+        // 以前は取り下げられた確認のボタンも 500ms 後に押せるようになったので、押しても何も起きないまま通っていた）
+        view.webView.stopLoading()
+        _ = await waitUntil(timeout: .seconds(10)) { !view.webView.isLoading }
+        // 外のアプリの確認は利用者の操作のすぐあとだけ出す（ThreatHuntWebTests）。利用者がページをクリックしたことにする
+        view.webView.noteUserInput()
         // キャンセル
         let cancelled = Task { await decide(s, "mailto:a@example.com", target: s.main) }
         #expect(await waitUntil { view.prompts.count == 1 })
@@ -436,12 +442,14 @@ struct NavigationPolicyTests {
         #expect(await cancelled.value == .cancel)
         #expect(opened.urls.isEmpty)
         // iframe からなら、埋め込みであることも示す。取り下げても開かない
+        view.webView.noteUserInput()
         let dismissed = Task { await decide(s, "zoommtg://zoom.us/join", target: s.sub, source: s.sub) }
         #expect(await waitUntil { view.prompts.count == 1 })
         view.dismissPrompts()
         #expect(await dismissed.value == .cancel)
         #expect(opened.urls.isEmpty)
         // 開く
+        view.webView.noteUserInput()
         let accepted = Task { await decide(s, "zoommtg://zoom.us/join?confno=1", target: s.main) }
         #expect(await waitUntil { view.prompts.count == 1 })
         try await view.prompts[0].press(1)

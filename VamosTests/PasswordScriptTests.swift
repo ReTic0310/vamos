@@ -45,9 +45,9 @@ final class PasswordScriptTests {
         try await webView.callAsyncJavaScript(body, contentWorld: .page)
     }
 
-    /// 欄にフォーカスを当てたことにする（ウィンドウのないビューでも確実に届くよう、focusin を送る）
+    /// 欄にフォーカスを当てる。候補の一覧は本物の focusin（isTrusted）でだけ出るので、合成した focusin ではなく focus() を使う
     private func focus(_ webView: WKWebView, _ id: String) async throws {
-        try await js(webView, "document.getElementById('\(id)').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))")
+        try await js(webView, "document.getElementById('\(id)').focus()")
     }
 
     static let loginHTML = """
@@ -219,7 +219,7 @@ final class PasswordServiceTests {
             "a.example/": "<input id=user type=text><input id=pw type=password><iframe src='vamostest://b.test/frame'></iframe>",
             "b.test/frame": """
                 <form><input id=u type=text><input id=p type=password></form>
-                <script>addEventListener('message', () => document.getElementById('p').dispatchEvent(new FocusEvent('focusin', { bubbles: true })))</script>
+                <script>addEventListener('message', () => document.getElementById('p').focus())</script>
                 """,
             "c.example/": "<input id=user type=text><input id=pw type=password>",
         ]
@@ -236,7 +236,7 @@ final class PasswordServiceTests {
         // 読み込んだだけでは何も入れない
         #expect(try await webView.callAsyncJavaScript("return document.getElementById('pw').value", contentWorld: .page) as? String == "")
         // 一番上の枠：同じオリジンの候補だけが出て、選ぶと入る
-        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').focus()", contentWorld: .page)
         #expect(await wait { passwords.menu != nil })
         let main = try #require(passwords.lastField)
         #expect(main.frame.isMainFrame)

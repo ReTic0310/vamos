@@ -384,7 +384,8 @@ final class SettingsModel {
               let password = runtime.passwords.store.password(of: entry.id, context: context) else { return }
         let pasteboard = NSPasteboard.general
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-        pasteboard.declareTypes([.string, concealed], owner: nil)
+        // この Mac に限る（ユニバーサルクリップボードで、同じ Apple アカウントのほかの端末へ渡さない。9.7）
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(password, forType: .string)
         pasteboard.setString("", forType: concealed)
         // 30 秒たって、ほかのものを写していなければ消す（クリップボードに平文を残さない）

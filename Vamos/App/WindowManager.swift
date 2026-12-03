@@ -31,9 +31,12 @@ final class WindowManager {
             self?.normalControllers.forEach { $0.render() }
             self?.onChanged?()
         }
-        // ダウンロードはプライベートウィンドウとも共通
-        runtime.downloads.onChange = { [weak self] in self?.controllers.forEach { $0.downloadsChanged() } }
-        runtime.downloads.onNotice = { [weak self] text in self?.keyController?.showNotice(text) }
+        // ふだんのダウンロードの一覧（プライベートウィンドウは自分の一覧を持つ。9.17）
+        runtime.downloads.onChange = { [weak self] in self?.normalControllers.forEach { $0.downloadsChanged() } }
+        runtime.downloads.onNotice = { [weak self] text in
+            let key = self?.keyController
+            ((key?.isPrivate == false ? key : nil) ?? self?.normalControllers.first)?.showNotice(text)
+        }
         // 通知を押したら、そのタブを表示しているウィンドウ（なければ前のウィンドウ）で表示する（9.8）
         runtime.notifications.onActivateTab = { [weak self] id in self?.activateTab(id) }
         // プライベートのタブは使い方として覚えない（9.17）。プライベートのタブはふだんの Browser に入らないが、念のため見る
@@ -123,6 +126,9 @@ final class WindowManager {
         privateSessions[ObjectIdentifier(controller)] = privateSession
         privateSession.onChanged = { [weak controller] in controller?.render() }
         privateSession.favicons.onUpdate = { [weak controller] in controller?.render() }
+        // プライベートのダウンロードは、このウィンドウの一覧にだけ出す（9.17）
+        privateSession.runtime.downloads.onChange = { [weak controller] in controller?.downloadsChanged() }
+        privateSession.runtime.downloads.onNotice = { [weak controller] text in controller?.showNotice(text) }
         connect(privateSession.runtime, isPrivate: true)
         register(controller)
         controller.cascade(from: previous)

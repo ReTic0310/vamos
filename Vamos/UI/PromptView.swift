@@ -14,8 +14,10 @@ final class PromptView: CardView {
             var initial = ""
         }
 
-        /// 要求元のオリジン（表示用）
+        /// 要求元のオリジン（表示用）。長ければ先頭から省き、末尾の登録可能なドメインを残す
         var origin: String
+        /// オリジンの下の行に出す補足（埋め込みの枠からの依頼の「<枠のサイト> の埋め込みページ」。9.0、N-04）
+        var note: String? = nil
         var message: String
         var fields: [Field] = []
         /// 左から順。`cancelIndex` は Esc と同じ役
@@ -38,6 +40,8 @@ final class PromptView: CardView {
     private var fields: [NSTextField] = []
     private var buttons: [NSButton] = []
     private var completion: ((Answer) -> Void)?
+    /// 出てから `inputDelay` たったらボタンを押せるようにする待ち。見えるようになるたびに止めて始め直す
+    private var enableTask: Task<Void, Never>?
 
     init(spec: Spec, completion: @escaping (Answer) -> Void) {
         self.spec = spec
@@ -61,7 +65,9 @@ final class PromptView: CardView {
         let origin = NSTextField(labelWithString: spec.origin)
         origin.font = .systemFont(ofSize: 12, weight: .semibold)
         origin.textColor = .secondaryLabelColor
-        origin.lineBreakMode = .byTruncatingMiddle
+        // 先頭から省く（`https://bank.example.…attacker.com` の形で中ほどを省くと、末尾の本当のサイトが消える。Chrome の ElideHost と同じく、
+        // 登録可能なドメインを残す）
+        origin.lineBreakMode = .byTruncatingHead
         origin.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let header = NSStackView(views: [icon, origin])
         header.orientation = .horizontal
@@ -74,6 +80,14 @@ final class PromptView: CardView {
         message.isSelectable = true
 
         var rows: [NSView] = [header]
+        if let text = spec.note {
+            let note = NSTextField(labelWithString: text)
+            note.font = .systemFont(ofSize: 12, weight: .semibold)
+            note.textColor = .secondaryLabelColor
+            note.lineBreakMode = .byTruncatingHead
+            note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            rows.append(note)
+        }
         if !spec.message.isEmpty { rows.append(message) }
 
         for field in spec.fields {
@@ -108,6 +122,7 @@ final class PromptView: CardView {
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(6, after: header)
+        if spec.note != nil { stack.setCustomSpacing(6, after: rows[1]) }
         if let last = rows.dropLast().last { stack.setCustomSpacing(14, after: last) }
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 18, bottom: 14, right: 18)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -124,13 +139,17 @@ final class PromptView: CardView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // 外れたとき・付いたときのどちらも、前の待ちを止める（前の待ちの続きで、戻ってすぐ押せるようにしない）
+        enableTask?.cancel()
+        enableTask = nil
+        buttons.forEach { $0.isEnabled = false }
         guard window != nil else { return }
         // 入力欄がなければ確認そのものが受けて、Esc を「キャンセル」にする
         window?.makeFirstResponder(fields.first ?? self)
         // タブを切り替えて戻ったときも、出たばかりのときと同じく少し待つ（N-07）
-        buttons.forEach { $0.isEnabled = false }
-        Task { [weak self] in
+        enableTask = Task { [weak self] in
             try? await Task.sleep(for: Self.inputDelay)
+            guard !Task.isCancelled else { return }
             self?.buttons.forEach { $0.isEnabled = true }
         }
     }
@@ -158,6 +177,7 @@ final class PromptView: CardView {
     private func finish(button: Int?) {
         guard let completion else { return }
         self.completion = nil
+        enableTask?.cancel()
         let values = fields.map(\.stringValue)
         // 確認がフォーカスを持っていたら、閉じたあとはページへ戻す
         let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false

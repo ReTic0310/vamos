@@ -151,7 +151,9 @@ struct RedTeamWebTests {
         webView.loadHTMLString("<p>evil</p>", baseURL: URL(string: "https://evil.example/")!)
         #expect(await waitUntil { !webView.isLoading && webView.url?.host() == "evil.example" })
 
-        // 攻撃者のページが外部アプリを開こうとする（ページの中のスクリプトから、本物の移動として）
+        // 攻撃者のページが外部アプリを開こうとする（ページの中のスクリプトから、本物の移動として）。
+        // 外のアプリの確認は利用者の操作のすぐあとだけ出すので、利用者がページをクリックしたことにする
+        webView.noteUserInput()
         _ = try? await webView.callAsyncJavaScript("location.href = 'mailto:attacker@evil.example?body=evil'; return true", contentWorld: .page)
         #expect(await waitUntil { s.shownView.prompts.count == 1 })
         #expect(s.shownView.prompts.first?.spec.origin == "https://evil.example")

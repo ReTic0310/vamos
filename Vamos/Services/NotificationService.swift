@@ -28,6 +28,8 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     static let rateLimit = 5
     static let rateWindow: TimeInterval = 10
     private var recentShows: [UUID: [Date]] = [:]
+    /// 答えを待っている許可の確認（プロファイルとオリジンの組ごとに 1 つ）。同じ組の依頼は、この答えを待って同じ答えを返す（9.8）
+    private var pendingRequests: [String: Task<String, Never>] = [:]
     /// 今の時刻（テストで進める）
     var now: () -> Date = { Date() }
 
@@ -46,16 +48,21 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         MainActor.assumeIsolated {
             let frame = message.frameInfo
             let tabID = (message.webView as? VamosWebView)?.tabID
+            // 本物のクリック・キーのすぐあとの依頼か（許可の確認は、利用者の操作によるものだけ出す。9.8）
+            let userActivated = (message.webView as? VamosWebView)?.recentUserAction() != nil
             let origin = Self.originText(frame.securityOrigin)
             let body = message.body as? [String: Any] ?? [:]
             Task { @MainActor in
-                let reply = await self.handle(body, isMainFrame: frame.isMainFrame, tabID: tabID, origin: origin, host: frame.securityOrigin.host)
+                let reply = await self.handle(body, isMainFrame: frame.isMainFrame, tabID: tabID, origin: origin, host: frame.securityOrigin.host,
+                                              userActivated: userActivated)
                 replyHandler(reply, nil)
             }
         }
     }
 
-    func handle(_ body: [String: Any], isMainFrame: Bool, tabID: UUID?, origin: String?, host: String) async -> Any {
+    /// - Parameter userActivated: 本物の操作（クリック・キー）から `VamosWebView.userActionWindow` 秒のうちの依頼か。ページからの依頼は
+    ///   受け口（`userContentController`）が WebView の操作の時刻から決める。直接呼ぶのはテストだけ
+    func handle(_ body: [String: Any], isMainFrame: Bool, tabID: UUID?, origin: String?, host: String, userActivated: Bool = true) async -> Any {
         guard isMainFrame, let tabID, let origin, let profileID = browser.state.profileID(ofTab: tabID) else {
             return body["type"] as? String == "show" ? false : "denied"
         }
@@ -63,7 +70,7 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         case "state":
             return Self.pageValue(browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]))
         case "request":
-            return await request(tabID: tabID, profileID: profileID, origin: origin)
+            return await request(tabID: tabID, profileID: profileID, origin: origin, userActivated: userActivated)
         case "show":
             guard browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow,
                   let id = body["id"] as? String, let title = body["title"] as? String,
@@ -101,8 +108,24 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         return true
     }
 
-    /// 保存した決定があればそれを返す。なければ表示中のタブで聞く（裏のタブからは聞かずに default を返す）
-    private func request(tabID: UUID, profileID: UUID, origin: String) async -> String {
+    /// 保存した決定があればそれを返す。なければ表示中のタブで聞く（裏のタブからは聞かずに default を返す）。
+    /// 聞くのは利用者の操作（クリック・キー）のすぐあとの依頼だけ（Safari と同じ。読み込んだだけのページは確認を出せない）。
+    /// 同じプロファイルとオリジンの依頼が重なったら、確認は 1 つだけ出し、その答えをすべてに返す。「許可しない」はプロファイルとオリジンの組ごとに
+    /// 保存し、次からは聞かずに denied を返す（9.8）
+    private func request(tabID: UUID, profileID: UUID, origin: String, userActivated: Bool) async -> String {
+        let stored = browser.permission(profileID: profileID, origin: origin, kinds: [.notifications])
+        if stored == .deny { return "denied" }
+        let key = "\(profileID.uuidString)|\(origin)"
+        if stored != .allow, let pending = pendingRequests[key] { return await pending.value }
+        guard stored == .allow || userActivated else { return "default" }
+        let task = Task { await self.ask(tabID: tabID, profileID: profileID, origin: origin) }
+        if stored != .allow { pendingRequests[key] = task }
+        let answer = await task.value
+        if pendingRequests[key] == task { pendingRequests[key] = nil }
+        return answer
+    }
+
+    private func ask(tabID: UUID, profileID: UUID, origin: String) async -> String {
         let stored = browser.permission(profileID: profileID, origin: origin, kinds: [.notifications])
         if stored == .deny { return "denied" }
         if stored == .allow {

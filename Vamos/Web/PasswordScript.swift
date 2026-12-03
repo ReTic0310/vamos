@@ -169,10 +169,12 @@ enum PasswordScript {
       };
       const targetOf = (e) => (e.composedPath ? e.composedPath()[0] : e.target);
 
-      document.addEventListener('focusin', (e) => activate(targetOf(e)), true);
+      // 候補の一覧は本物の操作（利用者のクリック・Tab、ブラウザの autofocus）のときだけ出す。ページのスクリプトが送る
+      // 合成した focusin・click（isTrusted が false）では出さない（透明な欄に一覧を出させ、ほかのクリックを当てさせない。9.7）
+      document.addEventListener('focusin', (e) => { if (e.isTrusted) activate(targetOf(e)); }, true);
       document.addEventListener('click', (e) => {
         const el = targetOf(e);
-        if (isInput(el)) { activate(el); return; }
+        if (isInput(el)) { if (e.isTrusted) activate(el); return; }
         // 送信ボタン（フォームの中）。フォームの外のパスワード欄には、近くのボタンも送信とみなす
         const button = el && el.closest ? el.closest('button, input[type=submit], input[type=image], [role=button]') : null;
         if (!button) return;

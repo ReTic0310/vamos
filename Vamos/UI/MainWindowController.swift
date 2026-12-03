@@ -670,6 +670,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         commandBar?.close()
         let bar = CommandBarView(browser: browser, favicons: favicons, history: history.all(profileID: browser.activeSpace.profileID), mode: mode)
         bar.onOpen = { [weak runtime] id in runtime?.markTyped(id) }
+        bar.fetchesSuggestions = !isPrivate
         bar.sidebarInset = browser.state.settings.sidebarPinned ? sidebarWidth.constant : 0
         hideURLBar()
         bar.frame = root.bounds

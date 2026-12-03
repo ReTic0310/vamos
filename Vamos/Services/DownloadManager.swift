@@ -24,6 +24,8 @@ final class DownloadManager: NSObject {
         var total: Int64 = -1
         /// プライベートウィンドウのもの（隔離の属性に、取得元の URL を書かない）
         var isPrivate = false
+        /// 危ない種類のファイル（`isDangerous`）だったときに、保存の前に利用者に聞く（9.11）。nil は聞かない（もう聞いた）
+        var confirmDangerous: ((String) async -> Bool)?
         fileprivate var observation: NSKeyValueObservation?
 
         init(download: WKDownload, filename: String) {
@@ -47,8 +49,11 @@ final class DownloadManager: NSObject {
     /// 保存先のフォルダ。テストでは一時フォルダを渡す
     let directory: URL
 
-    init(directory: URL = .downloadsDirectory) {
+    /// - Parameter sharing: 同じフォルダに保存するほかの一覧（プライベートウィンドウの一覧はふだんのものと保存先の押さえを共にし、
+    ///   同じ名前の 2 つを同じ保存先にしない。9.17）
+    init(directory: URL = .downloadsDirectory, sharing other: DownloadManager? = nil) {
         self.directory = directory
+        self.reservations = other?.reservations ?? Reservations()
     }
 
     var running: [Item] { items.filter { $0.status == .running } }
@@ -62,12 +67,16 @@ final class DownloadManager: NSObject {
         return total > 0 ? Double(done) / Double(total) : nil
     }
 
-    /// - Parameter isPrivate: プライベートウィンドウのもの（隔離の属性に、取得元とページの URL を残さない。9.17）
-    func add(_ download: WKDownload, isPrivate: Bool = false) {
+    /// - Parameters:
+    ///   - isPrivate: プライベートウィンドウのもの（隔離の属性に、取得元とページの URL を残さない。9.17）
+    ///   - confirmDangerous: 危ない種類のファイルだったときに、保存の前に聞く（ファイル名を渡し、許可なら true）。
+    ///     タブから始まったものには必ず渡す。nil はもう聞いたもの（預かったダウンロードの確認で、危ないことも示した）
+    func add(_ download: WKDownload, isPrivate: Bool = false, confirmDangerous: ((String) async -> Bool)? = nil) {
         download.delegate = self
         let name = download.originalRequest?.url?.lastPathComponent ?? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名")
         let item = Item(download: download, filename: name.isEmpty ? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名") : name)
         item.isPrivate = isPrivate
+        item.confirmDangerous = confirmDangerous
         let id = item.id
         item.observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
             let completed = progress.completedUnitCount
@@ -97,6 +106,22 @@ final class DownloadManager: NSObject {
         NSWorkspace.shared.activateFileViewerSelecting([destination.resolvingSymlinksInPath()])
     }
 
+    /// 進行中のものをすべて止める（プライベートウィンドウを閉じた。Chrome のシークレットと同じく、途中のものは残さない。9.17）
+    func cancelRunning() {
+        running.map(\.id).forEach(cancel)
+    }
+
+    /// 一覧から開く：危ない種類（`isDangerous`）とアプリ（.app のフォルダ）は 1 回の操作で開かず、Finder で示す（9.11）
+    func open(_ id: UUID) {
+        guard let destination = items.first(where: { $0.id == id })?.destination,
+              FileManager.default.fileExists(atPath: destination.path) else { return }
+        if Self.opensOnlyInFinder(destination) {
+            NSWorkspace.shared.activateFileViewerSelecting([destination.resolvingSymlinksInPath()])
+        } else {
+            NSWorkspace.shared.open(destination)
+        }
+    }
+
     /// 終わったものを一覧から外す
     func clearFinished() {
         items.removeAll { $0.status != .running }
@@ -115,19 +140,24 @@ final class DownloadManager: NSObject {
     }
 
     /// 進行中のダウンロードの保存先。ファイルができる前に同じ名前の 2 つ目が来ても、同じ保存先にしない
-    private var reserved: Set<URL> = []
+    private final class Reservations {
+        var urls: Set<URL> = []
+    }
+
+    private let reservations: Reservations
 
     /// サイトの提案から保存先を決め、終わるまで押さえておく
     func reserveDestination(for suggestedFilename: String) -> URL {
-        let destination = Self.uniqueURL(for: Self.sanitize(suggestedFilename), in: directory) { [reserved] url in
+        let reserved = reservations.urls
+        let destination = Self.uniqueURL(for: Self.sanitize(suggestedFilename), in: directory) { url in
             reserved.contains(url) || FileManager.default.fileExists(atPath: url.path)
         }
-        reserved.insert(destination)
+        reservations.urls.insert(destination)
         return destination
     }
 
     private func release(_ item: Item) {
-        if let destination = item.destination { reserved.remove(destination) }
+        if let destination = item.destination { reservations.urls.remove(destination) }
     }
 
     private func item(for download: WKDownload) -> Item? {
@@ -135,6 +165,26 @@ final class DownloadManager: NSObject {
     }
 
     // MARK: ファイル名
+
+    /// 開くとコマンド・スクリプト・アプリを動かせる種類（9.11）。表示中のタブでも、保存の前に必ず確かめる。
+    /// .dmg・.zip はふつうのダウンロード（開いても中身は動かず、中のアプリは Gatekeeper が確かめる）
+    nonisolated static let dangerousExtensions: Set<String> = [
+        "command", "terminal", "tool", "fileloc", "webloc", "inetloc", "scpt", "applescript", "scptd", "workflow",
+        "jar", "action", "definition", "prefpane", "osax", "mpkg", "pkg", "app",
+    ]
+
+    /// 危ない種類のファイル名か（保存する名前で見る。大文字と小文字は区別しない）
+    nonisolated static func isDangerous(_ filename: String) -> Bool {
+        dangerousExtensions.contains((sanitize(filename) as NSString).pathExtension.lowercased())
+    }
+
+    /// 一覧から 1 回の操作で開かず、Finder で示すもの：危ない種類と、アプリ（.app のフォルダ）
+    nonisolated static func opensOnlyInFinder(_ url: URL) -> Bool {
+        if isDangerous(url.lastPathComponent) { return true }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+            && url.pathExtension.lowercased() == "app"
+    }
 
     /// サイトの提案から、パスの区切りと制御文字を除く。空なら「ダウンロード」
     nonisolated static func sanitize(_ suggested: String) -> String {
@@ -171,6 +221,8 @@ final class HeldDownload: NSObject, WKDownloadDelegate {
     let tabID: UUID
     /// 始めたページのオリジン（確認に出す）
     let site: String
+    /// 表示中のタブで、1 回の操作で 2 件目以降のもの（「複数のファイル」と聞く。9.11）
+    var isRepeated = false
     /// 利用者に聞く（提案されたファイル名）。許可したら true
     var confirm: ((HeldDownload, String) async -> Bool)?
     /// 許可した：DownloadManager に加え、それを返す（ここから先の知らせはそちらが受ける）
@@ -212,6 +264,18 @@ final class HeldDownload: NSObject, WKDownloadDelegate {
 
 extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        // 危ない種類は、保存先を決める前に聞く（断ったらファイルを作らない）
+        if let item = item(for: download), let confirm = item.confirmDangerous, Self.isDangerous(suggestedFilename) {
+            item.confirmDangerous = nil
+            item.filename = Self.sanitize(suggestedFilename)
+            let allowed = await confirm(item.filename)
+            // 聞いているあいだに一覧で止めた
+            guard allowed, item.status == .running else {
+                if item.status == .running { item.status = .cancelled }
+                onChange?()
+                return nil
+            }
+        }
         let destination = reserveDestination(for: suggestedFilename)
         if let item = item(for: download) {
             item.filename = destination.lastPathComponent

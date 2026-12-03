@@ -19,7 +19,8 @@ final class TabRuntime: NSObject {
     /// テストで時刻を進めるため
     var now: () -> Date = Date.init
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
-    /// ダウンロード（9.11）。プライベートウィンドウも同じもの（保存したファイルは残す）
+    /// ダウンロード（9.11）。プライベートウィンドウは自分の一覧を持つ（ふだんのウィンドウの一覧に出さない。保存先は同じ「ダウンロード」フォルダで、
+    /// 保存したファイルは残す。9.17）
     let downloads: DownloadManager
     /// プライベートウィンドウのタブ（9.17）。メモリだけのデータストアを使い、タブの状態・履歴などをディスクに書かない
     let isPrivate: Bool
@@ -75,8 +76,10 @@ final class TabRuntime: NSObject {
     private static let maxFrameNavigationOrigins = 64
     /// 裏のタブで、利用者の操作なしに始まったダウンロード。捨てずに預かり、タブを表示したときに確認を出す。許可したら保存を始める（9.11）
     private var heldDownloads: [UUID: [HeldDownload]] = [:]
-    /// 預かると決めて、まだ WKDownload になっていないもの（didBecome で結ぶ URL）
-    private var pendingHolds: [UUID: [URL]] = [:]
+    /// 預かると決めて、まだ WKDownload になっていないもの（didBecome で結ぶ URL と、1 回の操作の 2 件目以降か）
+    private var pendingHolds: [UUID: [(url: URL, repeated: Bool)]] = [:]
+    /// 外のアプリを開く確認を出しているタブ（1 タブ 1 件まで。重ねて来た依頼は黙って捨てる。N-07）
+    private var pendingExternal: Set<UUID> = []
     /// 1 つのタブで預かるダウンロードの数の上限。超えた分は断る（裏のタブが大量に始めても、確認を積み上げない）
     static let maxHeldDownloads = 3
     /// ページの `window.print()` で印刷の画面を出した時刻（続けて出させない）
@@ -152,7 +155,7 @@ final class TabRuntime: NSObject {
     }
 
     /// プライベートウィンドウのタブ（9.17）。データストアはメモリだけのものを 1 つ作り、ウィンドウを閉じたら捨てる。
-    /// 広告ブロックとダウンロードはふだんのものを使う。パスワードはふだんのプロファイル（`passwordProfileID`）の保管庫から、
+    /// 広告ブロックはふだんのものを使う。ダウンロードの一覧は自分のもの（保存先は同じ）。パスワードはふだんのプロファイル（`passwordProfileID`）の保管庫から、
     /// 選んで本人確認を通したときだけ入れる（保存は尋ねない）。パスキーと通知の受け口は入れない
     init(privateFor main: TabRuntime, browser: Browser, passwordProfileID: @escaping @MainActor () -> UUID?) {
         self.browser = browser
@@ -161,7 +164,7 @@ final class TabRuntime: NSObject {
         self.dataStoreAccess = DataStoreAccess(make: { _ in store }, remove: { _ in })
         // 書かない（書く処理は isPrivate で止める）。指す先は使わない一時の場所
         self.stateDirectory = FileManager.default.temporaryDirectory.appending(path: "VamosPrivate-unused", directoryHint: .isDirectory)
-        self.downloads = main.downloads
+        self.downloads = DownloadManager(directory: main.downloads.directory, sharing: main.downloads)
         self.blocker = main.blocker
         self.passkeys = PasskeyService(browser: browser, store: main.passkeys.store)
         self.passwords = PasswordService(store: main.passwords.store)
@@ -671,12 +674,27 @@ final class TabRuntime: NSObject {
     }
 
     private func saveInteractionState(_ id: UUID) {
-        guard !isPrivate, let data = views[id]?.webView.interactionState as? Data else { return }
+        guard !isPrivate, let state = views[id]?.webView.interactionState as? Data else { return }
+        guard let data = Self.interactionStateToSave(state) else {
+            // 大きすぎる：書かず、前に書いたものも消す（次は URL だけから開く。戻る・進むの履歴はなくなる）
+            try? FileManager.default.removeItem(at: stateURL(id))
+            logger.notice("タブの状態が大きすぎるので保存しない（URL だけを残す）")
+            return
+        }
         do {
             try data.write(to: stateURL(id), options: .atomic)
         } catch {
             logger.error("タブの状態を保存できない：\(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// 1 つのタブの状態（interactionState）として書く大きさの上限（9.4）。ページは pushState の状態のオブジェクトで、
+    /// これを何十 MB にもできる（終了時はメインで同期に書き、次の起動で読む）
+    nonisolated static let maxInteractionStateBytes = 8 << 20
+
+    /// 書いてよい状態。上限を超えたら nil（書かない）
+    nonisolated static func interactionStateToSave(_ data: Data) -> Data? {
+        data.count <= maxInteractionStateBytes ? data : nil
     }
 
     /// 状態にないタブの `tabs/<ID>.state` を消す。タブを閉じる前に落ちたときなどに残る
@@ -770,13 +788,15 @@ final class TabRuntime: NSObject {
 
     /// 預かると決めたダウンロードを WKDownload に結ぶ。預かるものでなければ false
     private func holdIfPending(_ download: WKDownload, url: URL?, in webView: WKWebView) -> Bool {
-        guard let id = tabID(of: webView), let url, let index = pendingHolds[id]?.firstIndex(of: url) else { return false }
-        pendingHolds[id]?.remove(at: index)
+        guard let id = tabID(of: webView), let url, let index = pendingHolds[id]?.firstIndex(where: { $0.url == url }) else { return false }
+        let pending = pendingHolds[id]?.remove(at: index)
         let site = Self.originKey(webView.url) ?? Self.originKey(url) ?? url.host() ?? ""
         let hold = HeldDownload(download: download, tabID: id, site: site)
+        hold.isRepeated = pending?.repeated ?? false
         hold.confirm = { [weak self] hold, filename in await self?.confirmHeldDownload(hold, filename: filename) ?? false }
         hold.approved = { [weak self] download in
             guard let self else { return nil }
+            // 危ない種類なら、預かりの確認でそれも示して聞いた
             self.downloads.add(download, isPrivate: self.isPrivate)
             return self.downloads
         }
@@ -792,9 +812,13 @@ final class TabRuntime: NSObject {
         guard heldDownloads[hold.tabID]?.contains(where: { $0 === hold }) == true, let view = views[hold.tabID] else { return false }
         let name = DownloadManager.sanitize(filename)
         let host = URL(string: hold.site)?.host() ?? hold.site
+        var message = hold.isRepeated
+            ? String(localized: "\(host) が複数のファイルをダウンロードしようとしています。\n次のファイル：「\(name)」")
+            : String(localized: "\(host) がファイル「\(name)」をダウンロードしようとしています。")
+        if DownloadManager.isDangerous(name) { message += "\n" + Self.dangerousWarning(name) }
         let answer = await view.ask(.init(
             origin: hold.site,
-            message: String(localized: "\(host) がファイル「\(name)」をダウンロードしようとしています。"),
+            message: message,
             buttons: [String(localized: "許可しない"), String(localized: "許可")],
             cancelIndex: 0
         ))
@@ -816,9 +840,11 @@ final class TabRuntime: NSObject {
         browser.isDisplayed(id)
     }
 
-    /// プライベートウィンドウを閉じた：すべてのタブを捨て、データストアを手放す（9.17）
+    /// プライベートウィンドウを閉じた：すべてのタブを捨て、データストアを手放す（9.17）。途中のダウンロードは止める
+    /// （一覧はこのウィンドウのものなので、閉じたら受け手がなくなる。Chrome のシークレットと同じ）
     func close() {
         discard(Array(views.keys), removeSavedState: true)
+        if isPrivate { downloads.cancelRunning() }
         dataStores = [:]
         autoUnload = false
         memoryPressure?.cancel()
@@ -850,10 +876,18 @@ final class TabRuntime: NSObject {
         action.modifierFlags.contains(.command) || action.buttonNumber == 4
     }
 
-    fileprivate func originText(_ frame: WKFrameInfo, in webView: WKWebView) -> String {
+    /// 確認の先頭に出す要求元。一番上のページと別のオリジンの枠なら、枠のオリジンと、別の行に「<枠のサイト> の埋め込みページ」を出す
+    /// （1 行にまとめると、長い枠のホストで本当のサイトが省かれる。オリジンの行は先頭から省き、登録可能なドメインを残す。9.0、N-04）
+    fileprivate func requester(_ frame: WKFrameInfo, in webView: WKWebView) -> (origin: String, note: String?) {
         let origin = Self.text(frame.securityOrigin)
-        guard !frame.isMainFrame, let top = webView.url, let topOrigin = Self.text(top), topOrigin != origin else { return origin }
-        return String(localized: "\(origin)（\(topOrigin) の埋め込み）")
+        guard !frame.isMainFrame, let top = webView.url, let topOrigin = Self.text(top), topOrigin != origin else { return (origin, nil) }
+        return (origin, Self.embeddedNote(host: frame.securityOrigin.host))
+    }
+
+    /// 「<枠のサイト（登録可能なドメイン）> の埋め込みページ」
+    static func embeddedNote(host: String) -> String {
+        let site = PublicSuffixList.shared.registrableDomain(of: host) ?? host
+        return String(localized: "\(site) の埋め込みページ")
     }
 
     private static func text(_ origin: WKSecurityOrigin) -> String {
@@ -902,7 +936,8 @@ extension TabRuntime: WKNavigationDelegate {
         if action.shouldPerformDownload {
             let from = frameOrigin(action, in: webView)
             let decision = await downloadDecision(id, webView: webView, isMainFrame: action.sourceFrame.isMainFrame, from: from)
-            return admit(decision, id: id, url: url) ? .download : .cancel
+            let (gated, repeated) = gateByUserAction(decision, id: id, webView: webView, byBrowserNavigation: marked != nil)
+            return admit(gated, id: id, url: url, repeated: repeated) ? .download : .cancel
         }
         switch url.scheme?.lowercased() {
         case "http", "https", "about", "blob":
@@ -916,7 +951,7 @@ extension TabRuntime: WKNavigationDelegate {
             // ほかのアプリへは渡さない（ページの中のスクリプトは WebKit が移動とせずに扱う）
             return .cancel
         default:
-            await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
+            await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id, byBrowserNavigation: marked != nil)
             return .cancel
         }
 
@@ -969,7 +1004,21 @@ extension TabRuntime: WKNavigationDelegate {
         let byBrowser = isMainFrame && isTrustedBrowserNavigation(id)
         let from = isMainFrame ? Self.originKey(url) : frameNavigationOrigin(id, url: url)
         let decision = await downloadDecision(id, webView: webView, isMainFrame: isMainFrame, from: from, byBrowserNavigation: byBrowser)
-        return admit(decision, id: id, url: url) ? .download : .cancel
+        let (gated, repeated) = gateByUserAction(decision, id: id, webView: webView, byBrowserNavigation: byBrowser)
+        return admit(gated, id: id, url: url, repeated: repeated) ? .download : .cancel
+    }
+
+    /// 表示中のタブで確認なしに始めると決まったダウンロードを、利用者の操作で数える（9.11）。確認なしに始めるのは、
+    /// ブラウザが始めた移動のものと、本物の操作（クリック・キー。`VamosWebView.userActionWindow` 秒まで）1 回につき 1 件だけ。
+    /// 同じ操作の 2 件目からと、操作のないものは預かり、すぐにタブに確認を出す（Chrome の「複数のファイルのダウンロード」。
+    /// ページが読み込んだだけで、間を空けて何件でも保存させない）。`repeated` は同じ操作の 2 件目以降か（確認の文を変える）
+    func gateByUserAction(_ decision: DownloadDecision, id: UUID, webView: WKWebView, byBrowserNavigation: Bool) -> (DownloadDecision, repeated: Bool) {
+        guard decision == .allow, isDisplayed(id), !byBrowserNavigation else { return (decision, false) }
+        guard let view = webView as? VamosWebView else { return (.deny, false) }
+        if view.consumeUserAction(.download) { return (.allow, false) }
+        let repeated = view.recentUserAction() != nil
+        logger.notice("表示中のタブのダウンロードを、利用者の操作 1 回につき 1 件を超えたので預かった")
+        return (holdIfRoom(id, webView: webView), repeated)
     }
 
     /// ダウンロードの扱い（9.11）
@@ -984,13 +1033,13 @@ extension TabRuntime: WKNavigationDelegate {
 
     /// 決めたことを WebKit への答えにする。預かるときも `.download` で受ける（URL を覚えて取り直すと、POST の書き出しや
     /// 使ったら消える blob: が取れないため）。預かったものは didBecome で結び、保存先を決める前で止めておく
-    private func admit(_ decision: DownloadDecision, id: UUID, url: URL?) -> Bool {
+    private func admit(_ decision: DownloadDecision, id: UUID, url: URL?, repeated: Bool = false) -> Bool {
         switch decision {
         case .allow: return true
         case .deny: return false
         case .hold:
             guard let url else { return false }
-            pendingHolds[id, default: []].append(url)
+            pendingHolds[id, default: []].append((url, repeated))
             return true
         }
     }
@@ -1033,10 +1082,10 @@ extension TabRuntime: WKNavigationDelegate {
         guard let view = tabView(of: webView) else { return false }
         let site = top ?? origin ?? ""
         if allowedDownloadSites.contains(site) { return true }
-        let shown: String
-        if let origin, let top { shown = String(localized: "\(origin)（\(top) の埋め込み）") } else { shown = origin ?? site }
+        let note = origin.flatMap { URL(string: $0)?.host(percentEncoded: true) }.map(Self.embeddedNote(host:))
         let answer = await view.ask(.init(
-            origin: shown,
+            origin: origin ?? site,
+            note: top == nil ? nil : note,
             message: String(localized: "このページに埋め込まれた部分が、ファイルをダウンロードしようとしています。"),
             buttons: [String(localized: "キャンセル"), String(localized: "ダウンロード")],
             cancelIndex: 0
@@ -1055,13 +1104,34 @@ extension TabRuntime: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard !holdIfPending(download, url: navigationAction.request.url, in: webView) else { return }
-        downloads.add(download, isPrivate: isPrivate)
+        downloads.add(download, isPrivate: isPrivate, confirmDangerous: dangerousConfirmation(in: webView))
+    }
+
+    /// 危ない種類のファイル（DownloadManager.isDangerous）を保存する前に、そのタブで聞く（表示中のタブでも聞く。9.11）。
+    /// タブを閉じていたら保存しない
+    func dangerousConfirmation(in webView: WKWebView) -> (String) async -> Bool {
+        let id = tabID(of: webView)
+        let site = Self.originKey(webView.url) ?? ""
+        return { [weak self] name in
+            guard let self, let id, let view = self.views[id] else { return false }
+            let answer = await view.ask(.init(
+                origin: site,
+                message: Self.dangerousWarning(name),
+                buttons: [String(localized: "保存しない"), String(localized: "保存")],
+                cancelIndex: 0
+            ))
+            return answer.button == 1
+        }
+    }
+
+    static func dangerousWarning(_ name: String) -> String {
+        String(localized: "「\(name)」は、開くと Mac の上でコマンドやアプリを動かせる種類のファイルです。信頼できるサイトのものでなければ保存しないでください。")
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         // 預かったものは、確認を出すタブを閉じない
         guard !holdIfPending(download, url: navigationResponse.response.url, in: webView) else { return }
-        downloads.add(download, isPrivate: isPrivate)
+        downloads.add(download, isPrivate: isPrivate, confirmDangerous: dangerousConfirmation(in: webView))
         // ダウンロードの URL を開いただけの空のタブは閉じる（Arc と同じ）。アーカイブには残さない
         if navigationResponse.isForMainFrame, webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
            case .tab? = browser.state.place(of: id) {
@@ -1201,13 +1271,20 @@ extension TabRuntime: WKNavigationDelegate {
         return (.useCredential, URLCredential(user: answer.values[0], password: answer.values[1], persistence: .forSession))
     }
 
-    /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）
-    private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID) async {
-        guard isDisplayed(id), let view = tabView(of: webView),
+    /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）。
+    /// 利用者の操作（本物のクリック・キーから `VamosWebView.userActionWindow` 秒まで、またはブラウザが始めた移動）のないものは聞かずに断り、
+    /// 1 つのタブで出す確認は 1 件まで（重ねて来た依頼は黙って捨てる。操作なしに確認を積み上げさせない。Chrome と同じ）
+    private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID, byBrowserNavigation: Bool = false) async {
+        guard isDisplayed(id), let view = tabView(of: webView), !pendingExternal.contains(id),
+              byBrowserNavigation || (webView as? VamosWebView)?.recentUserAction() != nil,
               let app = appForExternalURL(url) else { return }
+        pendingExternal.insert(id)
+        defer { pendingExternal.remove(id) }
         let appName = FileManager.default.displayName(atPath: app.path)
+        let from = requester(frame, in: webView)
         let answer = await view.ask(.init(
-            origin: originText(frame, in: webView),
+            origin: from.origin,
+            note: from.note,
             message: String(localized: "このページが「\(appName)」を開こうとしています。"),
             buttons: [String(localized: "キャンセル"), String(localized: "開く")],
             cancelIndex: 0
@@ -1223,7 +1300,7 @@ extension TabRuntime: WKUIDelegate {
     /// ただしスクリプトの置き場（WKUserContentController）は窓のものを新しく作る。渡された設定のままだと開いた元と共有し、
     /// 広告ブロックの規則と例外が互いに効いてしまう（9.10）
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        guard let opener = tabID(of: webView) else { return nil }
+        guard let opener = tabID(of: webView), admitsPopup(webView) else { return nil }
         let id = UUID()
         configuration.userContentController = contentController()
         let newView = register(VamosWebView(tabID: id, configuration: configuration))
@@ -1241,6 +1318,30 @@ extension TabRuntime: WKUIDelegate {
         return newView.webView
     }
 
+    /// 本物の操作が見えないまま WebKit が通した窓を、続けて開かせない間
+    static let unattributedPopupInterval: TimeInterval = 1
+
+    /// 1 回の操作で開ける窓は 1 枚（9.0）。WebKit は操作のない `window.open` をもともと断る（javaScriptCanOpenWindowsAutomatically が false）が、
+    /// 1 回の操作の中の `window.open` は何枚でも通す（実測：本物のクリック 1 回で 2 枚、callAsyncJavaScript で 10 枚）。
+    /// 本物の操作（クリック・キー）が見えるときは、その操作ごとに 1 枚。見えないとき（WebKit は操作によるものとして通した）は 1 秒に 1 枚
+    private func admitsPopup(_ webView: WKWebView) -> Bool {
+        guard let view = webView as? VamosWebView else { return false }
+        let now = Date()
+        if view.recentUserAction(now: now) != nil {
+            guard view.consumeUserAction(.popup, now: now) else {
+                logger.notice("1 回の操作で 2 枚目の窓を開こうとしたので断った")
+                return false
+            }
+            return true
+        }
+        if let last = view.lastUnattributedPopup, now.timeIntervalSince(last) < Self.unattributedPopupInterval {
+            logger.notice("続けて窓を開こうとしたので断った")
+            return false
+        }
+        view.lastUnattributedPopup = now
+        return true
+    }
+
     /// `window.close()` はそのタブを閉じ、開いた元のタブへ戻る
     func webViewDidClose(_ webView: WKWebView) {
         guard let id = tabID(of: webView) else { return }
@@ -1251,19 +1352,23 @@ extension TabRuntime: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
         guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return }
-        _ = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: ["OK"], cancelIndex: 0))
+        let from = requester(frame, in: webView)
+        _ = await view.ask(.init(origin: from.origin, note: from.note, message: message, buttons: ["OK"], cancelIndex: 0))
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
         guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return false }
-        let answer = await view.ask(.init(origin: originText(frame, in: webView), message: message, buttons: [String(localized: "キャンセル"), "OK"], cancelIndex: 0))
+        let from = requester(frame, in: webView)
+        let answer = await view.ask(.init(origin: from.origin, note: from.note, message: message, buttons: [String(localized: "キャンセル"), "OK"], cancelIndex: 0))
         return answer.button == 1
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
         guard let id = tabID(of: webView), isDisplayed(id), let view = tabView(of: webView) else { return nil }
+        let from = requester(frame, in: webView)
         let answer = await view.ask(.init(
-            origin: originText(frame, in: webView),
+            origin: from.origin,
+            note: from.note,
             message: prompt,
             fields: [.init(placeholder: "", initial: defaultText ?? "")],
             buttons: [String(localized: "キャンセル"), "OK"],
@@ -1297,8 +1402,10 @@ extension TabRuntime: WKUIDelegate {
             }
         }
         let what = L10n.list(kinds.map(\.label))
+        let from = self.requester(frame, in: webView)
         let answer = await view.ask(.init(
-            origin: originText(frame, in: webView),
+            origin: from.origin,
+            note: from.note,
             message: String(localized: "\(what)の使用を求めています。") + (remember ? "" : String(localized: "\n埋め込まれたページからの要求なので、決定は保存しません。")),
             buttons: [String(localized: "許可しない"), String(localized: "許可")],
             cancelIndex: 0
@@ -1368,7 +1475,7 @@ extension TabRuntime {
     /// TabRuntime は移動と画面の両方の委譲先なので届く。委譲先を分けるときは、移動の側に置くこと
     @objc(_webView:contextMenuDidCreateDownload:)
     func webView(_ webView: WKWebView, contextMenuDidCreateDownload download: WKDownload) {
-        downloads.add(download, isPrivate: isPrivate)
+        downloads.add(download, isPrivate: isPrivate, confirmDangerous: dangerousConfirmation(in: webView))
     }
 }
 

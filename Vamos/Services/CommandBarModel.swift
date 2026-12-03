@@ -279,11 +279,27 @@ enum CommandBarModel {
     /// 検索候補の取得先（9.3）
     static func suggestURL(for input: String, engine: SearchEngine) -> URL? {
         // 読み込まないスキームの入力とローカルのパスは、候補を取りに送らない
-        guard !CommandInput.isRefused(input) else { return nil }
+        guard !CommandInput.isRefused(input), !isPotentiallyPrivate(input) else { return nil }
         let q = CommandInput.encode(input)
         return engine == .duckDuckGo
             ? URL(string: "https://duckduckgo.com/ac/?type=list&q=\(q)")
             : URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&hl=ja&q=\(q)")
+    }
+
+    /// 検索候補の取得へ送らない入力か（Chrome の IsQueryPotentiallyPrivate と同じ考え。9.3、N-08）。URL として開く入力のうち、
+    /// パス・クエリ・断片・ユーザー名・ポートを含むもの（ワンタイムのログインのリンク、パスワードの再設定、共有のリンク、社内の URL）と、
+    /// 公開されていないホスト（IP アドレス・localhost・ドットのない名前・登録可能なドメインのない名前）のもの、http(s) 以外のスキームのもの。
+    /// ホストだけの公開のサイト（`example.com`）と、検索の語は送る
+    static func isPotentiallyPrivate(_ input: String) -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = CommandInput.url(for: text, engine: .google), url != SearchEngine.google.searchURL(for: text) else { return false }
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return true }
+        guard let host = url.host(percentEncoded: true)?.lowercased(), !host.isEmpty else { return true }
+        if url.user(percentEncoded: true) != nil || url.password(percentEncoded: true) != nil || url.port != nil { return true }
+        let path = url.path(percentEncoded: true)
+        if !(path.isEmpty || path == "/") || url.query(percentEncoded: true) != nil || url.fragment(percentEncoded: true) != nil { return true }
+        if PublicSuffixList.isIPAddress(host) || host == "localhost" || host.hasSuffix(".localhost") || !host.contains(".") { return true }
+        return PublicSuffixList.shared.registrableDomain(of: host) == nil
     }
 
     /// 応答は JSON の配列で、2 番目の要素が候補の文字列の配列
