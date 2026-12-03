@@ -84,6 +84,7 @@ final class DownloadManager: NSObject {
         item.download.cancel { _ in }
         item.status = .cancelled
         if let destination = item.destination { try? FileManager.default.removeItem(at: destination) }
+        release(item)
         onChange?()
     }
 
@@ -109,9 +110,20 @@ final class DownloadManager: NSObject {
         }
     }
 
-    /// サイトの提案から保存先を決める
+    /// 進行中のダウンロードの保存先。ファイルができる前に同じ名前の 2 つ目が来ても、同じ保存先にしない
+    private var reserved: Set<URL> = []
+
+    /// サイトの提案から保存先を決め、終わるまで押さえておく
     func reserveDestination(for suggestedFilename: String) -> URL {
-        Self.uniqueURL(for: Self.sanitize(suggestedFilename), in: directory)
+        let destination = Self.uniqueURL(for: Self.sanitize(suggestedFilename), in: directory) { [reserved] url in
+            reserved.contains(url) || FileManager.default.fileExists(atPath: url.path)
+        }
+        reserved.insert(destination)
+        return destination
+    }
+
+    private func release(_ item: Item) {
+        if let destination = item.destination { reserved.remove(destination) }
     }
 
     private func item(for download: WKDownload) -> Item? {
@@ -162,6 +174,7 @@ extension DownloadManager: WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         guard let item = item(for: download) else { return }
         item.status = .finished
+        release(item)
         if item.total > 0 { item.completed = item.total }
         if let destination = item.destination,
            let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? Int64 {
@@ -175,6 +188,7 @@ extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         guard let item = item(for: download), item.status == .running else { return }
         item.status = .failed(error.localizedDescription)
+        release(item)
         logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .public)")
         onNotice?("ダウンロードできませんでした：\(item.filename)")
         onChange?()
