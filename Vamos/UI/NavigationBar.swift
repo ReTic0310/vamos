@@ -309,15 +309,6 @@ enum URLText {
         return text
     }
 
-    /// トースト用：ドメインだけ
-    static func domain(_ url: URL?, size: CGFloat) -> NSAttributedString {
-        guard let host = url?.host(percentEncoded: true), !host.isEmpty else { return NSAttributedString() }
-        let registrable = PublicSuffixList.shared.registrableDomain(of: host) ?? host
-        let prefix = host.hasSuffix(registrable) ? String(host.dropLast(registrable.count)) : ""
-        let text = NSMutableAttributedString(string: prefix, attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor])
-        text.append(NSAttributedString(string: registrable, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: NSColor.labelColor]))
-        return text
-    }
 }
 
 extension NSLayoutConstraint {

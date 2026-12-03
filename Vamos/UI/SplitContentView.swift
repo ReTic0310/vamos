@@ -1,7 +1,7 @@
 import AppKit
 
 /// 分割（F-20、9.13）。2 つのタブを左右に並べる。Arc と同じく、角を丸めた 2 枚の板を間を空けて置く。
-/// 操作の対象の側は細い枠で示し、もう一方の上にはそのドメインを小さく常に出す。間をドラッグすると幅を変えられる
+/// 操作の対象の側は細い枠で示す。間をドラッグすると幅を変えられる
 @MainActor
 final class SplitContentView: NSView {
     static let gap: CGFloat = 8
@@ -49,10 +49,10 @@ final class SplitContentView: NSView {
         if right !== rightView || !panes[1].holds(right) { rightView = right; panes[1].setContent(right) }
     }
 
-    /// 対象の側と、もう一方に出すドメイン
-    func render(active: Split.Side, leftDomain: NSAttributedString, rightDomain: NSAttributedString) {
-        panes[0].render(isActive: active == .left, domain: leftDomain)
-        panes[1].render(isActive: active == .right, domain: rightDomain)
+    /// 対象の側（枠で示す）
+    func render(active: Split.Side) {
+        panes[0].render(isActive: active == .left)
+        panes[1].render(isActive: active == .right)
     }
 
     override func layout() {
@@ -78,7 +78,6 @@ final class SplitContentView: NSView {
         }
         private let clip = NSView()
         private let ring = RingView()
-        private let domain = DomainLabel()
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -97,13 +96,6 @@ final class SplitContentView: NSView {
             ring.frame = bounds
             ring.autoresizingMask = [.width, .height]
             addSubview(ring)
-            domain.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(domain)
-            NSLayoutConstraint.activate([
-                domain.centerXAnchor.constraint(equalTo: centerXAnchor),
-                domain.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-                domain.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
-            ])
         }
 
         @available(*, unavailable)
@@ -118,14 +110,12 @@ final class SplitContentView: NSView {
             clip.addSubview(view)
         }
 
-        func render(isActive: Bool, domain text: NSAttributedString) {
+        func render(isActive: Bool) {
             let colors = Theme.colors
             let light = colors.palette.onLight
             clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.1) : NSColor.white.withAlphaComponent(0.08)).cgColor
             layer?.shadowOpacity = light ? 0.1 : 0.3
             ring.color = isActive ? colors.accent.withAlphaComponent(0.85) : nil
-            domain.isHidden = isActive || text.length == 0
-            domain.text = text
         }
 
         override func layout() {
@@ -145,31 +135,6 @@ final class SplitContentView: NSView {
             color.setStroke()
             path.stroke()
         }
-    }
-
-    /// 対象でない側の上に出すドメイン（小さな札。クリックはページに通す）
-    private final class DomainLabel: CardView {
-        private let label = NSTextField(labelWithString: "")
-        var text = NSAttributedString() { didSet { label.attributedStringValue = text } }
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            radius = 7
-            label.lineBreakMode = .byTruncatingTail
-            label.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(label)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-                label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            ])
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     /// 間の仕切り。左右の矢印のポインタで、ドラッグすると幅を変える

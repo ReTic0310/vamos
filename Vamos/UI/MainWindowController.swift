@@ -269,8 +269,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             splitContent = view
         }
         view.ratio = split.ratio
-        let domain = { (id: UUID) in URLText.domain(self.browser.state.tab(id)?.url, size: 11.5) }
-        view.render(active: split.activeSide, leftDomain: domain(split.leftTabID), rightDomain: domain(split.rightTabID))
+        view.render(active: split.activeSide)
         return view
     }
 
