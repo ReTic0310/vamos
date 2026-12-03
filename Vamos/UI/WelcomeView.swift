@@ -244,6 +244,11 @@ body.opened section[data-step="intro"] > * { animation: appear 1.1s var(--ease) 
 body.opened section[data-step="intro"] .headline { animation-delay: 0.6s; }
 body.opened section[data-step="intro"] .lead { animation-delay: 1.1s; }
 body.opened section[data-step="intro"] .go { animation-delay: 1.6s; }
+/* 一度先へ進んだあと（戻ってきたとき）の最初の画面は、ほかの画面と同じようにすぐ現れる */
+body.introduced section[data-step="intro"] > * { opacity: 1; animation: none; }
+body.introduced section[data-step="intro"].enter > * { animation: appear 0.8s var(--ease) both; }
+body.introduced section[data-step="intro"].enter > :nth-child(2) { animation-delay: 0.07s; }
+body.introduced section[data-step="intro"].enter > :nth-child(3) { animation-delay: 0.14s; }
 section[data-step="intro"] .lead { margin-top: 18px; font-size: 16px; max-width: 640px; }
 .lead span { display: block; }
 
@@ -383,23 +388,36 @@ section[data-step="done"] h2 { font-size: 40px; }
   // ---- 画面の切り替え ----
   let step = 0;
   $('.dots').innerHTML = STEPS.slice(1, -1).map(() => '<i></i>').join('');
+  // 切り替えは最後の操作だけを生かす。古い予約は番号が変わっていたら何もしない（連打しても画面が消えない）
+  let turn = 0;
+  let pending = null;
   function show(i) {
-    const prev = $(`.step[data-step="${STEPS[step]}"]`);
-    const next = $(`.step[data-step="${STEPS[i]}"]`);
-    if (prev !== next) {
-      prev.classList.remove('enter');
-      prev.classList.add('leave');
-      setTimeout(() => { prev.hidden = true; prev.classList.remove('leave'); }, 300);
-    }
+    i = Math.max(0, Math.min(STEPS.length - 1, i));
+    const target = $(`.step[data-step="${STEPS[i]}"]`);
+    const mine = ++turn;
+    clearTimeout(pending);
+    if (i > 0) document.body.classList.add('introduced');
     step = i;
-    setTimeout(() => {
-      next.hidden = false;
-      next.classList.remove('enter');
-      void next.offsetWidth;
-      next.classList.add('enter');
-      document.body.dataset.step = STEPS[i];
-      $$('.dots i').forEach((d, k) => d.classList.toggle('on', k === i - 1));
-    }, prev !== next ? 260 : 0);
+    document.body.dataset.step = STEPS[i];
+    $$('.dots i').forEach((d, k) => d.classList.toggle('on', k === i - 1));
+    // 見えているほかの画面を薄れさせる。薄れているあいだは押せない
+    const visible = $$('.step').filter((s) => !s.hidden && s !== target);
+    visible.forEach((s) => { s.classList.remove('enter'); s.classList.add('leave'); s.inert = true; });
+    const enter = () => {
+      if (mine !== turn) return;
+      // target 以外はすべて隠し、target だけを出す（途中の状態を残さない）
+      $$('.step').forEach((s) => {
+        if (s === target) return;
+        s.hidden = true;
+        s.classList.remove('enter', 'leave');
+      });
+      target.classList.remove('leave', 'enter');
+      target.inert = false;
+      target.hidden = false;
+      void target.offsetWidth;
+      target.classList.add('enter');
+    };
+    if (visible.length) pending = setTimeout(enter, 260); else enter();
   }
   function next() {
     if (STEPS[step] === 'color' && chosen) post({ type: 'color', colors: chosen === 'mix' ? MIX.slice(0, 3) : [chosen, lighter(chosen)] });
