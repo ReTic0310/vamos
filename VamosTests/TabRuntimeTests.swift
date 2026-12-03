@@ -76,6 +76,21 @@ struct TabRuntimeTests {
         #expect(f.isLoaded(shown))
     }
 
+    /// 守るかを調べている間（再生の状態を待つ間）に利用者がタブを切り替えても、表示中のタブは外さない
+    @Test func 自動アンロードは表示中のタブを外さない() async {
+        let f = RuntimeFixture()
+        defer { f.tearDown() }
+        let a = await f.openLoaded(select: true)
+        let b = await f.openLoaded()
+        let c = await f.openLoaded()
+        // b と c を外すと決めたあとで、b が表示された
+        f.browser.selectTab(b)
+        f.runtime.unload([b, c])
+        #expect(f.isLoaded(b))
+        #expect(!f.isLoaded(c))
+        #expect(f.isLoaded(a))
+    }
+
     /// 上限を超えたら、表示中を飛ばして最も長く使っていないものから外す。開いた直後の 60 秒は外さない
     @Test func 上限を超えたら表示中を飛ばして古いものから外す() async {
         let f = RuntimeFixture()

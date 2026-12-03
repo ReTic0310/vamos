@@ -196,7 +196,7 @@ final class TabRuntime: NSObject {
 
     /// 自動アンロード。守るかを調べている間（再生の状態を待つ間）に表示へ切り替わったタブは外さない
     func unload(_ ids: [UUID]) {
-        discard(ids, removeSavedState: false)
+        discard(ids.filter { !isDisplayed($0) }, removeSavedState: false)
     }
 
     private var loadedTabs: [UnloadPolicy.Tab] {
