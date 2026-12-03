@@ -36,6 +36,13 @@ final class ThinScroller: NSScroller {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    /// スクロールバーの型の変化の見張り。スクロールバーと一緒に外す（ライブラリを開くたびに見張りが溜まらない）
+    fileprivate var styleObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) }
+    }
 }
 
 extension NSScrollView {
@@ -49,7 +56,7 @@ extension NSScrollView {
         hasHorizontalScroller = false
         autohidesScrollers = true
         scrollerStyle = .overlay
-        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        scroller.styleObserver = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scrollerStyle = .overlay }
         }
     }
