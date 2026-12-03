@@ -58,6 +58,45 @@ enum PasswordCSV {
         return Parsed(items: items, skipped: skipped)
     }
 
+    // MARK: 書き出し
+
+    /// Chrome と同じ形式（`name,url,username,password,note`）の CSV。カンマ・引用符・改行・前後の空白を含む欄は
+    /// 引用符で囲み、中の引用符は重ねる（RFC 4180）。Vamos の `parse` でも、Chrome・パスワードアプリでも読める
+    static func export(_ items: [Item]) -> String {
+        var lines = ["name,url,username,password,note"]
+        for item in items {
+            lines.append([item.title, item.url, item.username, item.password, ""].map(quoted).joined(separator: ","))
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func quoted(_ field: String) -> String {
+        let needs = field.contains { $0 == "," || $0 == "\"" || $0.isNewline } || field.first?.isWhitespace == true || field.last?.isWhitespace == true
+        guard needs else { return field }
+        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// 書き出した CSV を、持ち主だけが読める権限（0600）で書く。すでにあるファイルも 0600 にしてから中身を替える
+    static func write(_ text: String, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard fchmod(fd, 0o600) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let data = Data(text.utf8)
+        try data.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let n = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                offset += n
+            }
+        }
+        guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
     /// RFC 4180 の CSV を行と欄に分ける。引用符の中のカンマ・改行・重ねた引用符（""）を扱う。先頭の BOM は捨てる
     static func records(_ text: String) -> [[String]] {
         var rows: [[String]] = []

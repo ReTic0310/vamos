@@ -105,6 +105,11 @@ final class PasskeyStore {
         onChange?()
     }
 
+    /// そのプロファイルが持ち主の記録の数（プロファイルを消すと消える数。読むときだけ付け替えたものは数えない）
+    func ownedCount(profileID: UUID) -> Int {
+        stored.count { $0.profileID == profileID }
+    }
+
     func records(profileID: UUID) -> [PasskeyRecord] {
         records.filter { $0.profileID == profileID }
     }
@@ -113,35 +118,70 @@ final class PasskeyStore {
         records.filter { $0.profileID == profileID && $0.rpID == rpID }
     }
 
-    func add(_ record: PasskeyRecord) {
+    /// 記録を足して書く。書けなければ（ディスクが一杯・書けない権限・この起動では書かない）足さずに false を返す。
+    /// Secure Enclave の鍵はこの記録の中にしかないので、書けないまま成功にすると終了で鍵を失う
+    @discardableResult
+    func add(_ record: PasskeyRecord) -> Bool {
+        let before = stored
         stored.append(record)
-        save()
+        guard save() else {
+            stored = before
+            onChange?()
+            return false
+        }
+        return true
     }
 
-    func delete(_ id: Data) {
-        guard let record = stored.first(where: { $0.id == id }) else { return }
-        if record.storage == .keychain { Self.deleteKeychainKey(id, service: keychainService) }
+    /// 書けなければ消さずに false を返す（記録とキーチェーンの鍵を食い違わせない）
+    @discardableResult
+    func delete(_ id: Data) -> Bool {
+        guard let record = stored.first(where: { $0.id == id }) else { return false }
+        let before = stored
         stored.removeAll { $0.id == id }
-        save()
+        guard save() else {
+            stored = before
+            onChange?()
+            return false
+        }
+        // 記録から消せてから鍵を消す（記録が残ったまま鍵だけ消えると、そのパスキーは使えないのに一覧に残る）
+        if record.storage == .keychain { Self.deleteKeychainKey(id, service: keychainService) }
+        return true
     }
 
     /// プロファイルを消したとき。持ち主のない記録（読むときだけ付け替えたもの）は消さない
-    func deleteAll(profileID: UUID) {
-        for record in stored where record.profileID == profileID && record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
+    @discardableResult
+    func deleteAll(profileID: UUID) -> Bool {
+        let removed = stored.filter { $0.profileID == profileID }
+        guard !removed.isEmpty else { return true }
+        let before = stored
         stored.removeAll { $0.profileID == profileID }
-        save()
+        guard save() else {
+            stored = before
+            onChange?()
+            return false
+        }
+        for record in removed where record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
+        return true
     }
 
-    private func save() {
+    /// passkeys.json と控えに書く。書けたか（メモリの上だけのときは true）
+    @discardableResult
+    private func save() -> Bool {
         onChange?()
-        guard let file, !isReadOnly else { return }
+        guard let file else { return true }
+        guard !isReadOnly else {
+            logger.error("passkeys.json を書けない起動なので、パスキーの記録を保存しない")
+            return false
+        }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(stored)
             try DurableFile.write(data, to: file)
             snapshots?.take(data, at: Date())
+            return true
         } catch {
             logger.error("パスキーの記録を保存できない：\(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
@@ -211,6 +251,11 @@ final class PasskeyStore {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         return data
+    }
+
+    /// 記録にできなかった新しい鍵を捨てる。Secure Enclave の鍵は記録の中の表現しかないので、手放せば使えなくなる
+    static func discardKey(_ id: Data, storage: PasskeyRecord.Storage, service: String) {
+        if storage == .keychain { deleteKeychainKey(id, service: service) }
     }
 
     private static func deleteKeychainKey(_ id: Data, service: String) {

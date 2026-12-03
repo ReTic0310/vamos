@@ -80,9 +80,22 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
         _ = credentialID.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
         do {
             let (storage, publicKey) = try PasskeyStore.makeKey(credentialID: credentialID, context: context, service: store.keychainService)
-            store.add(PasskeyRecord(id: credentialID, profileID: profileID, rpID: rpID, userHandle: request.userID ?? Data(),
-                                    userName: request.userName, userDisplayName: request.userDisplayName, createdAt: Date(),
-                                    publicKey: publicKey.x963Representation, storage: storage))
+            let saved = store.add(PasskeyRecord(id: credentialID, profileID: profileID, rpID: rpID, userHandle: request.userID ?? Data(),
+                                                userName: request.userName, userDisplayName: request.userDisplayName, createdAt: Date(),
+                                                publicKey: publicKey.x963Representation, storage: storage))
+            // 記録を書けなかった（ディスクが一杯など）：鍵を捨て、サイトには失敗を返す。成功を返すと、サイトに公開鍵だけが
+            // 登録され、終了で鍵を失ってログインできなくなる
+            guard saved else {
+                PasskeyStore.discardKey(credentialID, storage: storage, service: store.keychainService)
+                logger.error("パスキーの記録を書けないため、作成を取りやめた")
+                _ = await view.ask(.init(
+                    origin: origin,
+                    message: String(localized: "パスキーを保存できなかったため、作成を取りやめました。\nディスクの空きを確かめてから、もう一度試してください。"),
+                    buttons: [String(localized: "閉じる")],
+                    cancelIndex: 0
+                ))
+                return PasskeyFailure.notAllowed.reply
+            }
             return PasskeyCeremony.registrationReply(rpID: rpID, origin: origin, challenge: request.challenge, credentialID: credentialID, publicKey: publicKey)
         } catch {
             logger.error("パスキーを作れない：\(String(describing: error), privacy: .public)")

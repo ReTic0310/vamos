@@ -83,8 +83,10 @@ enum DurableFile {
     }
 }
 
-/// 世代の控え（13 章）。`backups/<名前>-<日時>.json` に写しを置き、直近 24 時間は 1 時間に 1 つ、
-/// それより前は 1 日に 1 つを 7 日分だけ残す。合わせて `maxBytes` を超えたら古いものから消す
+/// 世代の控え（13 章）。`backups/<名前>-<日時>_s<通し番号>.json` に写しを置き、直近 24 時間は 1 時間に 1 つ、
+/// それより前は 1 日に 1 つを 7 日分だけ残す。合わせて `maxBytes` を超えたら古いものから消す。
+/// 新しさは通し番号で決める（時計が先へ飛んでいたときの控えを、あとで書いた控えより新しいとみなさない）。
+/// 通し番号のない前の版の控えは、番号のあるものより古いとみなし、その中では名前の日時で並べる
 struct Snapshots: Sendable {
     let directory: URL
     /// `state`、`passkeys` など
@@ -93,78 +95,95 @@ struct Snapshots: Sendable {
     var daily = 7
     var maxBytes = 64 << 20
 
-    /// 新しい順
-    func list() -> [URL] {
-        let prefix = "\(name)-"
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        // 同じ秒のものは `-2`、`-3`… の順に新しい
-        func key(_ file: String) -> (String, Int) {
-            let stamp = Self.stampOf(file, prefix: prefix) ?? ""
-            return (String(stamp.prefix(15)), Int(stamp.dropFirst(16)) ?? 1)
-        }
-        return names.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") && Self.stampOf($0, prefix: prefix) != nil }
-            .sorted { key($0) > key($1) }
-            .map { directory.appending(path: $0) }
+    /// 名前から読んだ控え 1 つ
+    private struct Entry {
+        var url: URL
+        /// `yyyyMMdd-HHmmss`
+        var stamp: String
+        /// 同じ秒の重なり（前の版の `-n`）
+        var duplicate: Int
+        /// 通し番号（前の版の控えは 0）
+        var sequence: Int
     }
 
-    private static func stampOf(_ file: String, prefix: String) -> String? {
-        let stamp = String(file.dropFirst(prefix.count).dropLast(".json".count))
-        // yyyyMMdd-HHmmss、同じ秒の重なりには -n が付く
-        guard stamp.count >= 15, stamp.prefix(8).allSatisfy(\.isNumber) else { return nil }
-        return stamp
+    /// 新しい順
+    func list() -> [URL] {
+        entries().map(\.url)
+    }
+
+    /// 新しい順（通し番号、なければ名前の日時と重なりの番号）
+    private func entries() -> [Entry] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.compactMap(entry)
+            .sorted { ($0.sequence, $0.stamp, $0.duplicate) > ($1.sequence, $1.stamp, $1.duplicate) }
+    }
+
+    private func entry(_ file: String) -> Entry? {
+        let prefix = "\(name)-"
+        guard file.hasPrefix(prefix), file.hasSuffix(".json") else { return nil }
+        var rest = Substring(file.dropFirst(prefix.count).dropLast(".json".count))
+        var sequence = 0
+        if let mark = rest.range(of: "_s", options: .backwards) {
+            guard let n = Int(rest[mark.upperBound...]), n > 0 else { return nil }
+            sequence = n
+            rest = rest[..<mark.lowerBound]
+        }
+        // yyyyMMdd-HHmmss、前の版では同じ秒の重なりに -n が付く
+        guard rest.count >= 15, rest.prefix(8).allSatisfy(\.isNumber) else { return nil }
+        let stamp = String(rest.prefix(15))
+        let duplicate = rest.count > 16 ? Int(rest.dropFirst(16)) ?? 1 : 1
+        return Entry(url: directory.appending(path: file), stamp: stamp, duplicate: duplicate, sequence: sequence)
     }
 
     /// この時間（UTC の時）の写しがすでにあるか
     func hasSnapshot(hourOf date: Date) -> Bool {
         let hour = String(DurableFile.stamp(date).prefix(11)) // yyyyMMdd-HH
-        return list().contains { $0.lastPathComponent.dropFirst(name.count + 1).hasPrefix(hour) }
+        return entries().contains { $0.stamp.hasPrefix(hour) }
     }
 
-    /// `data` を写しとして置き、古いものを間引く
+    /// `data` を写しとして置き、古いものを間引く（今書いたものは必ず残す）
     func take(_ data: Data, at date: Date) {
         guard !data.isEmpty else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let stamp = DurableFile.stamp(date)
-        // 同じ秒のものより後ろの番号にする（間引いて空いた番号を使うと、新しいものが古く見える）
-        let same = list().map { $0.lastPathComponent.dropFirst(name.count + 1).dropLast(".json".count) }.filter { $0.hasPrefix(stamp) }
-        let n = same.map { Int($0.dropFirst(stamp.count + 1)) ?? 1 }.max().map { $0 + 1 }
-        let url = directory.appending(path: n.map { "\(name)-\(stamp)-\($0).json" } ?? "\(name)-\(stamp).json")
+        let sequence = (entries().map(\.sequence).max() ?? 0) + 1
+        let url = directory.appending(path: "\(name)-\(DurableFile.stamp(date))_s\(sequence).json")
         do {
             try DurableFile.write(data, to: url)
         } catch {
             Logger(subsystem: "Vamos", category: "Snapshots").error("控えを書けない：\(String(describing: error), privacy: .public)")
             return
         }
-        prune()
+        prune(keeping: url)
     }
 
     /// 1 時間ごとに最新の 1 つを `hourly` 時間分、1 日ごとに最新の 1 つを `daily` 日分残す。
-    /// 時刻は写しの名前で数える（時計が戻っても、ある数より多くは残らない）
-    func prune() {
-        let files = list()
+    /// 時刻は写しの名前で数える（時計が戻っても、ある数より多くは残らない）。一番新しいもの（通し番号）と `keeping` は必ず残す
+    func prune(keeping latest: URL? = nil) {
+        let files = entries()
         var keep = Set<URL>()
+        if let newest = files.first { keep.insert(newest.url) }
+        if let latest { keep.insert(latest) }
         var hours: [String] = [], days: [String] = []
-        for url in files {
-            let stamp = url.lastPathComponent.dropFirst(name.count + 1)
-            let hour = String(stamp.prefix(11)), day = String(stamp.prefix(8))
+        for file in files {
+            let hour = String(file.stamp.prefix(11)), day = String(file.stamp.prefix(8))
             if !hours.contains(hour), hours.count < hourly {
                 hours.append(hour)
-                keep.insert(url)
+                keep.insert(file.url)
             }
             if !days.contains(day), days.count < daily {
                 days.append(day)
-                keep.insert(url)
+                keep.insert(file.url)
             }
         }
         // 大きさの上限。最新の 2 つは残す
         var total = 0
-        for (i, url) in files.enumerated() where keep.contains(url) {
-            total += (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            if total > maxBytes, i >= 2 { keep.remove(url) }
+        for (i, file) in files.enumerated() where keep.contains(file.url) {
+            total += (try? file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if total > maxBytes, i >= 2, file.url != latest { keep.remove(file.url) }
         }
-        for url in files where !keep.contains(url) {
-            try? FileManager.default.removeItem(at: url)
+        for file in files where !keep.contains(file.url) {
+            try? FileManager.default.removeItem(at: file.url)
         }
     }
 }

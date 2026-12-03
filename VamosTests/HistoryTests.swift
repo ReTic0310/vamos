@@ -35,10 +35,11 @@ struct HistoryTests {
         do {
             let store = HistoryStore(file: file, now: t0)
             store.record(profileID: profile, url: url("https://old.example/"), title: "Old", weight: 1, at: t0)
-            store.record(profileID: profile, url: url("https://new.example/"), title: "New", weight: 1, at: t0.addingTimeInterval(200 * 86400))
+            store.record(profileID: profile, url: url("https://new.example/"), title: "New", weight: 1, at: t0.addingTimeInterval(390 * 86400))
             store.updateTitle(profileID: profile, url: url("https://new.example/"), title: "新しい")
             store.flush()
         }
+        // 古さは今と一番新しい訪問の早いほう（ここでは 390 日目）から測る
         let reopened = HistoryStore(file: file, now: t0.addingTimeInterval(400 * 86400))
         let entries = reopened.all(profileID: profile)
         #expect(entries.map(\.title) == ["新しい"])

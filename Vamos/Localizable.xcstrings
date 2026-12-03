@@ -1126,6 +1126,16 @@
         }
       }
     },
+    "Vamos パスワード" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vamos Passwords"
+          }
+        }
+      }
+    },
     "Web インスペクタを使う" : {
       "localizations" : {
         "en" : {
@@ -1285,6 +1295,44 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%1$@」に %2$lld 件を読み込みました"
+          }
+        }
+      }
+    },
+    "「%@」の %lld 件を書き出しました" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exported %#@n@ from “%1$@”"
+          },
+          "substitutions" : {
+            "n" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld password"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passwords"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」の %2$lld 件を書き出しました"
           }
         }
       }
@@ -1519,12 +1567,74 @@
         }
       }
     },
+    "このプロファイルに保存したパスワード %lld 件とパスキー %lld 件も削除されます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@passwords@ and %#@passkeys@ saved in this profile will also be deleted."
+          },
+          "substitutions" : {
+            "passwords" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld password"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passwords"
+                    }
+                  }
+                }
+              }
+            },
+            "passkeys" : {
+              "argNum" : 2,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passkey"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passkeys"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "このプロファイルのお気に入り、ログイン情報などのサイトのデータ、サイトの権限も消えます。元には戻せません。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This also deletes the profile's favorites, site data such as sign-ins, and site permissions. This can't be undone."
+          }
+        }
+      }
+    },
+    "このプロファイルのパスワードを、Chrome と同じ形式の CSV に書き出します。書き出す前に Touch ID かパスワードで確認します" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exports this profile's passwords to a Chrome-compatible CSV file. You'll confirm with Touch ID or your password first."
           }
         }
       }
@@ -2397,12 +2507,42 @@
         }
       }
     },
+    "パスキーとパスワードは、この Mac の Secure Enclave で守っているため、ほかの Mac には移りません。Mac を移るときは、先にパスワードを書き出してください（パスキーは新しい Mac でサイトごとに作り直します）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passkeys and passwords are protected by this Mac's Secure Enclave, so they don't move to another Mac. Before you switch Macs, export your passwords. (Passkeys need to be created again for each site on the new Mac.)"
+          }
+        }
+      }
+    },
     "パスキーの記録を読めなかったため、控えから戻しました。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your passkey records couldn't be read, so they were restored from a backup."
+          }
+        }
+      }
+    },
+    "パスキーを保存できなかったため、作成を取りやめました。\nディスクの空きを確かめてから、もう一度試してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The passkey couldn't be saved, so it wasn't created.\nMake sure your disk has free space, then try again."
+          }
+        }
+      }
+    },
+    "パスキーを削除できませんでした" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't Delete the Passkey"
           }
         }
       }
@@ -2457,6 +2597,16 @@
         }
       }
     },
+    "パスワードを CSV に書き出す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "export your passwords to a CSV file"
+          }
+        }
+      }
+    },
     "パスワードをコピー" : {
       "localizations" : {
         "en" : {
@@ -2479,6 +2629,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "パスワードを更新しますか？\n%1$@・ユーザー名：%2$@"
+          }
+        }
+      }
+    },
+    "パスワードを書き出す (CSV)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Passwords (CSV)"
           }
         }
       }
@@ -2603,12 +2763,32 @@
         }
       }
     },
+    "ファイルにはパスワードがそのまま書かれています。移し終えたら削除してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file contains your passwords in plain text. Delete it once you've moved them."
+          }
+        }
+      }
+    },
     "ファイルを UTF-8 の CSV として読めません。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The file can't be read as a UTF-8 CSV."
+          }
+        }
+      }
+    },
+    "ファイルを書けませんでした。保存先を確かめてください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vamos couldn't write the file. Check the location you chose."
           }
         }
       }
@@ -3967,6 +4147,36 @@
         }
       }
     },
+    "書き出したファイルにはパスワードがそのまま書かれます。安全な場所に保存し、使い終わったら削除してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The exported file contains your passwords in plain text. Save it somewhere safe, and delete it when you're done."
+          }
+        }
+      }
+    },
+    "書き出す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export"
+          }
+        }
+      }
+    },
+    "書き出せませんでした" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't Export"
+          }
+        }
+      }
+    },
     "最初の Space の色になります。あとから Space を右クリックして変えられます。" : {
       "localizations" : {
         "en" : {
@@ -4347,6 +4557,16 @@
         }
       }
     },
+    "記録を書けませんでした。ディスクの空きと権限を確かめてください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vamos couldn't save its records. Check your disk's free space and permissions."
+          }
+        }
+      }
+    },
     "設定" : {
       "localizations" : {
         "en" : {
@@ -4447,6 +4667,16 @@
         }
       }
     },
+    "読み込んでいます… %lld / %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importing… %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "通知" : {
       "localizations" : {
         "en" : {
@@ -4543,6 +4773,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open"
+          }
+        }
+      }
+    },
+    "開けなかった %lld 件は書き出していません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@n@"
+          },
+          "substitutions" : {
+            "n" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld password couldn't be read and wasn't exported."
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passwords couldn't be read and weren't exported."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

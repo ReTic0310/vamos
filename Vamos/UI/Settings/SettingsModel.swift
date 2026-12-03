@@ -144,6 +144,12 @@ final class SettingsModel {
         let alert = NSAlert()
         alert.messageText = String(localized: "プロファイル「\(profile.name)」を削除しますか？")
         alert.informativeText = String(localized: "このプロファイルのお気に入り、ログイン情報などのサイトのデータ、サイトの権限も消えます。元には戻せません。")
+        // 保存したパスワードとパスキー（キーチェーンと Secure Enclave の鍵も）が消えることを、数で伝える
+        let passwordCount = runtime.passwords.store.ownedCount(profileID: id)
+        let passkeyCount = runtime.passkeys.store.ownedCount(profileID: id)
+        if passwordCount > 0 || passkeyCount > 0 {
+            alert.informativeText += "\n" + String(localized: "このプロファイルに保存したパスワード \(passwordCount) 件とパスキー \(passkeyCount) 件も削除されます。")
+        }
         alert.addButton(withTitle: String(localized: "削除"))
         alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
@@ -342,7 +348,14 @@ final class SettingsModel {
         alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        runtime.passkeys.store.delete(record.id)
+        guard runtime.passkeys.store.delete(record.id) else {
+            let failure = NSAlert()
+            failure.alertStyle = .warning
+            failure.messageText = String(localized: "パスキーを削除できませんでした")
+            failure.informativeText = String(localized: "記録を書けませんでした。ディスクの空きと権限を確かめてください。")
+            presentAlert(failure)
+            return
+        }
     }
 
     // MARK: パスワード（9.7）
@@ -396,9 +409,24 @@ final class SettingsModel {
         runtime.passwords.store.removeNeverSave(item)
     }
 
+    /// CSV の読み込みの進み（済んだ数、全体）。読み込み中でなければ nil
+    var passwordImportProgress: (done: Int, total: Int)?
+    /// 知らせの表示（テストでは差し替えて、画面を出さない）
+    @ObservationIgnored var presentAlert: @MainActor (NSAlert) -> Void = { _ = $0.runModal() }
+    /// 書き出す先を選ばせる（テストでは差し替える）。既定の名前を受け取る
+    @ObservationIgnored var chooseExportURL: @MainActor (String) -> URL? = { name in
+        let panel = NSSavePanel()
+        panel.message = String(localized: "書き出したファイルにはパスワードがそのまま書かれます。安全な場所に保存し、使い終わったら削除してください。")
+        panel.prompt = String(localized: "書き出す")
+        panel.nameFieldStringValue = name
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     /// Apple のパスワードアプリの「ファイルに書き出す」で作った CSV を、選んだプロファイルへ読み込む
     func importPasswordsCSV() {
-        guard let id = selectedProfileID, let profile = state.profile(id) else { return }
+        guard passwordImportProgress == nil, let id = selectedProfileID, state.profile(id) != nil else { return }
         let panel = NSOpenPanel()
         panel.message = String(localized: "パスワードアプリや Arc・Chrome で書き出した CSV を選んでください")
         panel.prompt = String(localized: "読み込む")
@@ -406,21 +434,65 @@ final class SettingsModel {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await importPasswordsCSV(from: url, into: id) }
+    }
+
+    /// 読み込みの本体。キーチェーンへ置くのは少しずつ進め、そのあいだも設定の画面を止めずに進みを出す
+    func importPasswordsCSV(from url: URL, into id: UUID) async {
+        guard passwordImportProgress == nil, let profile = state.profile(id) else { return }
         let alert = NSAlert()
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
             let parsed = try PasswordCSV.parse(text)
-            let result = runtime.passwords.store.importCSV(parsed, into: id)
+            passwordImportProgress = (0, parsed.items.count)
+            let result = await runtime.passwords.store.importCSV(parsed, into: id, chunk: 10, progress: { [weak self] done, total in
+                self?.passwordImportProgress = (done, total)
+            })
+            passwordImportProgress = nil
             alert.messageText = String(localized: "「\(profile.name)」に \(result.added) 件を読み込みました")
             alert.informativeText = String(localized: "すでにあったもの・重なったもの \(result.duplicates) 件、URL かパスワードのない行 \(result.skipped) 件は飛ばしました。\n読み込んだ CSV にはパスワードがそのまま書かれています。不要になったら削除してください。")
         } catch {
+            passwordImportProgress = nil
             alert.alertStyle = .warning
             alert.messageText = String(localized: "読み込めませんでした")
             alert.informativeText = (error as? PasswordCSV.Failure) == .missingColumns
                 ? String(localized: "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。")
                 : String(localized: "ファイルを UTF-8 の CSV として読めません。")
         }
-        alert.runModal()
+        presentAlert(alert)
+    }
+
+    enum PasswordExport: Equatable {
+        /// 書き出した数と、開けずに飛ばした数
+        case exported(Int, failed: Int)
+        case cancelled
+        case failed
+    }
+
+    /// 選んだプロファイルのパスワードを、Chrome と同じ形式の CSV に書き出す（9.7）。
+    /// 先に本人確認（毎回聞く）を通し、書き出す先を選ばせ、持ち主だけが読める権限（0600）で書く
+    @discardableResult
+    func exportPasswordsCSV() async -> PasswordExport {
+        guard let id = selectedProfileID, let profile = state.profile(id), !runtime.passwords.store.entries(profileID: id).isEmpty else { return .cancelled }
+        guard let context = await runtime.passwords.authenticate(String(localized: "パスワードを CSV に書き出す"), nil) else { return .cancelled }
+        guard let url = chooseExportURL(String(localized: "Vamos パスワード") + " - \(profile.name).csv") else { return .cancelled }
+        let (items, failed) = runtime.passwords.store.exportItems(profileID: id, context: context)
+        let alert = NSAlert()
+        let outcome: PasswordExport
+        do {
+            try PasswordCSV.write(PasswordCSV.export(items), to: url)
+            outcome = .exported(items.count, failed: failed)
+            alert.messageText = String(localized: "「\(profile.name)」の \(items.count) 件を書き出しました")
+            alert.informativeText = String(localized: "ファイルにはパスワードがそのまま書かれています。移し終えたら削除してください。")
+            if failed > 0 { alert.informativeText += "\n" + String(localized: "開けなかった \(failed) 件は書き出していません。") }
+        } catch {
+            outcome = .failed
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "書き出せませんでした")
+            alert.informativeText = String(localized: "ファイルを書けませんでした。保存先を確かめてください。")
+        }
+        presentAlert(alert)
+        return outcome
     }
 
     // MARK: ショートカット

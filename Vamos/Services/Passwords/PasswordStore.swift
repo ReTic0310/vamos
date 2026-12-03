@@ -49,6 +49,8 @@ final class PasswordStore {
     /// 持ち主のプロファイルがない記録を見せるプロファイルと、起動したときになかった持ち主（`adoptOrphans`）。
     /// 起動のあとで作ったプロファイルの記録は付け替えない
     private var adoption: (profile: UUID, orphans: Set<UUID>)?
+    /// 起動したときにあったプロファイル（`adoptOrphans` に渡したもの。`recoverFromKeychain` のあとで付け替え直す）
+    private var adoptedProfiles: [UUID]?
     /// 見える記録（持ち主のない記録は、先頭のプロファイルのものとして見せる）
     var entries: [PasswordEntry] { storedEntries.map(adopted) }
     var neverSave: [PasswordNeverSave] { storedNeverSave.map(adopted) }
@@ -123,6 +125,11 @@ final class PasswordStore {
         storedEntries.first { $0.id == id }.map(adopted)
     }
 
+    /// そのプロファイルが持ち主の記録の数（プロファイルを消すと消える数。読むときだけ付け替えたものは数えない）
+    func ownedCount(profileID: UUID) -> Int {
+        storedEntries.count { $0.profileID == profileID }
+    }
+
     /// ファイルに書いたままの記録（キーチェーンの手がかりには、付け替える前の持ち主を書く）
     private func storedEntry(_ id: UUID) -> PasswordEntry? {
         storedEntries.first { $0.id == id }
@@ -140,7 +147,7 @@ final class PasswordStore {
         let entry = PasswordEntry(id: UUID(), profileID: profileID, origin: origin.description, username: username, createdAt: now, lastUsedAt: nil,
                                   fingerprint: sealer.fingerprint(password))
         do {
-            try storeSecret(password, entry: entry)
+            try storeSecret(password, entry: entry, isNew: true)
         } catch {
             logger.error("パスワードをキーチェーンに置けない：\(String(describing: error), privacy: .public)")
             return nil
@@ -249,27 +256,162 @@ final class PasswordStore {
         var skipped = 0
     }
 
-    /// Apple のパスワードアプリが書き出した CSV を、選んだプロファイルへ入れる。同じサイト・ユーザー名のものは今あるほうを残す
+    /// Apple のパスワードアプリが書き出した CSV を、選んだプロファイルへ入れる。同じサイト・ユーザー名のものは今あるほうを残す。
+    /// 1 件ごとにキーチェーンへ暗号文と手がかりを置き、passwords.json と控えは最後に 1 回だけ書く
+    /// （途中で落ちても、キーチェーンの手がかりから `recoverFromKeychain` で記録を戻せる）
     func importCSV(_ parsed: PasswordCSV.Parsed, into profileID: UUID, now: Date = Date()) -> ImportResult {
         var result = ImportResult(skipped: parsed.skipped)
-        var seen = Set(entries(profileID: profileID).map { "\($0.origin)\n\($0.username)" })
-        for item in parsed.items {
-            guard let origin = item.origin else { result.skipped += 1; continue }
-            let key = "\(origin.description)\n\(item.username)"
-            guard !seen.contains(key) else { result.duplicates += 1; continue }
-            seen.insert(key)
-            if save(profileID: profileID, origin: origin, username: item.username, password: item.password, now: now) != nil {
-                result.added += 1
-            } else {
-                result.skipped += 1
-            }
+        var seen = importKeys(profileID: profileID)
+        batch {
+            let pending = prepareImport(parsed.items[...], profileID: profileID, now: now, seen: &seen, result: &result)
+            commitImport(pending, stored: Self.addKeychainItems(pending.map(\.row), service: service), profileID: profileID, result: &result)
         }
         return result
     }
 
+    /// `importCSV` と同じ。キーチェーンへ置くのは裏のスレッドで `chunk` 件ずつ行い、メインを止めない
+    /// （キーチェーンへの追加は 1 件で数十〜百ミリ秒かかり、数百件では数十秒になる）。済むたびに `progress`（済んだ数、全体）を知らせる
+    /// - Parameter mainSegment: メインで続けて動いた 1 区切りの時間（テストで、メインを止めないことを確かめる）
+    func importCSV(_ parsed: PasswordCSV.Parsed, into profileID: UUID, now: Date = Date(), chunk: Int,
+                   progress: (Int, Int) -> Void, mainSegment: ((Duration) -> Void)? = nil) async -> ImportResult {
+        let clock = ContinuousClock()
+        var segmentStart = clock.now
+        var result = ImportResult(skipped: parsed.skipped)
+        var seen = importKeys(profileID: profileID)
+        let total = parsed.items.count
+        let chunk = max(chunk, 1)
+        let service = service
+        batchDepth += 1
+        defer { endBatch() }
+        progress(0, total)
+        for start in stride(from: 0, to: total, by: chunk) {
+            let end = min(start + chunk, total)
+            let pending = prepareImport(parsed.items[start..<end], profileID: profileID, now: now, seen: &seen, result: &result)
+            let rows = pending.map(\.row)
+            mainSegment?(clock.now - segmentStart)
+            let stored = await Task.detached(priority: .userInitiated) { Self.addKeychainItems(rows, service: service) }.value
+            segmentStart = clock.now
+            commitImport(pending, stored: stored, profileID: profileID, result: &result)
+            progress(end, total)
+        }
+        mainSegment?(clock.now - segmentStart)
+        return result
+    }
+
+    /// 取り込む 1 件。キーチェーンに置く前の記録と、置く中身（暗号文と手がかり）
+    private struct PendingImport {
+        var entry: PasswordEntry
+        var row: KeychainRow
+    }
+
+    /// キーチェーンに足す 1 項目（裏のスレッドへ渡す）
+    private struct KeychainRow: Sendable {
+        var id: UUID
+        var sealed: Data
+        var hint: Data
+    }
+
+    private func importKeys(profileID: UUID) -> Set<String> {
+        Set(entries(profileID: profileID).map { "\($0.origin)\n\($0.username)" })
+    }
+
+    /// 重なり・読めない行を除き、暗号文と手がかりを作る（メインで。軽い）
+    private func prepareImport(_ items: ArraySlice<PasswordCSV.Item>, profileID: UUID, now: Date,
+                               seen: inout Set<String>, result: inout ImportResult) -> [PendingImport] {
+        var pending: [PendingImport] = []
+        for item in items {
+            guard let origin = item.origin else { result.skipped += 1; continue }
+            let key = "\(origin.description)\n\(item.username)"
+            guard !seen.contains(key) else { result.duplicates += 1; continue }
+            seen.insert(key)
+            let entry = PasswordEntry(id: UUID(), profileID: profileID, origin: origin.description, username: item.username, createdAt: now,
+                                      lastUsedAt: nil, fingerprint: sealer.fingerprint(item.password))
+            do {
+                guard !item.password.isEmpty else { throw CocoaError(.coderInvalidValue) }
+                pending.append(PendingImport(entry: entry, row: KeychainRow(id: entry.id, sealed: try sealer.seal(item.password), hint: hint(entry))))
+            } catch {
+                result.skipped += 1
+            }
+        }
+        return pending
+    }
+
+    /// キーチェーンに置けたものを記録に足す。待つあいだに同じサイト・ユーザー名を保存していたら、今あるほうを残す
+    private func commitImport(_ pending: [PendingImport], stored: [Bool], profileID: UUID, result: inout ImportResult) {
+        for (item, ok) in zip(pending, stored) {
+            guard ok else { result.skipped += 1; continue }
+            if entries.contains(where: { $0.profileID == profileID && $0.origin == item.entry.origin && $0.username == item.entry.username }) {
+                SecItemDelete(keychainQuery(item.entry.id) as CFDictionary)
+                result.duplicates += 1
+                continue
+            }
+            storedEntries.append(item.entry)
+            result.added += 1
+            persist()
+        }
+    }
+
+    /// 新しい項目をキーチェーンに足す（どのスレッドからでも呼べる）。置けたか
+    nonisolated private static func addKeychainItems(_ rows: [KeychainRow], service: String) -> [Bool] {
+        rows.map { row in
+            let status = SecItemAdd(newItemQuery(row.id, data: row.sealed, hint: row.hint, service: service) as CFDictionary, nil)
+            if status != errSecSuccess {
+                Logger(subsystem: "Vamos", category: "Passwords").error("取り込んだパスワードをキーチェーンに置けない：\(status, privacy: .public)")
+            }
+            return status == errSecSuccess
+        }
+    }
+
+    nonisolated private static func newItemQuery(_ id: UUID, data: Data, hint: Data, service: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id.uuidString,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrLabel as String: service,
+            kSecAttrGeneric as String: hint,
+        ]
+    }
+
+    // MARK: 書き出し
+
+    /// 選んだプロファイルのパスワードを、CSV に書く行として返す（サイト順）。`context` は本人確認を済ませたもの。
+    /// 開けなかった項目の数も返す
+    func exportItems(profileID: UUID, context: LAContext?) -> (items: [PasswordCSV.Item], failed: Int) {
+        var items: [PasswordCSV.Item] = []
+        var failed = 0
+        for entry in entries(profileID: profileID).sorted(by: { ($0.host, $0.username) < ($1.host, $1.username) }) {
+            guard entry.origin != Self.unknownOrigin, let password = password(of: entry.id, context: context) else { failed += 1; continue }
+            items.append(PasswordCSV.Item(title: entry.host, url: entry.origin, username: entry.username, password: password))
+        }
+        return (items, failed)
+    }
+
     // MARK: 保存とキーチェーン
 
+    /// まとめて書くあいだ（`batch`）は、passwords.json と控えを最後に 1 回だけ書く
+    private var batchDepth = 0
+    private var persistPending = false
+
+    private func batch<T>(_ body: () -> T) -> T {
+        batchDepth += 1
+        defer { endBatch() }
+        return body()
+    }
+
+    private func endBatch() {
+        batchDepth -= 1
+        guard batchDepth == 0, persistPending else { return }
+        persistPending = false
+        persist()
+    }
+
     private func persist() {
+        if batchDepth > 0 {
+            persistPending = true
+            return
+        }
         onChange?()
         guard let file, !isReadOnly else { return }
         do {
@@ -304,17 +446,16 @@ final class PasswordStore {
         (try? JSONEncoder().encode(KeychainHint(profileID: entry.profileID, origin: entry.origin, username: entry.username, createdAt: entry.createdAt))) ?? Data()
     }
 
-    private func storeSecret(_ password: String, entry: PasswordEntry) throws {
+    /// - Parameter isNew: 作ったばかりの ID（キーチェーンにまだないので、更新を試さずに足す）
+    private func storeSecret(_ password: String, entry: PasswordEntry, isNew: Bool = false) throws {
         let data = try sealer.seal(password)
-        let update: [String: Any] = [kSecValueData as String: data, kSecAttrGeneric as String: hint(entry)]
-        var status = SecItemUpdate(keychainQuery(entry.id) as CFDictionary, update as CFDictionary)
+        var status = errSecItemNotFound
+        if !isNew {
+            let update: [String: Any] = [kSecValueData as String: data, kSecAttrGeneric as String: hint(entry)]
+            status = SecItemUpdate(keychainQuery(entry.id) as CFDictionary, update as CFDictionary)
+        }
         if status == errSecItemNotFound {
-            var query = keychainQuery(entry.id)
-            query[kSecValueData as String] = data
-            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            query[kSecAttrLabel as String] = service
-            query[kSecAttrGeneric as String] = hint(entry)
-            status = SecItemAdd(query as CFDictionary, nil)
+            status = SecItemAdd(Self.newItemQuery(entry.id, data: data, hint: hint(entry), service: service) as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -364,6 +505,8 @@ final class PasswordStore {
         }
         if recovered > 0 {
             logger.error("キーチェーンから \(recovered) 件の記録を戻した")
+            // 起動時の付け替えのあとに戻した記録も、同じ起動のうちに先頭のプロファイルで見えるようにする
+            if let adoptedProfiles { adoptOrphans(profiles: adoptedProfiles) }
             persist()
         }
         return recovered
@@ -376,6 +519,7 @@ final class PasswordStore {
     /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルで見えるようにする。
     /// 読むときだけ付け替え、ファイルの持ち主は書き換えない（元の状態を戻せば、元のプロファイルの記録に戻る）
     func adoptOrphans(profiles: [UUID]) {
+        adoptedProfiles = profiles
         guard let first = profiles.first else { adoption = nil; return }
         let owners = Set(storedEntries.map(\.profileID)).union(storedNeverSave.map(\.profileID))
         let orphans = owners.subtracting(profiles)

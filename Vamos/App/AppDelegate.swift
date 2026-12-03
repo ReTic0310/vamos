@@ -76,9 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let session = AppSession(directory: directory)
-        // passwords.json を失っても、キーチェーンの項目から記録を戻す（13 章）。UI テストでは利用者の項目を読まない
+        // passwords.json を失っても、キーチェーンの項目から記録を戻す（13 章）。UI テストでは利用者の項目を読まない。
+        // 戻した記録の持ち主が今のどのプロファイルにも当たらなければ、この起動のうちに先頭のプロファイルで見えるよう付け替え直す
         if !StateStore.isUITest {
-            session.runtime.passwords.store.recoverFromKeychain(fallbackProfileID: session.browser.state.profiles[0].id)
+            let passwords = session.runtime.passwords.store
+            if passwords.recoverFromKeychain(fallbackProfileID: session.browser.state.profiles[0].id) > 0 {
+                passwords.adoptOrphans(profiles: session.browser.state.profiles.map(\.id))
+            }
         }
         let store = session.store, browser = session.browser, runtime = session.runtime, history = session.history
         let favicons = FaviconStore(directory: store.directory)

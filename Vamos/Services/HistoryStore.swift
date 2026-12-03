@@ -54,7 +54,7 @@ final class HistoryStore {
             isLoaded = true
             return
         }
-        database.startLoading(prunedBefore: now.addingTimeInterval(-Self.retention))
+        database.startLoading(now: now, retention: Self.retention)
     }
 
     /// 裏での読み込みの結果を受け取る（済んでいなければ待つ）。写しを使う前に必ず呼ぶ
@@ -390,10 +390,12 @@ private final class HistoryDatabase: @unchecked Sendable {
     /// 裏での読み込みの結果（キューの上でだけ触る）
     private var loaded: [UUID: [String: HistoryEntry]] = [:]
 
-    /// 古いものを消してから、すべてを読む。キューの上で行い、結果は `takeLoaded` で受け取る
-    func startLoading(prunedBefore date: Date) {
+    /// 古いもの（`retention` より前）を消してから、すべてを読む。キューの上で行い、結果は `takeLoaded` で受け取る。
+    /// 古さは今と一番新しい訪問の早いほうから測る（時計が先へ飛んだ起動が 1 回あっても、履歴を消し去らない）
+    func startLoading(now: Date, retention: TimeInterval) {
         queue.async { [self] in
-            pruneOnQueue(before: date)
+            let base = newestVisitOnQueue().map { min($0, now) } ?? now
+            pruneOnQueue(before: base.addingTimeInterval(-retention))
             var result: [UUID: [String: HistoryEntry]] = [:]
             for (profileID, entry) in loadAllOnQueue() {
                 result[profileID, default: [:]][entry.url.absoluteString] = entry
@@ -503,6 +505,16 @@ private final class HistoryDatabase: @unchecked Sendable {
             sqlite3_bind_text(statement, 2, key, -1, Self.transient)
             sqlite3_step(statement)
         }
+    }
+
+    /// 一番新しい訪問の日時（空なら nil）
+    private func newestVisitOnQueue() -> Date? {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, "SELECT MAX(last_ts) FROM urls", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW, sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
+        let value = sqlite3_column_double(statement, 0)
+        return value.isFinite ? Date(timeIntervalSince1970: value) : nil
     }
 
     private func pruneOnQueue(before date: Date) {

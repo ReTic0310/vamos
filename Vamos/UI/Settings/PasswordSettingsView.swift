@@ -34,9 +34,26 @@ struct PasswordSettingsView: View {
                     .fixedSize()
                 }
                 Spacer()
+                if let progress = model.passwordImportProgress {
+                    ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                        .frame(width: 80)
+                    Text("読み込んでいます… \(progress.done) / \(progress.total)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsStyle.fg2)
+                        .monospacedDigit()
+                }
                 Button("CSV を読み込む…") { model.importPasswordsCSV() }
                     .help("Apple のパスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を、このプロファイルへ読み込みます")
+                    .disabled(model.passwordImportProgress != nil)
+                Button("パスワードを書き出す (CSV)") { Task { await model.exportPasswordsCSV() } }
+                    .help("このプロファイルのパスワードを、Chrome と同じ形式の CSV に書き出します。書き出す前に Touch ID かパスワードで確認します")
+                    .disabled(model.selectedPasswords.isEmpty || model.passwordImportProgress != nil)
             }
+            Text("パスキーとパスワードは、この Mac の Secure Enclave で守っているため、ほかの Mac には移りません。Mac を移るときは、先にパスワードを書き出してください（パスキーは新しい Mac でサイトごとに作り直します）。")
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsStyle.fg2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(SettingsStyle.fg2)
                 TextField("", text: $filter, prompt: Text("サイトやユーザー名で探す"))

@@ -9,14 +9,28 @@ import os
 final class PasswordAuthenticator {
     static let grace: TimeInterval = 300
     private var cached: (context: LAContext, scope: String, at: Date)?
-    var now: () -> Date = Date.init
+    /// 猶予を測る時計。ふだんは単調な時計（眠っていたあいだも進み、壁時計を合わせ直しても戻らない）を Date の形にしたもの。
+    /// テストでは差し替える
+    var now: () -> Date = PasswordAuthenticator.monotonicNow
+
+    private nonisolated static let origin = ContinuousClock.now
+
+    /// 単調な時計の今（起動からの経過を Date の形にしたもの。壁時計の日時としては使わない）
+    nonisolated static func monotonicNow() -> Date {
+        let elapsed = ContinuousClock.now - origin
+        return Date(timeIntervalSinceReferenceDate: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
+    }
     /// 本人確認そのもの（テストでは差し替える。本物は Touch ID かパスワードの画面を出す）
     var evaluate: @MainActor (LAContext, String) async throws -> Bool = { context, reason in
         try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
     }
 
     func authenticate(reason: String, scope: String?) async -> LAContext? {
-        if let scope, let cached, cached.scope == scope, now().timeIntervalSince(cached.at) < Self.grace { return cached.context }
+        // 経過が負（時計が戻った）なら切れたものとみなす
+        if let scope, let cached, cached.scope == scope {
+            let elapsed = now().timeIntervalSince(cached.at)
+            if elapsed >= 0, elapsed < Self.grace { return cached.context }
+        }
         let context = LAContext()
         context.localizedCancelTitle = String(localized: "キャンセル")
         do {
