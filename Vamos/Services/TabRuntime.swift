@@ -23,6 +23,8 @@ final class TabRuntime: NSObject {
     let downloads = DownloadManager()
     /// パスキー（9.6）
     let passkeys: PasskeyService
+    /// パスワードの保存と自動入力（9.7）
+    let passwords: PasswordService
     let notifications: NotificationService
     /// 翻訳（F-21）
     let translator = PageTranslator()
@@ -71,14 +73,22 @@ final class TabRuntime: NSObject {
         }
     }
 
-    /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
-    init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live) {
+    /// - Parameters:
+    ///   - directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
+    ///   - passwordService: パスワードを置くキーチェーンのサービス名（テストでは別の名前にする）
+    init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService) {
         self.browser = browser
         self.dataStoreAccess = dataStores
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
+        self.passwords = PasswordService(store: PasswordStore(file: directory.appending(path: "passwords.json"), service: passwordService))
         self.notifications = NotificationService(browser: browser)
         super.init()
+        passwords.promptHost = { [weak self] id in self?.views[id] }
+        passwords.context = { [weak self] webView in
+            guard let self, let id = self.tabID(of: webView), let profileID = self.browser.state.profileID(ofTab: id) else { return nil }
+            return PasswordService.PageContext(tabID: id, profileID: profileID, displayed: self.isDisplayed(id))
+        }
         passkeys.promptHost = { [weak self] id in self?.views[id] }
         notifications.promptHost = { [weak self] id in self?.views[id] }
         notifications.webViewForTab = { [weak self] id in self?.views[id]?.webView }
@@ -104,7 +114,7 @@ final class TabRuntime: NSObject {
     func view(for id: UUID) -> TabView? {
         if let view = views[id] { return view }
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
-        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, notifications: notifications, linkHover: linkHover, translator: translator)
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, passwords: passwords, notifications: notifications, linkHover: linkHover, translator: translator)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
@@ -367,6 +377,7 @@ final class TabRuntime: NSObject {
             observations[id] = nil
             audioObservers[id] = nil
             translator.tabClosed(id)
+            passwords.webViewClosed(view.webView)
             lastCrash[id] = nil
             pendingWeight[id] = nil
             lastRecorded[id] = nil
@@ -548,6 +559,7 @@ extension TabRuntime: WKNavigationDelegate {
         tabView(of: webView)?.showLink(nil, immediately: true)
         browser.pageCommitted(id, url: url)
         translator.pageChanged(id)
+        passwords.pageChanged(webView)
         lastRecorded[id] = nil
         recordVisit(id, url, weight: pendingWeight.removeValue(forKey: id) ?? HistoryWeight.minor)
     }

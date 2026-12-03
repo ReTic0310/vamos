@@ -1,0 +1,318 @@
+import AppKit
+import LocalAuthentication
+import WebKit
+import os
+
+/// 本人確認（Touch ID かパスワード）。通ってから 5 分は聞き直さない（9.7）
+@MainActor
+final class PasswordAuthenticator {
+    static let grace: TimeInterval = 300
+    private var lastSuccess: Date?
+    var now: () -> Date = Date.init
+
+    func authenticate(reason: String) async -> Bool {
+        if let last = lastSuccess, now().timeIntervalSince(last) < Self.grace { return true }
+        let context = LAContext()
+        context.localizedCancelTitle = "キャンセル"
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { return false }
+            lastSuccess = now()
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+/// パスワードの保存と自動入力（F-08、9.7）。ページ側（PasswordScript）から `vamosPassword` で知らせを受ける。
+/// 守る規則：
+/// - 受け口は専用の隔離した世界にだけ置き、ほかの世界からの知らせは捨てる
+/// - 送り元のオリジンは WebKit の枠の情報から得る（ページが送った値は使わない）
+/// - 一番上の枠か、一番上のページと同じサイトの枠だけ。読み込んだだけでは入れず、利用者が候補を選び、本人確認を通したときだけ入れる
+/// - 入れる直前に、枠のオリジンと保存したオリジンをもう一度突き合わせる（ページが移っていたら入れない）
+/// - 保存を尋ねるのは https（と localhost）だけ
+@MainActor
+final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
+    let store: PasswordStore
+    let authenticator = PasswordAuthenticator()
+    /// 本人確認。テストでは差し替える
+    lazy var authenticate: (String) async -> Bool = { [authenticator] reason in await authenticator.authenticate(reason: reason) }
+    /// Web 表示がどのタブ・プロファイルのものか、表示中か
+    var context: ((WKWebView) -> PageContext?)?
+    /// 候補と確認を出すタブの表示
+    var promptHost: ((UUID) -> TabView?)?
+    /// 「パスワードを管理…」（設定を開く）
+    var onManage: (() -> Void)?
+    /// 保存を尋ねるかの判定（テスト用）
+    var onDecision: ((PasswordSaveDecision) -> Void)?
+    var now: () -> Date = Date.init
+
+    struct PageContext {
+        var tabID: UUID?
+        var profileID: UUID
+        var displayed: Bool
+    }
+
+    /// フォーカスの来たログインの欄
+    struct Field {
+        weak var webView: WKWebView?
+        var frame: WKFrameInfo
+        var id: Int
+        var hasPassword: Bool
+        var origin: PasswordOrigin
+        var profileID: UUID
+        var tabID: UUID?
+        /// 一番上の枠のビューポートでの位置（CSS の px）
+        var rect: CGRect
+    }
+
+    /// 出している候補
+    struct Menu {
+        var field: Field
+        var entries: [PasswordEntry]
+        var selected: Int?
+    }
+
+    private(set) var menu: Menu?
+    /// 最後にフォーカスの来た欄（候補がなくても。テストで使う）
+    private(set) var lastField: Field?
+    private weak var menuView: PasswordMenuView?
+    /// ID だけを先に送る画面で送った ID（次の画面のパスワードと組にする）。Web 表示ごと
+    private var recentUsername: [ObjectIdentifier: (site: String, username: String, at: Date)] = [:]
+    private let logger = Logger(subsystem: "Vamos", category: "Passwords")
+
+    init(store: PasswordStore) {
+        self.store = store
+    }
+
+    // MARK: - ページからの知らせ
+
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                                           replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        MainActor.assumeIsolated {
+            // 専用の世界からの知らせだけ
+            guard message.world.name == PasswordScript.world.name, let webView = message.webView,
+                  let body = message.body as? [String: Any], let type = body["type"] as? String else {
+                replyHandler(nil, nil)
+                return
+            }
+            let frame = message.frameInfo
+            Task { @MainActor in
+                let reply = await self.handle(type, body: body, frame: frame, webView: webView)
+                replyHandler(reply, nil)
+            }
+        }
+    }
+
+    private func handle(_ type: String, body: [String: Any], frame: WKFrameInfo, webView: WKWebView) async -> Any? {
+        switch type {
+        case "focus":
+            return await focus(body, frame: frame, webView: webView)
+        case "blur":
+            if menu?.field.webView === webView { hideMenu(notifyPage: false) }
+            return nil
+        case "key":
+            return key(body["key"] as? String ?? "", webView: webView)
+        case "submit":
+            await submitted(username: Self.text(body["username"]), password: Self.text(body["password"]), frame: frame, webView: webView)
+            return nil
+        case "username":
+            let username = Self.text(body["username"])
+            if let origin = Self.origin(of: frame), !username.isEmpty {
+                recentUsername[ObjectIdentifier(webView)] = (origin.site(), username, now())
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private static func text(_ value: Any?) -> String {
+        String((value as? String ?? "").prefix(4096))
+    }
+
+    static func origin(of frame: WKFrameInfo) -> PasswordOrigin? {
+        let origin = frame.securityOrigin
+        return PasswordOrigin(scheme: origin.protocol, host: origin.host, port: origin.port)
+    }
+
+    // MARK: - 候補
+
+    /// 欄に入れてよい候補。別サイトの枠、オリジンの分からない枠では空
+    func suggestions(for field: Field) -> [PasswordEntry] {
+        guard let webView = field.webView,
+              PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: webView.url.flatMap(PasswordOrigin.init(url:)))
+        else { return [] }
+        return PasswordMatching.candidates(store.entries(profileID: field.profileID), for: field.origin)
+    }
+
+    private func focus(_ body: [String: Any], frame: WKFrameInfo, webView: WKWebView) async -> Bool {
+        guard let id = (body["field"] as? NSNumber)?.intValue, let origin = Self.origin(of: frame),
+              let context = context?(webView) else { return false }
+        let rectBody = body["rect"] as? [String: Any] ?? [:]
+        func number(_ key: String) -> CGFloat { CGFloat((rectBody[key] as? NSNumber)?.doubleValue ?? 0) }
+        var rect = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+        let field = Field(webView: webView, frame: frame, id: id, hasPassword: body["hasPassword"] as? Bool ?? true, origin: origin,
+                          profileID: context.profileID, tabID: context.tabID, rect: rect)
+        lastField = field
+        let entries = suggestions(for: field)
+        guard context.displayed, !entries.isEmpty else {
+            if menu?.field.webView === webView { hideMenu(notifyPage: false) }
+            return false
+        }
+        // 別オリジンの枠の中の欄は、一番上の枠で iframe の位置を探して足す
+        if !frame.isMainFrame, body["offsetKnown"] as? Bool != true,
+           let offset = try? await webView.callAsyncJavaScript(PasswordScript.frameRect, arguments: ["origin": origin.description],
+                                                               in: nil, contentWorld: PasswordScript.world) as? [String: Any] {
+            rect.origin.x += CGFloat((offset["x"] as? NSNumber)?.doubleValue ?? 0)
+            rect.origin.y += CGFloat((offset["y"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        var placed = field
+        placed.rect = rect
+        let keep = menu.flatMap { $0.field.webView === webView && $0.field.id == id && $0.entries == entries ? $0.selected : nil }
+        menu = Menu(field: placed, entries: entries, selected: keep)
+        render()
+        return true
+    }
+
+    /// 矢印で選び、Enter で入れ、Esc で閉じる。ページはフォーカスを持ったまま
+    private func key(_ key: String, webView: WKWebView) -> [String: Any] {
+        guard var current = menu, current.field.webView === webView else { return ["open": false] }
+        let count = current.entries.count
+        switch key {
+        case "ArrowDown":
+            current.selected = current.selected.map { ($0 + 1) % count } ?? 0
+        case "ArrowUp":
+            current.selected = current.selected.map { ($0 + count - 1) % count } ?? count - 1
+        case "Enter":
+            if let index = current.selected { choose(index) }
+            return ["open": false]
+        default:
+            hideMenu(notifyPage: false)
+            return ["open": false]
+        }
+        menu = current
+        menuView?.selected = current.selected
+        return ["open": true, "selected": current.selected != nil]
+    }
+
+    /// 候補を選んだ
+    func choose(_ index: Int) {
+        guard let current = menu, current.entries.indices.contains(index) else { return }
+        let entry = current.entries[index]
+        hideMenu(notifyPage: true)
+        Task { await fill(entry, into: current.field) }
+    }
+
+    /// 選んだ候補を、その枠の欄に入れる。本人確認を通したときだけ
+    @discardableResult
+    func fill(_ entry: PasswordEntry, into field: Field) async -> Bool {
+        guard let webView = field.webView, field.profileID == entry.profileID, let saved = PasswordOrigin(entry.origin),
+              PasswordMatching.rank(entry: saved, target: field.origin) != nil,
+              PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: webView.url.flatMap(PasswordOrigin.init(url:)))
+        else {
+            logger.notice("入れる先のオリジンが合わないので入れない")
+            return false
+        }
+        guard await authenticate("\(field.origin.host) のパスワードを入力"), let password = store.password(of: entry.id) else { return false }
+        // 本人確認の間にページが移っていないか、もう一度（枠の中では、スクリプトがその時点のオリジンと比べる）
+        guard webView.url.flatMap(PasswordOrigin.init(url:)).map({ PasswordMatching.frameAllowed(frame: field.origin, isMainFrame: field.frame.isMainFrame, main: $0) }) == true
+        else { return false }
+        let arguments: [String: Any] = [
+            "field": field.id,
+            "origin": field.origin.description,
+            "username": entry.username,
+            "password": field.hasPassword ? password : "",
+        ]
+        let done = (try? await webView.callAsyncJavaScript(PasswordScript.fill, arguments: arguments, in: field.frame, contentWorld: PasswordScript.world)) as? Bool == true
+        if done { store.markUsed(entry.id, at: now()) }
+        return done
+    }
+
+    // MARK: - 候補の画面
+
+    private func render() {
+        guard let current = menu, let tabID = current.field.tabID, let host = promptHost?(tabID), let webView = current.field.webView,
+              webView === host.webView else { return }
+        let view = menuView ?? PasswordMenuView()
+        view.rows = current.entries.prefix(PasswordMenuView.maxRows).map { .init(title: $0.username.isEmpty ? "（ユーザー名なし）" : $0.username, detail: $0.host) }
+        view.selected = current.selected
+        view.onChoose = { [weak self] in self?.choose($0) }
+        view.onManage = { [weak self] in
+            self?.hideMenu(notifyPage: true)
+            self?.onManage?()
+        }
+        view.onDismiss = { [weak self] in self?.hideMenu(notifyPage: true) }
+        menuView = view
+        host.showPasswordMenu(view, fieldRect: current.field.rect)
+    }
+
+    /// 候補を閉じる。`notifyPage` ならページ側にも知らせる（キーの横取りをやめる）
+    func hideMenu(notifyPage: Bool) {
+        let closing = menu
+        menu = nil
+        if let view = menuView {
+            view.onDismiss = nil
+            view.removeFromSuperview()
+        }
+        menuView = nil
+        guard notifyPage, let field = closing?.field, let webView = field.webView else { return }
+        webView.callAsyncJavaScript(PasswordScript.menuClosed, arguments: [:], in: field.frame, in: PasswordScript.world, completionHandler: nil)
+    }
+
+    /// 一番上の枠でページが変わった・タブを閉じた
+    func pageChanged(_ webView: WKWebView) {
+        if menu?.field.webView === webView || menu?.field.webView == nil { hideMenu(notifyPage: false) }
+    }
+
+    /// タブの Web 表示を破棄した
+    func webViewClosed(_ webView: WKWebView) {
+        pageChanged(webView)
+        recentUsername[ObjectIdentifier(webView)] = nil
+    }
+
+    // MARK: - 保存
+
+    private func submitted(username: String, password: String, frame: WKFrameInfo, webView: WKWebView) async {
+        guard let origin = Self.origin(of: frame), let context = context?(webView), !password.isEmpty else { return }
+        var username = username
+        if username.isEmpty, let recent = recentUsername[ObjectIdentifier(webView)], recent.site == origin.site(),
+           now().timeIntervalSince(recent.at) < 600 {
+            username = recent.username
+        }
+        let profileID = context.profileID
+        let decision = PasswordSaveDecision.decide(
+            frame: origin, isMainFrame: frame.isMainFrame, main: webView.url.flatMap(PasswordOrigin.init(url:)),
+            username: username, password: password,
+            existing: store.entries(profileID: profileID, origin: origin),
+            neverSave: store.isNeverSave(profileID: profileID, origin: origin),
+            storedPassword: { [store] in store.password(of: $0.id) })
+        onDecision?(decision)
+        guard decision != .none, let tabID = context.tabID, let view = promptHost?(tabID) else { return }
+        let account = username.isEmpty ? "（ユーザー名なし）" : username
+        switch decision {
+        case .none:
+            return
+        case .save:
+            let answer = await view.ask(.init(
+                origin: origin.description,
+                message: "\(origin.host) のパスワードを保存しますか？\nユーザー名：\(account)\nパスワードはこの Mac のキーチェーンに保存します。",
+                buttons: ["このサイトでは保存しない", "今回はしない", "保存する"],
+                cancelIndex: 1
+            ))
+            switch answer.button {
+            case 0: store.addNeverSave(profileID: profileID, origin: origin)
+            case 2: store.save(profileID: profileID, origin: origin, username: username, password: password, now: now())
+            default: break
+            }
+        case .update(let id):
+            let answer = await view.ask(.init(
+                origin: origin.description,
+                message: "パスワードを更新しますか？\n\(origin.host)・ユーザー名：\(account)",
+                buttons: ["今回はしない", "更新する"],
+                cancelIndex: 0
+            ))
+            if answer.button == 1 { store.update(id, password: password) }
+        }
+    }
+}

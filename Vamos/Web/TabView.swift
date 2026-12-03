@@ -48,7 +48,40 @@ final class TabView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         lastUsed = Date()
-        if window == nil { linkStatus.hideNow() }
+        if window == nil {
+            linkStatus.hideNow()
+            passwordMenu?.dismiss()
+        }
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        // 欄の位置がずれるので、パスワードの候補は閉じる
+        if oldSize != bounds.size { passwordMenu?.dismiss() }
+    }
+
+    // MARK: - パスワードの候補（9.7）
+
+    private weak var passwordMenu: PasswordMenuView?
+
+    /// 欄（一番上の枠のビューポートでの位置。CSS の px）の下に出す。下に入らなければ上に出す
+    func showPasswordMenu(_ menu: PasswordMenuView, fieldRect: CGRect) {
+        if passwordMenu !== menu { passwordMenu?.dismiss() }
+        let scale = webView.pageZoom * webView.magnification
+        var field = CGRect(x: fieldRect.minX * scale, y: fieldRect.minY * scale, width: fieldRect.width * scale, height: fieldRect.height * scale)
+        if !webView.isFlipped { field.origin.y = webView.bounds.height - field.maxY }
+        field = convert(field, from: webView)
+        let width = min(max(field.width, 260), 380, bounds.width - 16)
+        let height = menu.preferredHeight
+        let x = min(max(field.minX, 8), bounds.width - width - 8)
+        let below = isFlipped ? field.maxY + 4 : field.minY - 4 - height
+        let above = isFlipped ? field.minY - 4 - height : field.maxY + 4
+        let fitsBelow = isFlipped ? below + height <= bounds.height - 8 : below >= 8
+        menu.translatesAutoresizingMaskIntoConstraints = true
+        menu.frame = NSRect(x: x, y: fitsBelow ? below : above, width: width, height: height)
+        if menu.superview !== self { addSubview(menu, positioned: .above, relativeTo: webView) }
+        menu.needsDisplay = true
+        passwordMenu = menu
     }
 
     // MARK: - リンクの行き先
@@ -109,6 +142,7 @@ final class TabView: NSView {
         queue.removeAll()
         waiting.forEach { $0.1.resume(returning: PromptView.Answer(button: nil, values: [])) }
         current?.dismiss()
+        passwordMenu?.dismiss()
     }
 
     // MARK: - 読み込みの失敗

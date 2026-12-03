@@ -13,12 +13,12 @@ final class AppSession {
     /// 状態が変わった（UI を描き直す）
     var onChanged: (() -> Void)?
 
-    init(directory: URL, dataStores: TabRuntime.DataStoreAccess = .live) {
+    init(directory: URL, dataStores: TabRuntime.DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService) {
         // 状態ファイルからウィンドウとサイドバーを描いてから、選択中のタブの WebView を作る（11.1）
         let store = StateStore(directory: directory)
         let loaded = store.load()
         let browser = Browser(state: loaded.state)
-        let runtime = TabRuntime(browser: browser, directory: store.directory, dataStores: dataStores)
+        let runtime = TabRuntime(browser: browser, directory: store.directory, dataStores: dataStores, passwordService: passwordService)
         let history = HistoryStore(file: store.directory.appending(path: "history.sqlite"))
         self.store = store
         self.browser = browser
@@ -53,6 +53,7 @@ final class AppSession {
         case .profileRemoved(let id):
             history.clear(profileID: id)
             runtime.passkeys.store.deleteAll(profileID: id)
+            runtime.passwords.store.deleteAll(profileID: id)
         case .blockerExceptionsChanged: runtime.refreshBlocker()
         }
     }
