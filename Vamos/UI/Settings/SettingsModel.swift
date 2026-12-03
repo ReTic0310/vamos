@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import UniformTypeIdentifiers
 
 /// 設定ウィンドウが読む状態の写しと、操作の受け口（10.4）。
 /// 状態を変えるのは `Browser` だけなので、ここは写しを持って `Browser` に頼むだけにする
@@ -12,6 +13,11 @@ final class SettingsModel {
     var selectedProfileID: UUID?
     /// 保存したパスキー（全プロファイル分。表示はプロファイルで絞る）
     var passkeys: [PasskeyRecord] = []
+    /// 保存したパスワードと「保存しない」サイト（全プロファイル分。9.7）
+    var passwords: [PasswordEntry] = []
+    var neverSave: [PasswordNeverSave] = []
+    /// 開いているタブ
+    var tab: SettingsRootView.Tab = .general
 
     @ObservationIgnored private let browser: Browser
     @ObservationIgnored private let runtime: TabRuntime
@@ -29,6 +35,16 @@ final class SettingsModel {
         runtime.passkeys.store.onChange = { [weak self] in
             guard let self else { return }
             self.passkeys = self.runtime.passkeys.store.records
+        }
+        let passwordStore = runtime.passwords.store
+        passwords = passwordStore.entries
+        neverSave = passwordStore.neverSave
+        let previous = passwordStore.onChange
+        passwordStore.onChange = { [weak self, weak passwordStore] in
+            previous?()
+            guard let self, let passwordStore else { return }
+            self.passwords = passwordStore.entries
+            self.neverSave = passwordStore.neverSave
         }
     }
 
@@ -205,6 +221,78 @@ final class SettingsModel {
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         runtime.passkeys.store.delete(record.id)
+    }
+
+    // MARK: パスワード（9.7）
+
+    /// 選んだプロファイルのパスワード（サイト順、同じサイトはユーザー名順）
+    var selectedPasswords: [PasswordEntry] {
+        guard let id = selectedProfileID else { return [] }
+        return passwords.filter { $0.profileID == id }.sorted { ($0.host, $0.username) < ($1.host, $1.username) }
+    }
+
+    var selectedNeverSave: [PasswordNeverSave] {
+        guard let id = selectedProfileID else { return [] }
+        return neverSave.filter { $0.profileID == id }.sorted { $0.origin < $1.origin }
+    }
+
+    /// 本人確認を通したときだけ読む（5 分は聞き直さない）
+    func revealPassword(_ entry: PasswordEntry) async -> String? {
+        guard await runtime.passwords.authenticate("\(entry.host) のパスワードを表示") else { return nil }
+        return runtime.passwords.store.password(of: entry.id)
+    }
+
+    /// 本人確認を通したら、クリップボードへ写す（クリップボードの履歴アプリには残さない印を付ける）
+    func copyPassword(_ entry: PasswordEntry) async {
+        guard await runtime.passwords.authenticate("\(entry.host) のパスワードをコピー"),
+              let password = runtime.passwords.store.password(of: entry.id) else { return }
+        let pasteboard = NSPasteboard.general
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        pasteboard.declareTypes([.string, concealed], owner: nil)
+        pasteboard.setString(password, forType: .string)
+        pasteboard.setString("", forType: concealed)
+    }
+
+    func deletePassword(_ entry: PasswordEntry) {
+        let alert = NSAlert()
+        alert.messageText = "\(entry.host) のパスワードを削除しますか？"
+        alert.informativeText = (entry.username.isEmpty ? "" : "ユーザー名：\(entry.username)\n") + "キーチェーンからも消えます。元には戻せません。"
+        alert.addButton(withTitle: "削除")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runtime.passwords.store.delete(entry.id)
+    }
+
+    func removeNeverSave(_ item: PasswordNeverSave) {
+        runtime.passwords.store.removeNeverSave(item)
+    }
+
+    /// Apple のパスワードアプリの「ファイルに書き出す」で作った CSV を、選んだプロファイルへ読み込む
+    func importPasswordsCSV() {
+        guard let id = selectedProfileID, let profile = state.profile(id) else { return }
+        let panel = NSOpenPanel()
+        panel.message = "パスワードアプリで書き出した CSV を選んでください"
+        panel.prompt = "読み込む"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let alert = NSAlert()
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let parsed = try PasswordCSV.parse(text)
+            let result = runtime.passwords.store.importCSV(parsed, into: id)
+            alert.messageText = "「\(profile.name)」に \(result.added) 件を読み込みました"
+            alert.informativeText = "すでにあったもの・重なったもの \(result.duplicates) 件、URL かパスワードのない行 \(result.skipped) 件は飛ばしました。\n読み込んだ CSV にはパスワードがそのまま書かれています。不要になったら削除してください。"
+        } catch {
+            alert.alertStyle = .warning
+            alert.messageText = "読み込めませんでした"
+            alert.informativeText = (error as? PasswordCSV.Failure) == .missingColumns
+                ? "URL と Password の列が見つかりません。パスワードアプリの「ファイル」→「パスワードを書き出す」で作った CSV を選んでください。"
+                : "ファイルを UTF-8 の CSV として読めません。"
+        }
+        alert.runModal()
     }
 
     // MARK: ショートカット

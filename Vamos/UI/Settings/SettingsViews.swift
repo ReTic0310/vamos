@@ -116,13 +116,14 @@ struct SmallToggle: View {
 
 struct SettingsRootView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general, profiles, shortcuts, advanced
+        case general, profiles, passwords, shortcuts, advanced
         var id: Self { self }
 
         var title: String {
             switch self {
             case .general: "一般"
             case .profiles: "プロファイル"
+            case .passwords: "パスワード"
             case .shortcuts: "ショートカット"
             case .advanced: "詳細"
             }
@@ -132,6 +133,7 @@ struct SettingsRootView: View {
             switch self {
             case .general: "gearshape"
             case .profiles: "person.crop.circle"
+            case .passwords: "key"
             case .shortcuts: "command"
             case .advanced: "slider.horizontal.3"
             }
@@ -139,13 +141,12 @@ struct SettingsRootView: View {
     }
 
     @Bindable var model: SettingsModel
-    @State private var tab: Tab = .general
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(Tab.allCases) { item in
-                    TabButton(tab: item, isOn: tab == item) { tab = item }
+                    TabButton(tab: item, isOn: model.tab == item) { model.tab = item }
                 }
             }
             .padding(.horizontal, 12)
@@ -155,9 +156,10 @@ struct SettingsRootView: View {
             Rectangle().fill(SettingsStyle.panelLine).frame(height: 1)
             ScrollView {
                 Group {
-                    switch tab {
+                    switch model.tab {
                     case .general: GeneralSettingsView(model: model)
                     case .profiles: ProfileSettingsView(model: model)
+                    case .passwords: PasswordSettingsView(model: model)
                     case .shortcuts: ShortcutSettingsView(shortcuts: SettingsModel.shortcuts())
                     case .advanced: AdvancedSettingsView(model: model)
                     }
@@ -371,7 +373,7 @@ struct ProfileSettingsView: View {
 }
 
 /// 箱の下の小さな四角いボタン（＋ − など）
-private struct MiniButton: View {
+struct MiniButton: View {
     let symbol: String
     let help: String
     let action: () -> Void

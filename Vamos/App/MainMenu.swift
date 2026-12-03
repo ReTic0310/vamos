@@ -86,7 +86,8 @@ enum MainMenu {
         menu.addItem(standard("すべてを選択", #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())
         menu.addItem(item("URL をコピー", "copyURL:", "c", [.command, .shift]))              // F-01
-        menu.addItem(item("パスワードを自動入力", "autofillPassword:", "p", [.command, .shift])) // F-08
+        menu.addItem(item("パスワードを自動入力", "autofillPassword:", "p", [.command, .shift])) // F-08（Apple パスワードのパネル）
+        menu.addItem(item("パスワードを管理…", "showPasswords:"))                              // F-08（Vamos の保管庫）
         menu.addItem(.separator())
         let find = NSMenu(title: "検索")
         find.addItem(item("ページ内を検索…", "findInPage:", "f"))                           // F-17

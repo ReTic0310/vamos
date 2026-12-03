@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowController?.showWindow(nil)
             browser?.selectTab(id)
         }
+        // パスワードの候補の「パスワードを管理…」（9.7）
+        runtime.passwords.onManage = { [weak self] in self?.showPasswords(nil) }
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
         session.onChanged = { [weak self, weak windowController] in
             windowController?.render()
@@ -110,6 +112,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
+    }
+
+    /// 「パスワードを管理…」（9.7）。設定のパスワードのタブを、今のタブのプロファイルで開く
+    @objc func showPasswords(_ sender: Any?) {
+        showSettings(sender)
+        guard let model = settings?.model else { return }
+        if let id = browser?.selectedTabID, let profileID = browser?.state.profileID(ofTab: id) { model.selectedProfileID = profileID }
+        model.tab = .passwords
     }
 
     /// 「Arc から取り込む…」（F-06、9.12）。ファイルを選ばせ、件数を見せて確かめてから追加する。
