@@ -53,8 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowController?.render()
             self?.settings?.model.refresh()
         }
-        // 広告ブロック（F-18）：版が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない
-        Task { await runtime.blocker.load() }
+        // 広告ブロック（F-18）：一式が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない。
+        // リストの取り直しは起動の少しあとに裏で始め、1 日に 1 回まで（9.10）
+        Task {
+            await runtime.blocker.load()
+            if !StateStore.isUITest { runtime.blocker.startAutoUpdate() }
+        }
         // タブの自動アンロード（F-11）：メモリ逼迫と、読み込み済みが 12 を超えたとき
         runtime.startAutoUnload()
 

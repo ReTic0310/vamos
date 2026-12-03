@@ -550,6 +550,23 @@ struct AdvancedSettingsView: View {
             if !model.state.blockerExceptions.isEmpty {
                 Lead(text: model.blockerFooter)
             }
+            BoxHead(text: "フィルタリスト")
+            Panel {
+                SettingRow(title: "最終更新：\(model.blockerStatus.updated)",
+                           note: model.blockerStatus.error ?? "1 日に 1 回、裏で取り直します",
+                           tile: ("arrow.triangle.2.circlepath", Color(red: 0.204, green: 0.78, blue: 0.349))) {
+                    if model.blockerStatus.updating {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("今すぐ更新") { model.updateBlockerNow() }
+                    }
+                }
+                ForEach(model.blockerStatus.lists) { list in
+                    SettingRow(title: list.name) {
+                        Text(list.version).font(.system(size: 12)).foregroundStyle(SettingsStyle.fg2)
+                    }
+                }
+            }
             Panel {
                 SettingRow(title: "データの保存場所",
                            note: model.dataDirectory.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~"),
