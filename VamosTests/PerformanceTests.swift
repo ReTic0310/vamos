@@ -77,6 +77,21 @@ struct PerformanceTests {
         }
     }
 
+    /// 保存の予約が来たとき、メインで待つ時間（エンコードは書き込みのキューで行う）
+    @Test func 状態の保存でメインを止めない_1万のタブ() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfSave-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = StateStore(directory: dir)
+        let state = Self.bigState(tabs: 10_000)
+        let main = Self.measure("state save main-thread cost 10k tabs") {
+            store.scheduleSave(state)
+            store.flush(sync: false)
+        }
+        store.waitForWrites()
+        #expect(try StateMigration.decode(Data(contentsOf: store.stateURL)) { _ in } == state)
+        #expect(main < 20)
+    }
+
     @Test func コマンドバーの候補_10万件の履歴() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let history = Self.history(100_000, now: now)

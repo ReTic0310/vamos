@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// state.json の読み書き（13 章）。
-/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードはメイン、書き込みは専用の直列キュー
+/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードと書き込みは専用の直列キュー
 /// - 一時ファイルに書いてから置き換える
 /// - 控えは 2 つ：`state.prev.json`（起動時に正常に読めた直後の写し）と `state.daily.json`（その日の最初の書き込みの前の写し）
 /// - どれも読めなければ空の状態で起動し、読めなかったファイルは改名して残す。既存のファイルを上書きしない（N-14）
@@ -120,26 +120,27 @@ final class StateStore {
         flush(sync: true)
     }
 
-    private func flush(sync: Bool) {
+    /// エンコードも書き込みのキューで行う（タブが多いと数十 ms かかるので、メインを止めない）
+    func flush(sync: Bool) {
         guard let state = latest else { return }
         latest = nil
-        let data: Data
-        do {
-            data = try StateCoding.encoder().encode(state)
-        } catch {
-            logger.error("エンコードに失敗：\(String(describing: error), privacy: .public)")
-            return
-        }
-        let job = writeJob(data)
+        let job = writeJob(state)
         if sync { queue.sync(execute: job) } else { queue.async(execute: job) }
     }
 
-    private func writeJob(_ data: Data) -> @Sendable () -> Void {
+    private func writeJob(_ state: BrowserState) -> @Sendable () -> Void {
         let stateURL = stateURL, dailyURL = dailyURL, directory = directory
         let date = now()
         let today = calendar.startOfDay(for: date)
         let logger = logger
         return {
+            let data: Data
+            do {
+                data = try StateCoding.encoder().encode(state)
+            } catch {
+                logger.error("エンコードに失敗：\(String(describing: error), privacy: .public)")
+                return
+            }
             let fm = FileManager.default
             try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
             // その日の最初の書き込みの前に、それまでの state.json を state.daily.json に写す
@@ -203,13 +204,18 @@ enum StateMigration {
 
     /// - Parameter willMigrate: 移行が要るときに、元の版を渡して呼ぶ
     static func decode(_ data: Data, current: Int = BrowserState.currentFormatVersion, steps: [Int: Step] = steps, willMigrate: (Int) -> Void) throws -> BrowserState {
-        let object = try JSONSerialization.jsonObject(with: data)
-        guard var json = object as? [String: Any], let version = json["formatVersion"] as? Int else {
+        // 版だけを先に読む。辞書の木（JSONSerialization）を作るより軽く、移行の要らないふだんの起動ではそれを作らない
+        struct Peek: Decodable { var formatVersion: Int }
+        let version: Int
+        do {
+            version = try JSONDecoder().decode(Peek.self, from: data).formatVersion
+        } catch DecodingError.keyNotFound, DecodingError.typeMismatch, DecodingError.valueNotFound {
             throw Failure.noVersion
         }
         // 新しい版のアプリが書いたものは読まない（上書きもしない）
         if version > current { throw Failure.newerThanApp(version) }
         if version < current {
+            guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.noVersion }
             willMigrate(version)
             for v in version..<current {
                 guard let step = steps[v] else { throw Failure.noVersion }
