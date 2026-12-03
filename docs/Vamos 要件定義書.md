@@ -271,6 +271,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 - `score` は訪問の重みを 30 日の半減期で減衰させた和（9.3）。
 - 保持は最終訪問から 1 年。起動時に古い行を消す。
 - `PRAGMA user_version` で版を管理する。WAL、直列のキュー 1 本で読み書きする。
+- `PRAGMA secure_delete=ON` で消した行を 0 で上書きし、消したあとは `PRAGMA wal_checkpoint(TRUNCATE)` で -wal を空にする（消した URL がファイルの空きや -wal に残らないように）。
 
 ### 7.4 キーチェーン
 
@@ -363,7 +364,8 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 | --- | --- |
 | 新しいタブの位置 | コマンドバーから開いたタブは「タブ」の先頭。ページが開いたタブは、開いた元がタブならその直下、お気に入りかピン留めなら「タブ」の先頭 |
 | リンクの ⌘ クリック、中ボタンのクリック | 新しいタブを裏で開く（表示は切り替えない）。⌘⇧ クリックは新しいタブを開いて切り替える |
-| ページが開く窓 | `createWebViewWith` で渡された設定のまま `WKWebView` を作り、新しいタブにして表示する（開いた元との関係を保つため）。`window.close()` はそのタブを閉じ、開いた元のタブへ戻る |
+| ページが開く窓 | `createWebViewWith` で渡された設定のまま `WKWebView` を作り、新しいタブにして表示する（開いた元との関係を保つため）。最初の移動が確定するまで、タブの URL は `about:blank` にし、要求先を URL バーに出さない（確定しない間の中身は開いた元が書けるため）。確定したらその URL にする。確定せずに失敗・中止したら `about:blank` に戻す。`window.close()` はそのタブを閉じ、開いた元のタブへ戻る |
+| URL のスキーム | アプリが `WKWebView.load` に渡す URL は `URLSchemePolicy` で確かめる（API から渡した `javascript:` は移動の判定を通らず、表示中のページのオリジンで動くため）。取り込み（9.12）と、登録した URL（お気に入り・ピン留め）は `http`・`https`・`about:blank`・`about:srcdoc` だけ。コマンドバーと `TabRuntime.load`（すべての読み込みが通る）は、ほかのアプリへ渡すスキーム（`mailto` など。N-07 で確かめる）も通す。`javascript`・`vbscript`・`data`・`file`・`blob`、ほかの `about:` などは読み込まない（取り込みでは飛ばし、コマンドバーでは検索にし、状態から戻したタブでは `about:blank` を開く） |
 | 選んでいるタブがないとき | Space の色の面だけを出す（空の表示）。⌘T でコマンドバーを開く |
 | 拡大縮小 | サイトごとに覚える（下の「サイトごとの拡大率」） |
 | 印刷 | `printOperation(with:)` |
@@ -477,7 +479,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 
 **日本語入力**：変換中（未確定の文字があるあいだ）の Enter・Tab・Esc・↑↓ は入力メソッドに渡し、コマンドバーの操作には使わない。変換中は候補の更新とインライン補完を行わない。
 
-**入力の解釈**：空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL とする。それ以外は検索とする。
+**入力の解釈**：空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL とする。それ以外は検索とする。`javascript:` など読み込まないスキーム（9.0「URL のスキーム」）は検索とする。
 
 **検索エンジン**：Google（初期値）、DuckDuckGo、Bing、Perplexity、Kagi、Claude から設定で選ぶ。検索の URL は付録 A。
 
@@ -685,7 +687,7 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 - フィルタリストは EasyList、EasyPrivacy、AdGuard 日本語フィルタ（uBlock Origin 向けの版。GPLv3）、uBlock filters（本体・Privacy・Unbreak・Quick fixes。GPLv3）を使う（`FilterSource.all`）。日本語のサイトの広告網（i-mobile、MicroAd、fluct など）は EasyList だけでは漏れるため AdGuard 日本語フィルタを足した（2026-12-03「日本語の広告も含めて全部消す」）。広告ブロックの検出への対策と YouTube のスクリプトの多くは uBlock のリストにある。
 - 仕組みは 3 層で、すべてサイト単位で切れる。
   1. **規則**（WKContentRuleList）：通信を止め、要素を隠す。全リストをまとめて変換し（`FilterConverter`）、例外（`@@`・`#@#`・`$badfilter`）がリストをまたいで効くようにする。`ignore-previous-rules` は同じリストの中の前の規則にしか効かないため、隠す規則のリスト（汎用 → `$generichide` の例外 → サイト → `$elemhide` の例外）と止める規則のリスト（止める → 通信の例外）に分け、`$document` の例外はどのリストの最後にも付ける。`#@#セレクタ` は、汎用の規則にはそのサイトを除く指定（unless-domain）を足し、サイトの規則からはそのサイトを除く。1 リストは 15 万規則まで（WebKit の上限【文献】）。超えれば分ける。
-  2. **スクリプトの差し込み**（`##+js(…)`）：uBlock Origin と同じ名前と引数で、set-constant、abort-on-property-read・write、abort-current-script、abort-on-stack-trace、json-prune、json-prune-fetch-response・xhr-response、trusted-replace-fetch-response・xhr-response、prevent-fetch・xhr、no-setTimeout-if・no-setInterval-if、adjust-setTimeout・setInterval、prevent-addEventListener、remove-attr・remove-class、noeval・noeval-if、set-cookie、set-local-storage-item・set-session-storage-item、remove-cookie、no-window-open-if、remove-node-text・replace-node-text、nofab・nobab を実装する（`ScriptletLibrary`）。別名（aopr・acs・nostif など）も読む。`trusted-` で始まるものは uBlock のリストのものだけ使う。`set-constant` の任意の値（`json:`）は `trusted-set-constant` だけで受け、ふつうのリスト（EasyList など、毎日取り直す）の `set-constant` は決まった値（true・false・noopFunc・小さな数など）に限る（uBlock Origin と同じ。リストの 1 行で、任意のサイトの設定を任意の値に書き換えさせない）。ドメインの指定（サブドメイン、`~` で除く、`example.*`）と例外（`#@#+js(…)`、すべてを切る `#@#+js()`）を扱う。`!#if` の前処理は、WebKit で動く uBlock Origin（`env_safari`、HTML の書き換えなし）として評価する。未対応のもの（trusted-edit-inbound-object・href-sanitizer など）は捨てる。
+  2. **スクリプトの差し込み**（`##+js(…)`）：uBlock Origin と同じ名前と引数で、set-constant、abort-on-property-read・write、abort-current-script、abort-on-stack-trace、json-prune、json-prune-fetch-response・xhr-response、trusted-replace-fetch-response・xhr-response、prevent-fetch・xhr、no-setTimeout-if・no-setInterval-if、adjust-setTimeout・setInterval、prevent-addEventListener、remove-attr・remove-class、noeval・noeval-if、set-cookie、set-local-storage-item・set-session-storage-item、remove-cookie、no-window-open-if、remove-node-text・replace-node-text、nofab・nobab を実装する（`ScriptletLibrary`）。別名（aopr・acs・nostif など）も読む。`trusted-` で始まるものは uBlock のリストのものだけ使う。自動更新で取り直した本文（署名がない）の `trusted-` は、ドメインを指定していて、そのドメインがすべて同梱の版の `trusted-` の規則が当たるドメイン（またはそのサブドメイン）のものだけ使い、ドメインのないものは捨てる（リストの配信元が乗っ取られても、銀行など新しいサイトで任意のスクリプトを動かせないように。YouTube など同梱の版にあるサイトでは当て続ける）。同梱の版はそのまま使う。`set-cookie` の path は `/` か `none` だけ、値に `;` を含むものは使わない（属性を足させない）。`set-constant` の任意の値（`json:`）は `trusted-set-constant` だけで受け、ふつうのリスト（EasyList など、毎日取り直す）の `set-constant` は決まった値（true・false・noopFunc・小さな数など）に限る（uBlock Origin と同じ。リストの 1 行で、任意のサイトの設定を任意の値に書き換えさせない）。ドメインの指定（サブドメイン、`~` で除く、`example.*`）と例外（`#@#+js(…)`、すべてを切る `#@#+js()`）を扱う。`!#if` の前処理は、WebKit で動く uBlock Origin（`env_safari`、HTML の書き換えなし）として評価する。未対応のもの（trusted-edit-inbound-object・href-sanitizer など）は捨てる。
      ホスト名で引く索引（`ScriptletIndex`。ホスト名の後ろの部分と、公開サフィックスを除いた `example.*` の辞書の参照だけ）を一覧から作っておく。タブで開いた一番上のページと iframe のホストのぶん（1 タブ 6 ホストまで）だけを、すべての枠の文書の始まりに、1 つのスクリプトにまとめて入れる。入れ直すのは、専用のスクリプトのあるホストが増えたときだけ。どのホストか分からない枠では、共通の部分だけが動く。
   3. **見つかりにくくする共通の部分**（どのページのどの枠にも入る）：
      - 止めた広告のスクリプトと画像の `error` を、ページより先に（window の捕獲の段で）受けて止め、`load` を送る。そのとき uBlock Origin の redirect の資源と同じ役目の代わりの API を置く：gpt.js（googletag）、adsbygoogle.js（`loaded`・`push`、枠に `data-adsbygoogle-status`）、IMA SDK（`google.ima`。広告の取得には「広告なし」のエラーを返し、プレーヤーは本編へ進む）、analytics.js・gtag・gtm.js（`ga` と dataLayer の `eventCallback` を呼ぶ）、apstag、FuckAdBlock・BlockAdBlock。WebKit の規則の redirect は、拡張機能のない WKWebView では効かない【実測】ため、この形にした。
@@ -693,7 +695,7 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
      - 差し替えた関数は Proxy にし、`Function.prototype.toString` も元の関数の文字列を返す（`function fetch() { [native code] }`。別の枠の toString からも同じ）。名前・引数の数・プロパティの属性を変えず、グローバルに名前を残さない。見回り（setInterval）はせず、DOM の変化は MutationObserver で見る。
      - 検出の囮によく使われる名前（`.adsbox`・`.pub_300x250`・`.textAd` など）は、汎用の隠す規則からだけ除く（本物の広告は通信を止めているので、空の枠が残るだけ）。サイトを決めた規則と `#@#`・`$generichide` の例外はそのまま当てる。
 - YouTube（埋め込みを含む）は、uBlock のリストのスクリプト（`ytInitialPlayerResponse` の広告の項目を消す set-constant、プレーヤーの応答から `adPlacements`・`adSlots` を除く json-prune-fetch-response・xhr-response・trusted-replace-xhr-response など）で消す。YouTube の仕様が変わっても、リストの更新で直る。予備として、それでも流れた広告は音を消して終わりまで送り、スキップのボタンを押す（消した音は本編で戻す）。広告ブロックの警告で止められたら閉じて再開する。予備は動画の `timeupdate`・`pause` の知らせを受けたときだけ動く。
-- **自動更新**（`BlockerUpdater`）：起動の 30 秒後と 6 時間ごとに確かめ、前の確認から 1 日たっていれば、裏で取り直す（起動とページの読み込みは待たせない）。ETag・Last-Modified を送り、304 なら前の本文を使う。本文が小さすぎる（1 KB 未満、前の版の半分未満）・HTML のエラーページ・取れないときは、そのリストは前の本文を使う。変わったリストがあれば、メインスレッドの外で変換し、新しい識別子でコンパイルし、すべて揃ってから入れ替える（開いているタブには次の読み込みから効く）。コンパイルに失敗したら作りかけを消し、前の一式を使い続ける。古い一式は入れ替えたあとに消す（このビルドの名前の頭のものだけ。Debug は `vamos.debug.`。13 章）。置き場所は保存場所の `Blocker/`（元のリストと、使っている一式の目録・索引だけ。約 6 MB）。設定の詳細に、各リストの版と最終更新の時刻、「今すぐ更新」を置く。
+- **自動更新**（`BlockerUpdater`）：起動の 30 秒後と 6 時間ごとに確かめ、前の確認から 1 日たっていれば、裏で取り直す（起動とページの読み込みは待たせない）。ETag・Last-Modified を送り、304 なら前の本文を使う。本文が小さすぎる（1 KB 未満、前の版の半分未満）・HTML のエラーページ・取れないときは、そのリストは前の本文を使う。1 つのリストが 20 MB を超えたら読むのをやめ、その回の更新をやめて前の一式を使い続ける。変わったリストがあれば、メインスレッドの外で変換し、新しい識別子でコンパイルし、すべて揃ってから入れ替える（開いているタブには次の読み込みから効く）。コンパイルに失敗したら作りかけを消し、前の一式を使い続ける。古い一式は入れ替えたあとに消す（このビルドの名前の頭のものだけ。Debug は `vamos.debug.`。13 章）。置き場所は保存場所の `Blocker/`（元のリストと、使っている一式の目録・索引だけ。約 6 MB）。設定の詳細に、各リストの版と最終更新の時刻、「今すぐ更新」を置く。
 - **同梱の版**：`tools/update-blocker.sh`（Swift、外部ライブラリなし）で取り直して変換した規則・索引・目録をアプリに入れる。初めての起動と、更新した一式が使えないとき（WebKit の保存から消えた・変換の決まりが変わった）に使う。同梱の版のほうが新しければ同梱の版を使う。
 - 規則は一式ごとに 1 回だけコンパイルし、以後は `WKContentRuleListStore` から読む。2026 年 12 月の版で、規則は 148,518（隠す 34,455、止める 114,063）、スクリプトの差し込みは 3,035 規則（呼び出し 1,797）。変換は約 2 秒、初回のコンパイルは WebKit が裏で行う。終わるまでに開いたページには、次の読み込みから効く。
 - サイト単位で切るときは、そのタブの `WKUserContentController` からリストとスクリプトを外す（スクリプトの差し込み・代わりの API・失敗を成功に見せる部分もすべて止まる）。一番上のページの移動を許すとき（`decidePolicyFor` の一番上の枠）に、移る先のホストで付け外しを決める。WebKit はリストごとに別々に規則を当てるため、`ignore-previous-rules` を使った小さなリストを後ろに足しても、ほかのリストの規則は打ち消せない。例外はホスト（先頭の `www.` を除く）で持ち、そのサブドメインにも効く。
@@ -705,9 +707,9 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 
 - ダウンロードにするのは、表示できない種類の応答、`Content-Disposition: attachment` の応答、`download` 属性つきのリンク（`shouldPerformDownload`）。
 - `WKDownload` を使う。保存先は「ダウンロード」フォルダ。ファイル名はサイトの提案から、パスの区切りと制御文字を除いて作り、重なるときは連番を付ける。
-- 保存したファイルには隔離の属性（`com.apple.quarantine`）が付くことを確かめる。付かないときはアプリが付ける【未検証】。
+- 保存したファイルには隔離の属性（`com.apple.quarantine`）が付くことを確かめる。付かないときはアプリが付ける【未検証】。プライベートウィンドウのものは、付いていても付け直し、取得元とページの URL を書かない（隔離の印は残す。9.17）。
 - 自動では開かない。
-- 勝手に始めさせない：一番上の枠からのものは始める。枠の中からのものは、一番上のページと同じオリジンなら、表示中でないタブでも始める（明細の取得中に別のタブへ移っても黙って捨てない）。別オリジンの枠からのものは、表示中のタブでだけ、そのサイト（一番上のページのオリジン）につき起動中に 1 回聞く（要求元と一番上の両方を示す）。表示中でないタブの、別オリジンの枠からのものは断る。
+- 勝手に始めさせない：一番上の枠からのものは、表示中のタブか、利用者が操作して間もない（15 秒以内。ページのクリック・キー、コマンドバーから開いた、⌘ クリックで裏に開いた）タブなら始める。表示中でないタブのページが利用者の操作なしに始めたものは断る。枠の中からのものは、一番上のページと同じオリジンなら、表示中でないタブでも始める（明細の取得中に別のタブへ移っても黙って捨てない）。別オリジンの枠からのものは、表示中のタブでだけ、そのサイト（一番上のページのオリジン）につき起動中に 1 回聞く（要求元と一番上の両方を示す）。表示中でないタブの、別オリジンの枠からのものは断る。
 - サイドバーの最下部に、進行中の件数と進捗を出す。押すと、今回の起動中のダウンロードの一覧（Finder で表示、中止）を出す。一覧は保存しない。
 
 ### 9.12 Arc からの取り込み（F-06）
@@ -803,7 +805,7 @@ Arc は、ほかのアプリで開いたリンクを、最後に使っていた�
 - 10 分たって何もなければ、決めた Space をそのまま正しいとする（振り分けた 0.5、今の Space に残した 0.3）。5 秒以内に閉じたものは数えない。
 - プライベートのタブは覚えない。
 
-**記録**：`routing.json`（データの置き場、版 2）。覚えるのは、特徴のハッシュと Space ごとの薄れる数、専門家の重み、τ だけ。URL・ドメイン・題名・チャンネル名・予定は残さない。特徴は 8,000 まで（少ないものから捨てる）、0.02 未満に薄れた数は捨てる。書き方は `state.json` と同じ（一時ファイル、ディスクまで同期、置き換え）で、1 時間に 1 回 `backups/routing-<日時>.json` に写す。読めなければ元を改名して残し、控えから戻す（なければ空から覚え直す）。新しい版のファイルは上書きしない。版 1（ドメインと送り元の点）は、読むときに数へ移す。今はない Space の数は起動時に捨てる。読み出しの値（NaN・範囲外）は読むときに捨てる。
+**記録**：`routing.json`（データの置き場、版 2）。覚えるのは、特徴のハッシュと Space ごとの薄れる数、専門家の重み、τ だけ。URL・ドメイン・題名・チャンネル名・予定は残さない。特徴は 8,000 まで（少ないものから捨てる）、0.02 未満に薄れた数は捨てる。書き方は `state.json` と同じ（一時ファイル、ディスクまで同期、置き換え）で、1 時間に 1 回 `backups/routing-<日時>.json` に写す。読めなければ元を改名して残し、控えから戻す（なければ空から覚え直す）。新しい版のファイルは上書きしない。版 1（ドメインと送り元の点）は、読むときに数へ移す。今はない Space の数は起動時に捨てる。読み出しの値（NaN・範囲外）は読むときに捨てる。設定の「学習した内容を消す」と、プロファイルの「履歴を消す」は、学んだ内容と塩を新しくし、学ぶ途中のページを捨て、`backups/routing-*.json` の控えも消す（ハッシュはドメインの一覧を当てれば見たサイトが分かるため）。
 
 **評価**（`VamosTests/RoutingEvaluationTests.swift`。3 つの Space・2 つのプロファイルの使い方を、乱数の種を決めて作る。途中で好みが変わる。訪問の 5% はラベルが誤り。偽の Apple Intelligence は 85% 正しい。3,000 歩 × 3 種）
 
@@ -947,7 +949,7 @@ URL の偽装への備えとして次を守る（N-04）。
 | タブ | 項目 |
 | --- | --- |
 | 一般 | 既定のブラウザにする、サイドバー（隠す／固定）、URL バー（隠す／常に表示）、タブを自動でアーカイブするまで、Arc から取り込む（「インポート…」）、はじめの案内を表示、リンクを合う Space で開く・会議のリンクに予定を使う・学習した内容を消す（9.15） |
-| プロファイル | プロファイルの一覧（作成・名前の変更・削除、使っている Space の表示）、検索エンジン、検索候補を出す、タブをアーカイブするまで（12 時間・24 時間・7 日・30 日・しない。v0.2）。この 3 つは全プロファイルで共通の設定である。選んだプロファイルについて、パスキーの一覧と削除、サイトの権限の一覧と取り消し（v0.2）、履歴を消す（v0.2）、サイトのデータ（Cookie など）をすべて消す |
+| プロファイル | プロファイルの一覧（作成・名前の変更・削除、使っている Space の表示）、検索エンジン、検索候補を出す、タブをアーカイブするまで（12 時間・24 時間・7 日・30 日・しない。v0.2）。この 3 つは全プロファイルで共通の設定である。選んだプロファイルについて、パスキーの一覧と削除、サイトの権限の一覧と取り消し（v0.2）、履歴を消す（v0.2。外部リンクの振り分けで学習した内容と、その世代の控えも消す。9.15）、サイトのデータ（Cookie など）をすべて消す |
 | パスワード | プロファイルの選択、保存したパスワードの一覧（絞り込み・表示・コピー・削除）、CSV を読み込む、保存しないサイトの一覧と取り消し（9.7）。「パスワードを管理…」からは、今のタブのプロファイルで開く |
 | ショートカット | 8.2 の一覧と、絞り込みの入力欄。表示のみで、変更はできない |
 | 詳細 | Web インスペクタを使う、広告ブロックを切るサイトの一覧、データの保存場所を Finder で表示 |

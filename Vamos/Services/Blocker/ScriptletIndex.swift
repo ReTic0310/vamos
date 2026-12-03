@@ -141,13 +141,25 @@ struct ScriptletIndex: Codable, Sendable, Equatable {
     // MARK: - 作る
 
     /// リストの本文（前処理のあとの行）を足す
-    mutating func add(lines: [Substring], trusted: Bool) {
+    /// - Parameters:
+    ///   - trusted: `trusted-` で始まるスクリプトを使ってよいリストか
+    ///   - trustedScope: 取り直したリストの本文のとき、`trusted-` の規則を当ててよいドメイン（同梱の版の `trusted-` の規則が当たるもの。
+    ///     `trustedDomains`）。ドメインを指定しない規則と、どれかのドメインがこの外にある規則は使わない（リストの配信元が乗っ取られても、
+    ///     銀行など新しいサイトで任意のスクリプトを動かせないように）。nil は同梱の版（制限しない）
+    mutating func add(lines: [Substring], trusted: Bool, trustedScope: Set<String>? = nil) {
         for raw in lines {
             guard raw.contains("+js(") else { continue }
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard let parsed = Self.parse(Substring(line)) else { continue }
             guard let entry = parsed else { discarded += 1; continue }
-            if let name = entry.call.first, name.hasPrefix("trusted-"), !trusted { discarded += 1; continue }
+            if let name = entry.call.first, name.hasPrefix("trusted-") {
+                guard trusted else { discarded += 1; continue }
+                if !entry.exception, let trustedScope,
+                   entry.include.isEmpty || !entry.include.allSatisfy({ Self.covers(trustedScope, $0) }) {
+                    discarded += 1
+                    continue
+                }
+            }
             if entry.exception {
                 let id = entry.call.isEmpty ? -1 : callID(entry.call)
                 let keys = entry.include.isEmpty ? [""] : entry.include
@@ -161,6 +173,24 @@ struct ScriptletIndex: Codable, Sendable, Equatable {
             } else {
                 for domain in entry.include { byDomain[domain, default: []].append(id) }
             }
+        }
+    }
+
+    /// `trusted-` の規則が当たるドメイン（同梱の版から作り、取り直したリストの `trustedScope` にする）
+    var trustedDomains: Set<String> {
+        let trustedFilters = Set(filters.indices.filter { calls[filters[$0].call].first?.hasPrefix("trusted-") == true })
+        return Set(byDomain.compactMap { domain, ids in ids.contains(where: trustedFilters.contains) ? domain : nil })
+    }
+
+    /// `domain` が `scope` のどれか、またはそのサブドメイン（`a.example.com` は `example.com` に含まれる。`example.*` も同じ）
+    static func covers(_ scope: Set<String>, _ domain: String) -> Bool {
+        var rest = Substring(domain)
+        while true {
+            if scope.contains(String(rest)) { return true }
+            guard let dot = rest.firstIndex(of: ".") else { return false }
+            rest = rest[rest.index(after: dot)...]
+            // 公開サフィックスだけ（`com`・`*`）には広げない（同梱の版にそういうドメインはないが、念のため）
+            if !rest.contains(".") { return false }
         }
     }
 

@@ -48,6 +48,11 @@ final class BlockerUpdater {
     var interval: TimeInterval = 24 * 60 * 60
     var fetch: Fetch
     var compile: Compile = { store, id, json in try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) }
+    /// 取り直したリストの `trusted-` の規則を当ててよいドメイン：同梱の版の `trusted-` の規則が当たるもの（ScriptletIndex.add）。
+    /// リストは署名なしで毎日取り直すので、配信元が乗っ取られても新しいサイトでは任意のスクリプトを動かせないようにする
+    var trustedScope: @MainActor () -> Set<String> = { ContentBlocker.bundledSet()?.scriptlets.trustedDomains ?? [] }
+    /// 1 つのリストの大きさの上限。超えたら更新をやめ、前の一式を使い続ける
+    nonisolated static let maxListBytes = 20 << 20
     private(set) var state = State()
     private(set) var isUpdating = false
     /// 状態が変わった（設定の画面を描き直す）
@@ -59,8 +64,17 @@ final class BlockerUpdater {
         configuration.timeoutIntervalForRequest = 60
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        return try await session.data(for: request)
+        defer { session.invalidateAndCancel() }
+        // 上限を超えたら読むのをやめる（すべてを読んでから比べない）
+        let (bytes, response) = try await session.bytes(for: request)
+        if response.expectedContentLength > Int64(maxListBytes) { throw URLError(.dataLengthExceedsMaximum) }
+        var data = Data()
+        data.reserveCapacity(max(0, min(Int(response.expectedContentLength), maxListBytes)))
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count > maxListBytes { throw URLError(.dataLengthExceedsMaximum) }
+        }
+        return (data, response)
     }
 
     init(directory: URL, sources: [FilterSource] = FilterSource.all, fetch: @escaping Fetch = BlockerUpdater.liveFetch) {
@@ -126,6 +140,7 @@ final class BlockerUpdater {
         var entries = state.lists
         var changed = false
         var failures: [String] = []
+        var oversized: [String] = []
         for source in sources {
             let rawURL = rawDirectory.appending(path: "\(source.name).txt")
             let previous = try? String(contentsOf: rawURL, encoding: .utf8)
@@ -136,6 +151,7 @@ final class BlockerUpdater {
             }
             do {
                 let (data, response) = try await fetch(request)
+                if data.count > Self.maxListBytes { throw URLError(.dataLengthExceedsMaximum) }
                 let http = response as? HTTPURLResponse
                 if http?.statusCode == 304, let previous {
                     texts[source.name] = previous
@@ -150,11 +166,19 @@ final class BlockerUpdater {
                 entries[source.name] = .init(etag: http?.value(forHTTPHeaderField: "ETag"), lastModified: http?.value(forHTTPHeaderField: "Last-Modified"), size: data.count)
             } catch {
                 failures.append(source.name)
+                if (error as? URLError)?.code == .dataLengthExceedsMaximum { oversized.append(source.name) }
                 if let previous { texts[source.name] = previous }
                 logger.error("取れなかった：\(source.name, privacy: .public) \(String(describing: error), privacy: .public)")
             }
         }
         state.lastCheck = now
+        // 大きすぎるリストがあれば作り直さない（前の一式を使い続ける）
+        guard oversized.isEmpty else {
+            state.lastError = String(localized: "取れなかったリスト：\(L10n.list(failures))")
+            save()
+            logger.error("大きすぎるリスト：\(oversized.joined(separator: ","), privacy: .public)")
+            return .failed(state.lastError ?? "")
+        }
         let haveAll = sources.allSatisfy { texts[$0.name] != nil }
         guard haveAll else {
             state.lastError = String(localized: "取れなかったリスト：\(L10n.list(failures))")
@@ -169,8 +193,9 @@ final class BlockerUpdater {
 
         // 2. 変換する（メインスレッドの外で）
         let inputs = sources.map { BlockerBuild.Input(source: $0, text: texts[$0.name]!) }
+        let scope = trustedScope()
         let built: (parts: [String], scriptlets: ScriptletIndex, lists: [BlockerManifest.List])? = await Task.detached(priority: .utility) {
-            let output = BlockerBuild.build(inputs)
+            let output = BlockerBuild.build(inputs, trustedScope: scope)
             guard let parts = try? output.parts.map(BlockerBuild.encode) else { return nil }
             return (parts, output.scriptlets, output.lists)
         }.value

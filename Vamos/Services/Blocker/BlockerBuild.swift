@@ -35,7 +35,9 @@ enum BlockerBuild {
         var lists: [BlockerManifest.List]
     }
 
-    static func build(_ inputs: [Input]) -> Output {
+    /// - Parameter trustedScope: 取り直したリストから作るとき、`trusted-` の規則を当ててよいドメイン（同梱の版の `trusted-` の規則が
+    ///   当たるもの）。nil は同梱の版を作るとき（制限しない）。ScriptletIndex.add を参照
+    static func build(_ inputs: [Input], trustedScope: Set<String>? = nil) -> Output {
         var collector = FilterConverter.Collector()
         var scriptlets = ScriptletIndex()
         let prepared = inputs.map { (input: $0, lines: FilterPreprocessor.lines($0.text)) }
@@ -44,7 +46,7 @@ enum BlockerBuild {
         for item in prepared {
             let stats = collector.add(lines: item.lines)
             let before = scriptlets.filters.count
-            scriptlets.add(lines: item.lines, trusted: item.input.source.trusted)
+            scriptlets.add(lines: item.lines, trusted: item.input.source.trusted, trustedScope: trustedScope)
             lists.append(.init(name: item.input.source.name, version: FilterConverter.listVersion(item.input.text) ?? "unknown",
                                rules: stats.rules, discarded: stats.discarded, scriptlets: scriptlets.filters.count - before))
         }

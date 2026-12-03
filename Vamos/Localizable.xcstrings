@@ -2037,12 +2037,12 @@
         }
       }
     },
-    "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。元には戻せません。" : {
+    "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This clears the record of pages visited in this profile, which the command bar suggests. This can't be undone."
+            "value" : "This clears the record of pages visited in this profile, which the command bar suggests. What Space routing for external links has learned is reset too. This can't be undone."
           }
         }
       }

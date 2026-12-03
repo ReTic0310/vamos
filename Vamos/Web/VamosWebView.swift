@@ -96,6 +96,24 @@ final class VamosWebView: WKWebView {
         }
     }
 
+    /// 利用者が最後にこのページをクリック・キーで操作した時刻。裏へ回ったタブのダウンロードを、利用者が始めたものに限るのに使う（9.11）
+    private(set) var lastUserInput: Date?
+
+    override func mouseDown(with event: NSEvent) {
+        lastUserInput = Date()
+        super.mouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        lastUserInput = Date()
+        super.otherMouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        lastUserInput = Date()
+        super.keyDown(with: event)
+    }
+
     /// 横スワイプで戻る・進む（TabView が持つ）
     weak var swipe: SwipeNavigator?
 

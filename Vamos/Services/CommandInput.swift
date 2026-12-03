@@ -2,7 +2,8 @@ import Foundation
 
 /// コマンドバーの入力の解釈（9.3「入力の解釈」）
 enum CommandInput {
-    /// 空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL。それ以外は検索
+    /// 空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL。それ以外は検索。
+    /// `javascript:` など読み込まないスキーム（URLSchemePolicy）は URL とせず、検索する
     static func url(for raw: String, engine: SearchEngine) -> URL? {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return nil }
@@ -10,7 +11,7 @@ enum CommandInput {
             let lower = input.lowercased()
             if lower.range(of: #"^[a-z][a-z0-9+.\-]*://"#, options: .regularExpression) != nil
                 || lower.hasPrefix("about:") || lower.hasPrefix("mailto:") {
-                if let url = URL(string: input) { return url }
+                if let url = URL(string: input), URLSchemePolicy.isLoadable(url) { return url }
             } else if lower.hasPrefix("localhost") {
                 if let url = URL(string: "http://" + input) { return url }
             } else if input.contains(".") {

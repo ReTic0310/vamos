@@ -104,14 +104,21 @@ final class SpaceRouter {
         }
     }
 
-    /// 設定の「学習した内容を消す」：学んだ重みを消す。塩も替える（前のハッシュと結び付けられないように）
+    /// 設定の「学習した内容を消す」と「履歴を消す」：学んだ重みを消す。塩も替える（前のハッシュと結び付けられないように）。
+    /// 世代の控え（backups/routing-*.json）にも前の学習が残るので消し、消したものをすぐ書く
     func clear() {
         var fresh = RoutingModel()
         fresh.enabled = model.enabled
         fresh.calendarEnabled = model.calendarEnabled
         fresh.tau = tuning.initialTau
         model = fresh
-        scheduleSave()
+        if let snapshots {
+            // 裏の書き込みと同じキューで（先に頼んだ書き込みが控えを置いたあとに消す）
+            queue.async {
+                for file in snapshots.list() { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+        saveNow()
     }
 
     /// 振り分けの単位：`http`・`https` の登録可能なドメイン（IP や localhost はホスト名）

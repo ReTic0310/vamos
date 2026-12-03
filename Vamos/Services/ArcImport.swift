@@ -94,7 +94,8 @@ enum ArcImport {
             let childIDs = (item["childrenIds"] as? [Any])?.compactMap { $0 as? String } ?? []
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             if let tab = data["tab"] as? [String: Any] {
-                guard let raw = tab["savedURL"] as? String, let url = URL(string: raw), url.scheme != nil else { return [] }
+                // http・https・about:blank だけ（`javascript:` などは、戻したときに表示中のページの権限で動くので取り込まない）
+                guard let raw = tab["savedURL"] as? String, let url = URL(string: raw), URLSchemePolicy.isRestorable(url) else { return [] }
                 let saved = (tab["savedTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 return [Item(kind: .tab(url: url, title: saved ?? title ?? raw, customTitle: title))]
             }

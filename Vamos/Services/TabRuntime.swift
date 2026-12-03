@@ -57,6 +57,13 @@ final class TabRuntime: NSObject {
     private var pendingMainOrigin: [UUID: String] = [:]
     /// 枠の中や、一番上と別のオリジンから始まったダウンロードを、このセッションで許したサイト（一番上のページのオリジン。9.11）
     private var allowedDownloadSites: Set<String> = []
+    /// ページが開いた窓で、まだ一度も確定していないもの（URL バーに要求先を出さない。M1）
+    private var uncommittedPopups: Set<UUID> = []
+    /// 利用者がタブを操作した時刻（コマンドバーからの読み込み、⌘ クリックで裏に開いた）。ページの中のクリックとキーは VamosWebView が覚える。
+    /// 裏のタブの一番上の枠のダウンロードを、利用者が始めたものに限るのに使う（9.11）
+    private var userActivation: [UUID: Date] = [:]
+    /// 利用者の操作からこの秒数のあいだは、裏へ回ったタブでも一番上の枠のダウンロードを始める（クリックしてから別のタブへ移った）
+    static let userActivationWindow: TimeInterval = 15
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -196,7 +203,10 @@ final class TabRuntime: NSObject {
         if webView.backForwardList.currentItem == nil {
             // 未読み込みのお気に入りとピン留めは、登録した URL を開く（9.1）
             let place = browser.state.place(of: id)
-            let url = (place?.isSaved == true ? tab.savedURL : nil) ?? tab.url
+            // 登録した URL（取り込みから来る）は http・https・空のページだけ、今の URL は `javascript:` などでないものだけ（URLSchemePolicy）。
+            // ほかは空のページにする
+            let saved = place?.isSaved == true ? tab.savedURL.flatMap { URLSchemePolicy.isRestorable($0) ? $0 : nil } : nil
+            let url = saved ?? (URLSchemePolicy.isLoadable(tab.url) ? tab.url : URLSchemePolicy.blank)
             webView.load(URLRequest(url: url))
         }
         return view
@@ -431,9 +441,16 @@ final class TabRuntime: NSObject {
         pendingWeight[id] = HistoryWeight.typed
     }
 
+    /// URL を読み込む（コマンドバー・「登録したページに戻る」など）。すべての `load` はここを通る。
+    /// `javascript:` などは読み込まない（API から渡すと移動の判定を通らず、表示中のページのオリジンで動く。URLSchemePolicy）
     func load(_ url: URL, in id: UUID) {
+        guard URLSchemePolicy.isLoadable(url) else {
+            logger.notice("読み込まないスキーム：\(url.scheme ?? "", privacy: .public)")
+            return
+        }
         guard let view = view(for: id) else { return }
         view.hideError()
+        noteUserActivation(id)
         view.webView.load(URLRequest(url: url))
     }
 
@@ -471,7 +488,7 @@ final class TabRuntime: NSObject {
             // 同じ文書の中の移動（pushState など）は didCommit が来ないので、読み込み中でないときの URL の変化で拾う
             webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
                 MainActor.assumeIsolated {
-                    guard let self, !webView.isLoading, let url = webView.url else { return }
+                    guard let self, !webView.isLoading, let url = webView.url, !self.uncommittedPopups.contains(id) else { return }
                     self.browser.pageCommitted(id, url: url)
                     self.recordVisit(id, url, weight: HistoryWeight.link)
                 }
@@ -516,6 +533,8 @@ final class TabRuntime: NSObject {
             guard let view = views.removeValue(forKey: id) else { continue }
             updateLimitCheck()
             observations[id] = nil
+            uncommittedPopups.remove(id)
+            userActivation[id] = nil
             audioObservers[id] = nil
             translator.tabClosed(id)
             passwords.webViewClosed(view.webView)
@@ -587,6 +606,17 @@ final class TabRuntime: NSObject {
         guard lastRecorded[id] != key else { return }
         lastRecorded[id] = key
         onCommit?(id, url, weight)
+    }
+
+    /// 利用者がこのタブを操作した（コマンドバーから開いた・⌘ クリックで裏に開いた）
+    func noteUserActivation(_ id: UUID) {
+        userActivation[id] = Date()
+    }
+
+    /// 利用者がこのタブを操作して間もないか（ページの中のクリック・キーを含む）
+    private func isUserActivated(_ id: UUID, webView: WKWebView) -> Bool {
+        guard let last = [userActivation[id], (webView as? VamosWebView)?.lastUserInput].compactMap({ $0 }).max() else { return false }
+        return Date().timeIntervalSince(last) <= Self.userActivationWindow
     }
 
     /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
@@ -683,7 +713,8 @@ extension TabRuntime: WKNavigationDelegate {
 
         // リンクの ⌘ クリックと中ボタンのクリックは新しいタブを裏で開く。⇧ も押していれば表で開く（9.0。Arc・Chrome と同じ）
         if action.navigationType == .linkActivated, Self.opensInNewTab(action) {
-            browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
+            let opened = browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
+            if isUserActivated(id, webView: webView) { noteUserActivation(opened) }
             return .cancel
         }
         // 広告ブロック：移る先のサイトに合わせて付け外しする（9.10）
@@ -713,10 +744,16 @@ extension TabRuntime: WKNavigationDelegate {
         return await allowsDownload(id, webView: webView, isMainFrame: response.isForMainFrame, from: from) ? .download : .cancel
     }
 
-    /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは始める。枠の中からは、一番上と同じオリジンなら（裏のタブでも）始める。
+    /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは、表示中のタブか、利用者が操作して間もないタブ（クリックしてから
+    /// 別のタブへ移った、⌘ クリックで裏に開いた）なら始める。裏のタブのページが勝手に始めたものは断る。
+    /// 枠の中からは、一番上と同じオリジンなら（裏のタブでも）始める。
     /// それ以外（別オリジンの枠）は、表示中のタブでだけ、そのサイトにつきセッションで 1 回聞く。裏のタブの枠からは断る
     func allowsDownload(_ id: UUID, webView: WKWebView, isMainFrame: Bool, from origin: String?) async -> Bool {
-        if isMainFrame { return true }
+        if isMainFrame {
+            if isDisplayed(id) || isUserActivated(id, webView: webView) { return true }
+            logger.notice("裏のタブが利用者の操作なしに始めたダウンロードを断った")
+            return false
+        }
         // 一番上のページと同じオリジンの枠は、裏へ回ったタブでも許す（明細の取得中に別のタブへ移っても、黙って捨てない）
         let top = Self.originKey(webView.url)
         if let top, origin == top, tabView(of: webView) != nil { return true }
@@ -745,11 +782,11 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        downloads.add(download)
+        downloads.add(download, isPrivate: isPrivate)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        downloads.add(download)
+        downloads.add(download, isPrivate: isPrivate)
         // ダウンロードの URL を開いただけの空のタブは閉じる（Arc と同じ）。アーカイブには残さない
         if navigationResponse.isForMainFrame, webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
            case .tab? = browser.state.place(of: id) {
@@ -768,6 +805,7 @@ extension TabRuntime: WKNavigationDelegate {
         // 前のページの依頼の確認を残さない（新しいページの上で押されて、前のページの依頼が通らないように。N-03）
         tabView(of: webView)?.dismissPromptsForNavigation()
         pendingMainOrigin[id] = nil
+        uncommittedPopups.remove(id)
         browser.pageCommitted(id, url: url)
         // 確定した時点（新しいページを描く前）で、そのサイトの拡大率に合わせる
         applyStoredZoom(id, webView: webView)
@@ -783,12 +821,21 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        if let id = tabID(of: webView) { pendingMainOrigin[id] = nil }
+        if let id = tabID(of: webView) {
+            pendingMainOrigin[id] = nil
+            resetUncommittedURL(id, webView: webView)
+        }
         showLoadError(error, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         showLoadError(error, in: webView)
+    }
+
+    /// 一度も確定していないタブ（ページが開いた窓）の移動が失敗・中止した：URL バーの表示を空のページに戻す
+    private func resetUncommittedURL(_ id: UUID, webView: WKWebView) {
+        guard uncommittedPopups.contains(id), browser.state.tab(id)?.url != URLSchemePolicy.blank else { return }
+        browser.pageCommitted(id, url: URLSchemePolicy.blank)
     }
 
     private func showLoadError(_ error: any Error, in webView: WKWebView) {
@@ -879,7 +926,11 @@ extension TabRuntime: WKUIDelegate {
         let id = UUID()
         let newView = register(VamosWebView(tabID: id, configuration: configuration))
         let background = Self.opensInNewTab(action) && !action.modifierFlags.contains(.shift)
-        browser.openTab(id: id, url: action.request.url ?? URL(string: "about:blank")!, origin: .page(opener: opener), select: !background)
+        // 確定するまでは要求先を URL バーに出さない（確定しない間の中身は開いた元が書ける。要求先を出すと偽の URL になる）。
+        // 確定したら didCommit が本当の URL にする
+        uncommittedPopups.insert(id)
+        browser.openTab(id: id, url: URLSchemePolicy.blank, origin: .page(opener: opener), select: !background)
+        if isUserActivated(opener, webView: webView) { noteUserActivation(id) }
         return newView.webView
     }
 

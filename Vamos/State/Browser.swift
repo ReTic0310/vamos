@@ -306,6 +306,8 @@ final class Browser {
 
     /// ⌘L で今のタブに URL を開く
     func load(_ url: URL, inTab id: UUID) {
+        // `javascript:` などは読み込まない（URLSchemePolicy。TabRuntime.load でも断る）
+        guard URLSchemePolicy.isLoadable(url) else { return }
         state.updateTab(id) { $0.url = url.storable }
         onEvent?(.load(id, url))
         commit()
