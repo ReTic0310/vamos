@@ -58,6 +58,8 @@ struct Profile: Codable, Equatable, Identifiable, Sendable {
     /// `WKWebsiteDataStore(forIdentifier:)` に渡す ID
     var dataStoreID: UUID
     var favorites: [Tab]
+    /// サイトごとの拡大率（ホスト名 → 倍率。100% のものは持たない。9.0）。前の版の状態にはない
+    var zoom: [String: Double]? = nil
 }
 
 struct Space: Codable, Equatable, Identifiable, Sendable {
@@ -350,6 +352,12 @@ extension BrowserState {
         if state.spaces.isEmpty {
             state.spaces = [Space(id: UUID(), name: "ホーム", color: SpaceColor.swatches[0], profileID: firstProfileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)]
         }
+        // 拡大率：数でない値・範囲の外・100% は捨てる。空になったら持たない
+        for index in state.profiles.indices {
+            guard let zoom = state.profiles[index].zoom else { continue }
+            let kept = zoom.filter { SiteZoom.isValid($0.value) && !SiteZoom.isDefault($0.value) && !$0.key.isEmpty }
+            state.profiles[index].zoom = kept.isEmpty ? nil : kept
+        }
         let profileIDs = Set(state.profiles.map(\.id))
         for index in state.spaces.indices {
             if !profileIDs.contains(state.spaces[index].profileID) {
@@ -570,4 +578,34 @@ extension BrowserState {
 
     /// プライベートウィンドウの地の色
     static let privateColor = "#2a2733"
+}
+// MARK: - プロファイルの読み方（同じファイルに置く。Codable の合成と組み合わせるため）
+
+extension Profile {
+    private enum CodingKeys: String, CodingKey { case id, name, dataStoreID, favorites, zoom }
+
+    /// 拡大率が読めなくても、プロファイル（と state.json 全体）は読めるようにする。読めない値の項目だけを捨てる
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        dataStoreID = try c.decode(UUID.self, forKey: .dataStoreID)
+        favorites = try c.decode([Tab].self, forKey: .favorites)
+        if let strict = try? c.decodeIfPresent([String: Double].self, forKey: .zoom) {
+            zoom = strict
+        } else if let loose = try? c.decodeIfPresent([String: LooseNumber].self, forKey: .zoom) {
+            let kept = loose.compactMapValues(\.value)
+            zoom = kept.isEmpty ? nil : kept
+        } else {
+            zoom = nil
+        }
+    }
+}
+
+/// 数として読めれば数、読めなければ nil（拡大率の一覧の中の、壊れた 1 項目だけを捨てるため）
+private struct LooseNumber: Decodable {
+    let value: Double?
+    init(from decoder: any Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(Double.self)
+    }
 }

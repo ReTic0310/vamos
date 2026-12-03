@@ -201,6 +201,19 @@ final class SettingsModel {
         site.entries.forEach { browser.removePermission(id: $0.id) }
     }
 
+    // MARK: サイトごとの拡大率（9.0）
+
+    /// 選んだプロファイルで覚えている拡大率（ホスト名の順）
+    var selectedZoomSites: [(host: String, zoom: Double)] {
+        guard let id = selectedProfileID, let zoom = state.profile(id)?.zoom else { return [] }
+        return zoom.map { (host: $0.key, zoom: $0.value) }.sorted { $0.host < $1.host }
+    }
+
+    func removeZoom(_ host: String) {
+        guard let id = selectedProfileID else { return }
+        browser.removeZoom(profileID: id, host: host)
+    }
+
     // MARK: 広告ブロック（9.10）
 
     func removeBlockerException(_ host: String) {

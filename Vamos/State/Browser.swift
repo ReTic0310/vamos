@@ -21,6 +21,8 @@ final class Browser {
         case profileRemoved(UUID)
         /// 広告ブロックを切るサイトが変わった（開いているタブに当て直す）
         case blockerExceptionsChanged
+        /// そのプロファイルの、そのホストの拡大率が変わった（開いているタブに当て直す）
+        case zoomChanged(profileID: UUID, host: String)
     }
 
     private(set) var state: BrowserState {
@@ -42,6 +44,8 @@ final class Browser {
     private var visitedByWindow: [UUID: [UUID]] = [:]
     /// 同じタブを複数のウィンドウが表示しようとしたときの決まり（9.15）
     let display = TabDisplay()
+    /// 保存しない拡大率（プライベートのウィンドウなど、state にないプロファイル）。終了で消える（9.0）
+    var transientZoom: [UUID: [String: Double]] = [:]
 
     init(state: BrowserState) {
         self.state = state.repaired().withWindow()
@@ -721,6 +725,41 @@ extension Browser {
         state.blockerExceptions.removeAll { $0 == host }
         commit()
         onEvent?(.blockerExceptionsChanged)
+    }
+
+    // MARK: サイトごとの拡大率（9.0）
+
+    /// そのプロファイルで、そのサイトに当てる拡大率。なければ 1
+    func zoom(profileID: UUID, url: URL?) -> Double {
+        guard let key = SiteZoom.key(for: url) else { return 1 }
+        if let value = transientZoom[profileID]?[key] { return value }
+        return state.zoom(profileID: profileID, url: url)
+    }
+
+    /// サイトの拡大率を覚える（1 なら忘れる）。`persist` が false か、state にないプロファイルなら、保存せずメモリだけに置く
+    /// （プライベートのウィンドウはこちらを使う）。覚えたら、そのサイトを開いているタブに当て直してもらう
+    func setZoom(_ value: Double, profileID: UUID, host: String, persist: Bool = true) {
+        guard SiteZoom.isValid(value), !host.isEmpty else { return }
+        let index = state.profiles.firstIndex { $0.id == profileID }
+        if persist, let index {
+            var zoom = state.profiles[index].zoom ?? [:]
+            if SiteZoom.isDefault(value) { zoom[host] = nil } else { zoom[host] = value }
+            guard zoom != (state.profiles[index].zoom ?? [:]) else {
+                onEvent?(.zoomChanged(profileID: profileID, host: host))
+                return
+            }
+            transientZoom[profileID]?[host] = nil
+            state.profiles[index].zoom = zoom.isEmpty ? nil : zoom
+            commit()
+        } else {
+            if SiteZoom.isDefault(value) { transientZoom[profileID]?[host] = nil } else { transientZoom[profileID, default: [:]][host] = value }
+        }
+        onEvent?(.zoomChanged(profileID: profileID, host: host))
+    }
+
+    /// 設定から：そのサイトの拡大率を忘れる
+    func removeZoom(profileID: UUID, host: String) {
+        setZoom(1, profileID: profileID, host: host)
     }
 
     func dataStoreRemoved(_ dataStoreID: UUID) {

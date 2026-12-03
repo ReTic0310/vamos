@@ -214,6 +214,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
         urlBar.onTranslate = { [weak self] in self?.translatePage(nil) }
+        urlBar.onResetZoom = { [weak self] in self?.actualSize(nil) }
         findBar.onClose = { [weak self] in self?.closeFindBar(focusPage: true) }
 
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
@@ -237,6 +238,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 翻訳の状態が変わった
     func translatorChanged(_ id: UUID) {
         if id == browser.selectedTabID { updateTranslateButton() }
+    }
+
+    /// タブの拡大率が変わった
+    func zoomChanged(_ id: UUID) {
+        if id == browser.selectedTabID { updateZoomBadge() }
     }
 
     /// 短い知らせ（ダウンロードを始めた、など）
@@ -300,6 +306,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         // 写しのあいだは、URL バーを写したときのまま止める
         urlBar.show(selected.flatMap { snapshots[$0]?.url } ?? browser.selectedTab?.url)
         updateTranslateButton()
+        updateZoomBadge()
         findBar.render()
         if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
@@ -619,20 +626,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func reloadPage(_ sender: Any?) { currentWebView?.reload() }
     @objc func stopLoading(_ sender: Any?) { currentWebView?.stopLoading() }
 
-    /// 拡大縮小はタブごとに変え、保存しない（9.0）
-    private static let zoomSteps: [CGFloat] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    /// 拡大縮小は、サイト（ホスト名）ごとにプロファイルごとに覚える（9.0）
+    @objc func zoomIn(_ sender: Any?) { changeZoom(.zoomIn) }
+    @objc func zoomOut(_ sender: Any?) { changeZoom(.zoomOut) }
+    @objc func actualSize(_ sender: Any?) { changeZoom(.reset) }
 
-    @objc func zoomIn(_ sender: Any?) {
-        guard let webView = currentWebView else { return }
-        webView.pageZoom = Self.zoomSteps.first { $0 > webView.pageZoom + 0.001 } ?? webView.pageZoom
+    private func changeZoom(_ change: TabRuntime.ZoomChange) {
+        guard let id = browser.selectedTabID, runtime.webView(for: id) != nil else { return }
+        runtime.changeZoom(id, change)
     }
 
-    @objc func zoomOut(_ sender: Any?) {
-        guard let webView = currentWebView else { return }
-        webView.pageZoom = Self.zoomSteps.last { $0 < webView.pageZoom - 0.001 } ?? webView.pageZoom
+    private func updateZoomBadge() {
+        urlBar.showZoom(browser.selectedTabID.map(runtime.zoom(of:)) ?? 1)
     }
-
-    @objc func actualSize(_ sender: Any?) { currentWebView?.pageZoom = 1 }
 
     @objc func printPage(_ sender: Any?) {
         guard let webView = currentWebView, let window else { return }

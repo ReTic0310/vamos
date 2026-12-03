@@ -45,6 +45,7 @@ final class WindowManager {
         runtime.onNavigationStateChange = { id in targets().forEach { $0.navigationStateChanged(id) } }
         runtime.onAudioChange = { _ in targets().forEach { $0.render() } }
         runtime.translator.onChange = { id in targets().forEach { $0.translatorChanged(id) } }
+        runtime.onZoomChange = { id, _ in targets().forEach { $0.zoomChanged(id) } }
         runtime.translator.onNotice = { [weak self] text in
             let key = self?.keyController
             (targets().first { $0 === key } ?? targets().first)?.showNotice(text)

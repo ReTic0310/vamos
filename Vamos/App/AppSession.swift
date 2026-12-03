@@ -60,6 +60,7 @@ final class AppSession {
             runtime.passkeys.store.deleteAll(profileID: id)
             runtime.passwords.store.deleteAll(profileID: id)
         case .blockerExceptionsChanged: runtime.refreshBlocker()
+        case .zoomChanged(let profileID, let host): runtime.applyZoom(profileID: profileID, host: host)
         }
     }
 

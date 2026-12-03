@@ -369,6 +369,17 @@ struct ProfileSettingsView: View {
                 }
             }
         }
+        BoxHead(text: "サイトごとの拡大率")
+        Panel {
+            if model.selectedZoomSites.isEmpty {
+                SettingRow(title: "まだありません", note: "ページで ⌘+ / ⌘- を押すと、そのサイトの拡大率を覚えます。⌘0 で 100% に戻します") { EmptyView() }
+            }
+            ForEach(model.selectedZoomSites, id: \.host) { site in
+                SettingRow(title: site.host, note: SiteZoom.percent(site.zoom)) {
+                    MiniButton(symbol: "xmark.circle.fill", help: "100% に戻す") { model.removeZoom(site.host) }
+                }
+            }
+        }
     }
 }
 

@@ -37,6 +37,7 @@ final class PrivateSession {
         case .load(let id, let url): runtime.load(url, in: id)
         case .discard(let ids, let remove): runtime.discard(ids, removeSavedState: remove)
         case .blockerExceptionsChanged: runtime.refreshBlocker()
+        case .zoomChanged(let profileID, let host): runtime.applyZoom(profileID: profileID, host: host)
         case .removeDataStore, .profileRemoved: break
         }
     }
