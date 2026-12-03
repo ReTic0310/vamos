@@ -528,14 +528,20 @@ private final class ClearButton: HoverView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// 文字の実際の大きさ（intrinsicContentSize は余白の分だけ足りず、末尾が切れていた）
+    private var textSize: NSSize {
+        let size = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 1000, height: 100)) ?? label.intrinsicContentSize
+        return NSSize(width: ceil(size.width) + 2, height: ceil(size.height))
+    }
+
     override var intrinsicContentSize: NSSize {
-        let size = label.intrinsicContentSize
+        let size = textSize
         return NSSize(width: size.width + 12, height: size.height + 4)
     }
 
     override func layout() {
         super.layout()
-        let size = label.intrinsicContentSize
+        let size = textSize
         label.frame = NSRect(x: 6, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
     }
 
@@ -571,6 +577,8 @@ private final class Cell: NSTableCellView {
     private var row: SidebarOutline.Row?
     private var titleTrailing: NSLayoutConstraint!
     private var titleBeforeAudio: NSLayoutConstraint!
+    /// × や戻るのボタンが出ているときは、題名をその手前で切る（「…」と重ねない）
+    private var titleBeforeAccessory: NSLayoutConstraint!
     private var audioAtEdge: NSLayoutConstraint!
     private var audioBeforeAccessory: NSLayoutConstraint!
     private var titleCenter: NSLayoutConstraint!
@@ -612,6 +620,7 @@ private final class Cell: NSTableCellView {
         titleTrailing = title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -(Theme.sidebarInset + 8))
         titleCenter = title.centerYAnchor.constraint(equalTo: centerYAnchor)
         titleBeforeAudio = title.trailingAnchor.constraint(lessThanOrEqualTo: audioButton.leadingAnchor, constant: -2)
+        titleBeforeAccessory = title.trailingAnchor.constraint(lessThanOrEqualTo: accessory.leadingAnchor, constant: -2)
         audioAtEdge = audioButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Theme.sidebarInset + 6))
         audioBeforeAccessory = audioButton.trailingAnchor.constraint(equalTo: accessory.leadingAnchor)
         NSLayoutConstraint.activate([
@@ -691,6 +700,7 @@ private final class Cell: NSTableCellView {
             accessory.isHidden = true
         }
         accessory.needsDisplay = true
+        titleBeforeAccessory.isActive = !accessory.isHidden
         updateAudio()
     }
 
