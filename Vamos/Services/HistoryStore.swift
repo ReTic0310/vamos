@@ -36,27 +36,38 @@ enum HistoryWeight {
 }
 
 /// 閲覧履歴（F-13、7.3）。プロファイルごとに分ける。
-/// 読むのはメモリ上の写しから（コマンドバーの入力のたびに引くため）。書くのは SQLite へ、直列のキューで後から
+/// 読むのはメモリ上の写しから（コマンドバーの入力のたびに引くため）。書くのは SQLite へ、直列のキューで後から。
+/// 起動を待たせないよう、読み込みは裏のキューで始めておき、初めて使うときに受け取る（終わっていなければそこで待つ）
 @MainActor
 final class HistoryStore {
     /// 保持は最終訪問から 1 年
     static let retention: TimeInterval = 365 * 24 * 3600
     private var entries: [UUID: [String: HistoryEntry]] = [:]
+    /// 裏での読み込みを受け取った
+    private var isLoaded = false
     private let database: HistoryDatabase?
 
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?, now: Date = Date()) {
         database = file.flatMap(HistoryDatabase.init(url:))
-        guard let database else { return }
-        database.prune(before: now.addingTimeInterval(-Self.retention))
-        for (profileID, entry) in database.loadAll() {
-            entries[profileID, default: [:]][entry.url.absoluteString] = entry
+        guard let database else {
+            isLoaded = true
+            return
         }
+        database.startLoading(prunedBefore: now.addingTimeInterval(-Self.retention))
+    }
+
+    /// 裏での読み込みの結果を受け取る（済んでいなければ待つ）。写しを使う前に必ず呼ぶ
+    private func loadIfNeeded() {
+        guard !isLoaded else { return }
+        isLoaded = true
+        entries = database?.takeLoaded() ?? [:]
     }
 
     /// 一番上の枠で確定した http・https のページを記録する
     func record(profileID: UUID, url: URL, title: String?, weight: Double, at now: Date = Date()) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        loadIfNeeded()
         let key = url.absoluteString
         var entry = entries[profileID]?[key]
             ?? HistoryEntry(url: url, host: HistoryEntry.host(of: url), title: "", score: 0, lastVisit: now)
@@ -69,6 +80,7 @@ final class HistoryStore {
 
     /// 題名は変わるたびに更新する
     func updateTitle(profileID: UUID, url: URL, title: String) {
+        loadIfNeeded()
         let key = url.absoluteString
         guard !title.isEmpty, var entry = entries[profileID]?[key], entry.title != title else { return }
         entry.title = title
@@ -78,16 +90,19 @@ final class HistoryStore {
 
     /// そのプロファイルの履歴（順不同）
     func all(profileID: UUID) -> [HistoryEntry] {
-        Array((entries[profileID] ?? [:]).values)
+        loadIfNeeded()
+        return Array((entries[profileID] ?? [:]).values)
     }
 
     /// 1 件消す（ライブラリの履歴から）
     func remove(profileID: UUID, url: URL) {
+        loadIfNeeded()
         guard entries[profileID]?.removeValue(forKey: url.absoluteString) != nil else { return }
         database?.delete(profileID: profileID, url: url)
     }
 
     func clear(profileID: UUID) {
+        loadIfNeeded()
         entries[profileID] = nil
         database?.delete(profileID: profileID)
     }
@@ -188,8 +203,31 @@ private final class HistoryDatabase: @unchecked Sendable {
         return sqlite3_column_int(statement, 0)
     }
 
-    func loadAll() -> [(UUID, HistoryEntry)] {
+    /// 裏での読み込みの結果（キューの上でだけ触る）
+    private var loaded: [UUID: [String: HistoryEntry]] = [:]
+
+    /// 古いものを消してから、すべてを読む。キューの上で行い、結果は `takeLoaded` で受け取る
+    func startLoading(prunedBefore date: Date) {
+        queue.async { [self] in
+            pruneOnQueue(before: date)
+            var result: [UUID: [String: HistoryEntry]] = [:]
+            for (profileID, entry) in loadAllOnQueue() {
+                result[profileID, default: [:]][entry.url.absoluteString] = entry
+            }
+            loaded = result
+        }
+    }
+
+    /// 読み込みの結果を受け取る。まだ終わっていなければ、終わるまで待つ（同じ直列のキューなので順に並ぶ）
+    func takeLoaded() -> [UUID: [String: HistoryEntry]] {
         queue.sync {
+            defer { loaded = [:] }
+            return loaded
+        }
+    }
+
+    private func loadAllOnQueue() -> [(UUID, HistoryEntry)] {
+        do {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, "SELECT profile_id, url, host, title, score, last_ts FROM urls", -1, &statement, nil) == SQLITE_OK else { return [] }
@@ -253,8 +291,8 @@ private final class HistoryDatabase: @unchecked Sendable {
         }
     }
 
-    func prune(before date: Date) {
-        queue.sync {
+    private func pruneOnQueue(before date: Date) {
+        do {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE last_ts < ?", -1, &statement, nil) == SQLITE_OK else { return }
