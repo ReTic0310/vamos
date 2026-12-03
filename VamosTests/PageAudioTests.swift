@@ -43,7 +43,7 @@ struct PageAudioTests {
     /// WebView より観察を長く持っても、観察が WebView を持っているので落ちない
     @Test func 観察はWebViewより後に捨てても落ちない() {
         var webView: WKWebView? = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        weak var weakWebView = webView
+        weak let weakWebView = webView
         var observer: KeyObserver? = KeyObserver(webView!, key: PageAudio.observedKey) {}
         webView = nil
         // 観察が強く持つので、まだ生きている（先に解放されて KVO が壊れない）

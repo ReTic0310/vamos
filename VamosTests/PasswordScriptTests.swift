@@ -218,7 +218,7 @@ final class PasswordServiceTests {
         // 読み込んだだけでは何も入れない
         #expect(try await webView.callAsyncJavaScript("return document.getElementById('pw').value", contentWorld: .page) as? String == "")
         // 一番上の枠：同じオリジンの候補だけが出て、選ぶと入る
-        try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("document.getElementById('pw').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))", contentWorld: .page)
         #expect(await wait { passwords.menu != nil })
         let main = try #require(passwords.lastField)
         #expect(main.frame.isMainFrame)
@@ -233,7 +233,7 @@ final class PasswordServiceTests {
         // 別サイトの iframe：候補を出さず、入れもしない
         passwords.hideMenu(notifyPage: false)
         // 一番上のページから iframe に頼み、iframe の中の欄にフォーカスを当てさせる
-        try await webView.callAsyncJavaScript("document.querySelector('iframe').contentWindow.postMessage('focus', '*')", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("document.querySelector('iframe').contentWindow.postMessage('focus', '*')", contentWorld: .page)
         #expect(await wait { passwords.lastField.map { !$0.frame.isMainFrame } == true })
         let inFrame = try #require(passwords.lastField)
         let child = inFrame.frame
@@ -267,7 +267,7 @@ final class PasswordServiceTests {
         webView.loadHTMLString(PasswordScriptTests.loginHTML, baseURL: URL(string: "https://example.com/login"))
         try await waiter.wait()
         func submit(_ password: String) async throws {
-            try await webView.callAsyncJavaScript("""
+            _ = try await webView.callAsyncJavaScript("""
                 document.getElementById('user').value = 'tao';
                 document.getElementById('pw').value = pw;
                 document.getElementById('pw').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
