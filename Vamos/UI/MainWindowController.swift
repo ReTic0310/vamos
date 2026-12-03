@@ -299,11 +299,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             NSLayoutConstraint.activate(mode == .toolbar ? toolbarConstraints : hoverConstraints)
             isURLBarShown = false
         }
-        // toolbar では、サイドバーを隠していると信号機がバーに来るので、その分だけ左を空ける
-        let trafficLightsInBar = mode == .toolbar && !pinned
-        // toolbar は Web 表示の板の幅に合わせ、URL を板の真ん中に置く。隠しているときは窓の左端から（信号機の分を空ける）
+        // toolbar は Web 表示の板の幅に合わせ、URL を板の真ん中に置く。隠しているときは窓の左端から
         toolbarLeading.constant = pinned ? 0 : -margin
-        urlBar.configure(mode: mode, showsControls: !pinned, leading: mode == .toolbar ? (pinned ? 6 : 78) : 6)
+        urlBar.configure(mode: mode, showsControls: !pinned, leading: 6)
         urlBar.alphaValue = mode == .toolbar || isURLBarShown ? 1 : 0
         urlBar.isHidden = mode == .hover && !isURLBarShown
 
@@ -316,54 +314,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             root.layoutSubtreeIfNeeded()
         }
         if animated { Theme.animate(Theme.slide, changes) } else { changes() }
-        setTrafficLightsHidden(!pinned && !isFloatingShown && !trafficLightsInBar)
+        hideSystemTrafficLights()
     }
 
-    private func setTrafficLightsHidden(_ hidden: Bool) {
-        for button in trafficLights {
-            button.isHidden = hidden
-            button.alphaValue = lightsRevealed ? 1 : 0
-        }
-        watchTrafficLights()
-    }
-
-    // MARK: - 信号機のボタン
-
-    /// 信号機のボタンはふだん透明にし、ポインタを寄せたときだけ出す（押せるのは出ているときだけ。⌘W・⌘M・⌃⌘F は常に効く）
-    private var lightsRevealed = false
-    private let lightsWatcher = HoverWatcher()
-    private var lightsArea: NSTrackingArea?
-    private var lightsHideTask: Task<Void, Never>?
-
-    private var trafficLights: [NSButton] {
-        [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window?.standardWindowButton($0) }
-    }
-
-    /// 3 つのボタンの周り（少し広め）に見張りの範囲を置く。ボタンの親（タイトルバー）に付けるので、上に何が重なっても拾える
-    private func watchTrafficLights() {
-        guard let first = trafficLights.first, let container = first.superview else { return }
-        if let lightsArea { container.removeTrackingArea(lightsArea) }
-        let union = trafficLights.reduce(NSRect.null) { $0.union($1.frame) }
-        let area = NSTrackingArea(rect: union.insetBy(dx: -10, dy: -8), options: [.mouseEnteredAndExited, .activeAlways], owner: lightsWatcher)
-        container.addTrackingArea(area)
-        lightsArea = area
-        lightsWatcher.onEnter = { [weak self] in self?.revealTrafficLights(true) }
-        lightsWatcher.onExit = { [weak self] in self?.revealTrafficLights(false) }
-    }
-
-    private func revealTrafficLights(_ reveal: Bool) {
-        lightsHideTask?.cancel()
-        if reveal {
-            lightsRevealed = true
-            Theme.animate(0.15) { for button in self.trafficLights { button.animator().alphaValue = 1 } }
-        } else {
-            // 離れてすぐ消すと、押そうとして少し外れたときに消えてしまう
-            lightsHideTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(500))
-                guard let self, !Task.isCancelled else { return }
-                self.lightsRevealed = false
-                Theme.animate(0.2) { for button in self.trafficLights { button.animator().alphaValue = 0 } }
-            }
+    /// macOS の信号機のボタンは使わない（自前の WindowControls を、サイドバーの最上段と URL バーに置く）
+    private func hideSystemTrafficLights() {
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window?.standardWindowButton(type)?.isHidden = true
         }
     }
 

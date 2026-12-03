@@ -51,23 +51,31 @@ final class NavigationButtons: NSStackView {
     }
 }
 
-/// サイドバーの最上段（Arc と同じ）：信号機のボタン、サイドバーの切り替え、戻る・進む・再読み込み。
+/// サイドバーの最上段（Arc と同じ）：信号機のボタン（ふだんは畳む）、サイドバーの切り替え、戻る・進む・再読み込み。
 /// 空いている所をつかむとウィンドウを動かせる
 @MainActor
 final class SidebarHeader: NSView {
+    let controls = WindowControls()
     let toggle = IconButton("sidebar.left", "サイドバーを隠す（⌘S）")
     let navigation = NavigationButtons()
+    private let leftGroup = NSStackView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        addSubview(toggle)
+        leftGroup.orientation = .horizontal
+        leftGroup.spacing = 4
+        leftGroup.translatesAutoresizingMaskIntoConstraints = false
+        leftGroup.addArrangedSubview(controls)
+        leftGroup.addArrangedSubview(toggle)
+        addSubview(leftGroup)
         addSubview(navigation)
+        controls.attach(to: self, group: leftGroup)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Theme.headerHeight),
-            // 信号機（窓の左から 12〜72pt）の右
-            toggle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 76),
-            toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 信号機を畳んでいるときは、切り替えのボタンが左へ詰まる
+            leftGroup.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            leftGroup.centerYAnchor.constraint(equalTo: centerYAnchor),
             navigation.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.sidebarInset),
             navigation.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -80,8 +88,115 @@ final class SidebarHeader: NSView {
 
     func redraw() {
         toggle.needsDisplay = true
+        controls.needsDisplay = true
         navigation.redraw()
     }
+}
+
+/// 信号機のボタン（閉じる・しまう・フルスクリーン）を自前で描く。macOS のものは使わない（隠すと場所が残り、ホバーで記号が出るため）。
+/// ふだんは幅 0 に畳み、親の左端の細い帯にポインタを寄せると広げる。離れたらすぐ畳む。記号は出さない
+@MainActor
+final class WindowControls: NSView {
+    private static let diameter: CGFloat = 12
+    private static let gap: CGFloat = 8
+    private static let expandedWidth: CGFloat = diameter * 3 + gap * 2 + 6
+    private var width: NSLayoutConstraint!
+    private(set) var isExpanded = false
+    private weak var host: NSView?
+    private var area: NSTrackingArea?
+    private var pressed: Int?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+        width = widthAnchor.constraint(equalToConstant: Self.expandedWidth)
+        NSLayoutConstraint.activate([width, heightAnchor.constraint(equalToConstant: Self.diameter + 8)])
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// 見張る相手（ヘッダーや URL バー）。畳んでいる間は左端の帯、広げている間はボタンの所まで
+    func attach(to host: NSView, group: NSView) {
+        self.host = host
+        updateArea()
+    }
+
+    private func updateArea() {
+        guard let host else { return }
+        if let area { host.removeTrackingArea(area) }
+        let reach = isExpanded ? (frame.maxX > 0 ? convert(bounds, to: host).maxX + 4 : Self.expandedWidth + 16) : 14
+        let area = NSTrackingArea(rect: NSRect(x: 0, y: 0, width: reach, height: host.bounds.height),
+                                  options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        host.addTrackingArea(area)
+        self.area = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { setExpanded(true) }
+    override func mouseExited(with event: NSEvent) { setExpanded(false) }
+
+    func setExpanded(_ expanded: Bool) {
+        guard expanded != isExpanded else { return }
+        isExpanded = expanded
+        Theme.animate(0.14) { [self] in
+            isHidden = !expanded
+            superview?.layoutSubtreeIfNeeded()
+        }
+        updateArea()
+    }
+
+    private func rect(_ index: Int) -> NSRect {
+        let d = Self.diameter
+        return NSRect(x: 6 + CGFloat(index) * (d + Self.gap), y: (bounds.height - d) / 2, width: d, height: d)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let active = window?.isKeyWindow ?? true
+        let colors: [NSColor] = active
+            ? [NSColor(hex: "#ff5f57")!, NSColor(hex: "#febc2e")!, NSColor(hex: "#28c840")!]
+            : Array(repeating: Theme.colors.fg.withAlphaComponent(0.22), count: 3)
+        for (i, color) in colors.enumerated() {
+            (pressed == i ? color.blended(withFraction: 0.25, of: .black) ?? color : color).setFill()
+            NSBezierPath(ovalIn: rect(i)).fill()
+        }
+    }
+
+    private func index(at event: NSEvent) -> Int? {
+        let point = convert(event.locationInWindow, from: nil)
+        return (0..<3).first { rect($0).insetBy(dx: -3, dy: -4).contains(point) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = index(at: event)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let hit = index(at: event)
+        defer { pressed = nil; needsDisplay = true }
+        guard let hit, hit == pressed, let window else { return }
+        setExpanded(false)
+        switch hit {
+        case 0: window.performClose(nil)
+        case 1: window.miniaturize(nil)
+        default: window.toggleFullScreen(nil)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard let window else { return }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyChanged), name: name, object: window)
+        }
+    }
+
+    @objc private func keyChanged() { needsDisplay = true }
 }
 
 /// URL バー（10.2）。2 つの出し方がある：
@@ -90,6 +205,7 @@ final class SidebarHeader: NSView {
 /// どちらも、真ん中に URL（登録可能なドメインを濃く）とリンクのコピー、サイドバーを隠しているときは左に操作のボタンを置く
 @MainActor
 final class URLBar: NSView {
+    let controls = WindowControls()
     let toggle = IconButton("sidebar.left", "サイドバーを出す（⌘S）")
     let navigation = NavigationButtons()
     private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 24)
@@ -123,6 +239,7 @@ final class URLBar: NSView {
         left.orientation = .horizontal
         left.spacing = 2
         left.translatesAutoresizingMaskIntoConstraints = false
+        left.addArrangedSubview(controls)
         left.addArrangedSubview(toggle)
         left.addArrangedSubview(navigation)
         center.orientation = .horizontal
@@ -137,6 +254,7 @@ final class URLBar: NSView {
         translate.onClick = { [weak self] in self?.onTranslate?() }
         addSubview(left)
         addSubview(center)
+        controls.attach(to: self, group: left)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
         NSLayoutConstraint.activate([
             leftLeading,
