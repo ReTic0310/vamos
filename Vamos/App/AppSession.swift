@@ -40,7 +40,8 @@ final class AppSession {
             guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
             history.record(profileID: profileID, url: url, title: nil, weight: weight)
         }
-        runtime.onTitleChange = { [weak browser, weak history] id, url, title in
+        runtime.onTitleChange = { [weak browser, weak history, weak routing] id, url, title in
+            routing?.titleChanged(id, url: url, title: title)
             guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
             history.updateTitle(profileID: profileID, url: url, title: title)
         }

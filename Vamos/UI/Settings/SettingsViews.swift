@@ -223,10 +223,13 @@ struct GeneralSettingsView: View {
                     }
                 }
                 if model.hasRouting {
-                    SettingRow(title: "リンクを合う Space で開く", note: "ほかのアプリで開いたリンクを、そのサイトをよく使う Space（ログインしているプロファイル）で開きます。はっきりしないときは今の Space で開きます。記録はこの Mac の中だけに置き、サイトのドメインと回数だけを覚えます") {
+                    SettingRow(title: "リンクを合う Space で開く", note: "ほかのアプリで開いたリンクを、ふだんそのリンクを使う Space（ログインしているプロファイル）で開きます。はっきりしないときは今の Space で開きます。学んだ内容はこの Mac の中だけに置きます") {
                         SmallToggle(isOn: $model.routingEnabled)
                     }
-                    SettingRow(title: "学習した内容", note: "どの Space でどのサイトを使うかの記録を消します") {
+                    SettingRow(title: "会議のリンクに予定を使う", note: "Google Meet・Zoom のリンクを、その会議の予定があるカレンダーのアカウントで開きます（カレンダーは読むだけ）") {
+                        SmallToggle(isOn: $model.routingCalendar)
+                    }
+                    SettingRow(title: "学習した内容", note: "どのリンクをどの Space で使うかの記録を消します") {
                         Button("消す…") { model.clearRouting() }
                     }
                 }

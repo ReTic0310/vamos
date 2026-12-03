@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: MainWindowController?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
+    /// 外部リンクの振り分けの中身（oEmbed・カレンダー）を取りに行くもの
+    private var routingContent: RoutingContentFetcher?
     /// Web エンジンの更新の見張り（11.2）
     private var webKitWatcher: WebKitUpdateWatcher?
     /// 保存場所の鍵。終了まで持つ
@@ -77,11 +79,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowController?.showWindow(nil)
             browser?.selectTab(id)
         }
-        // 外部リンクを別の Space で開いたら、そのタブに小さく知らせる（9.15）
-        session.routing.showNotice = { [weak runtime] tabID, name, undo in
-            guard let view = runtime?.view(for: tabID) else { return }
-            view.showRouteNotice(RouteNoticeView(message: "「\(name)」で開きました", actionTitle: "今のSpaceで開き直す", action: undo))
-        }
+        // 外部リンクの振り分け（9.15）：動画の題名・チャンネルと会議の予定を手がかりにし、決めかねたら Apple Intelligence に聞く。何も知らせない
+        let router = session.routing.router
+        let fetcher = RoutingContentFetcher(calendarEnabled: { [weak router] in router?.calendarEnabled ?? false })
+        session.routing.contentSource = { [weak fetcher] url, date in await fetcher?.content(for: url, at: date) }
+        routingContent = fetcher
+        if AppleIntelligenceAdvisor.isAvailable { session.routing.advisor = AppleIntelligenceAdvisor() }
         // パスワードの候補の「パスワードを管理…」（9.7）
         runtime.passwords.onManage = { [weak self] in self?.showPasswords(nil) }
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
