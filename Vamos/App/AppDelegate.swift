@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var archiveTask: Task<Void, Never>?
     /// Web エンジンの更新の見張り（11.2）
     private var webKitWatcher: WebKitUpdateWatcher?
+    /// 保存場所の鍵。終了まで持つ
+    private var instanceLock: InstanceLock?
     /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
     private var pendingURLs: [URL] = []
 
@@ -32,7 +34,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = MainMenu.make()
 
-        let session = AppSession(directory: StateStore.defaultDirectory())
+        // 同じ保存場所を使う Vamos がほかに動いていたら（開発版と配布版など）、書き合って変更を失わないよう、こちらは開かない
+        let directory = StateStore.defaultDirectory()
+        guard let lock = InstanceLock(directory: directory) else {
+            let alert = NSAlert()
+            alert.messageText = "Vamos はすでに起動しています"
+            alert.informativeText = "同じデータを 2 つの Vamos で同時に開くと、片方の変更が失われます。先に起動した Vamos を使ってください。"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        instanceLock = lock
+
+        let session = AppSession(directory: directory)
+        // passwords.json を失っても、キーチェーンの項目から記録を戻す（13 章）。UI テストでは利用者の項目を読まない
+        if !StateStore.isUITest {
+            session.runtime.passwords.store.recoverFromKeychain(fallbackProfileID: session.browser.state.profiles[0].id)
+        }
         let store = session.store, browser = session.browser, runtime = session.runtime, history = session.history
         let favicons = FaviconStore(directory: store.directory)
         let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons, history: history)

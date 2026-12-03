@@ -63,8 +63,10 @@ enum ArcImport {
             if let id = item["id"] as? String { items[id] = item }
         }
 
+        // 同じ項目は 1 度だけたどる。自分や親を子に持つ壊れたファイルで、たどる数が指数的に増えて止まらなくならないように
+        var visited = Set<String>()
         func build(_ id: String, _ depth: Int) -> [Item] {
-            guard depth <= maxDepth, let item = items[id] else { return [] }
+            guard depth <= maxDepth, let item = items[id], visited.insert(id).inserted else { return [] }
             let data = item["data"] as? [String: Any] ?? [:]
             let childIDs = (item["childrenIds"] as? [Any])?.compactMap { $0 as? String } ?? []
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }

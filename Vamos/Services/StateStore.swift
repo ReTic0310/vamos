@@ -2,10 +2,13 @@ import Foundation
 import os
 
 /// state.json の読み書き（13 章）。
-/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードと書き込みは専用の直列キュー
-/// - 一時ファイルに書いてから置き換える
-/// - 控えは 2 つ：`state.prev.json`（起動時に正常に読めた直後の写し）と `state.daily.json`（その日の最初の書き込みの前の写し）
-/// - どれも読めなければ空の状態で起動し、読めなかったファイルは改名して残す。既存のファイルを上書きしない（N-14）
+/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードと書き込みは専用の直列キュー（メインを止めない）
+/// - 一時ファイルに書いてディスクへ届けてから置き換える。書く前に、読み戻せることを確かめる
+/// - 同じ中身を `state.mirror.json` にも書く。片方だけ壊れても最新を失わない
+/// - 控え：`state.prev.json`（起動時に正常に読めた直後の写し）、`state.daily.json`（その日の最初の書き込みの前の写し）、
+///   `backups/state-<日時>.json`（その時間の最初の書き込みの写し。24 時間分を 1 時間ごと、7 日分を 1 日ごと）
+/// - 一部だけ読めないときは、読めるところを残す。どれも読めなければ空の状態で起動する。
+///   読めなかったファイルは改名して残し、既存のファイルを上書きしない（N-14）
 @MainActor
 final class StateStore {
     struct LoadResult {
@@ -15,6 +18,8 @@ final class StateStore {
     }
 
     nonisolated static let debounce: Duration = .milliseconds(500)
+    /// 一部を読めなかった state.json を、控えより優先して使う上限（落とした項目の数）
+    nonisolated static let salvageLimit = 3
 
     let directory: URL
     private let queue = DispatchQueue(label: "Vamos.StateStore")
@@ -47,40 +52,64 @@ final class StateStore {
     var stateURL: URL { directory.appending(path: "state.json") }
     var prevURL: URL { directory.appending(path: "state.prev.json") }
     var dailyURL: URL { directory.appending(path: "state.daily.json") }
+    /// state.json と同じ中身。片方だけが壊れても（同期のツール、ディスクの傷）、最新の状態を失わない
+    var mirrorURL: URL { directory.appending(path: "state.mirror.json") }
+    var snapshots: Snapshots { Snapshots(directory: directory.appending(path: "backups", directoryHint: .isDirectory), name: "state") }
 
     // MARK: - 読み込み
 
     func load() -> LoadResult {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: stateURL.path) && !fm.fileExists(atPath: prevURL.path) && !fm.fileExists(atPath: dailyURL.path) {
+        let backups = backupsNewestFirst()
+        if !DurableFile.exists(stateURL), !DurableFile.exists(mirrorURL), !backups.contains(where: DurableFile.exists) {
             return LoadResult(state: .initial(), notice: nil)
         }
 
         if let state = read(stateURL) {
-            copyReplacing(stateURL, to: prevURL)
+            // 読めない前回の控えは、上書きする前に残す
+            if DurableFile.exists(prevURL), read(prevURL) == nil { DurableFile.moveAside(prevURL, now: now()) }
+            Self.copyReplacing(stateURL, to: prevURL)
+            // 控えの新しさを同じ時計で比べるため、写した時刻を記す
+            try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: prevURL.path)
             return LoadResult(state: state.repaired(), notice: nil)
         }
-        for backup in [prevURL, dailyURL] {
+
+        if let state = readMirror() {
+            return LoadResult(state: state.repaired(), notice: "前回の状態ファイルを読めなかったため、同じ中身の写しから読みました。元のファイルは保存場所に残してあります。")
+        }
+
+        // 一部だけ読めない：落としたものが少なければ、控え（古い）よりこちらを使う。元のファイルは残す
+        let salvaged = DurableFile.exists(stateURL) ? salvage(stateURL) : nil
+        if let salvaged, salvaged.dropped <= Self.salvageLimit {
+            logger.error("state.json の一部を読めず、\(salvaged.dropped) 件を落として読んだ")
+            DurableFile.moveAside(stateURL, now: now())
+            return LoadResult(state: salvaged.state, notice: Self.partialNotice)
+        }
+
+        for backup in backups {
             if let state = read(backup) {
                 logger.error("state.json を読めず、控え \(backup.lastPathComponent, privacy: .public) から読んだ")
-                // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが日ごとの控えへ写して、
+                // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが控えへ写して、
                 // 読める控えを壊れたもので上書きしてしまう（N-14）
-                if fm.fileExists(atPath: stateURL.path) {
-                    try? fm.moveItem(at: stateURL, to: brokenURL("state", stamp: Self.stamp(now())))
-                }
-                return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。")
+                DurableFile.moveAside(stateURL, now: now())
+                return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。元のファイルは保存場所に残してあります。")
             }
         }
 
-        // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
-        let stamp = Self.stamp(now())
-        for url in [stateURL, prevURL, dailyURL] where fm.fileExists(atPath: url.path) {
-            try? fm.moveItem(at: url, to: brokenURL(url.deletingPathExtension().lastPathComponent, stamp: stamp))
+        // 控えもすべて読めない：最新のものから、読めるところだけでも拾う
+        let stamp = now()
+        if let salvaged = salvaged ?? backups.lazy.compactMap({ self.salvage($0) }).first {
+            DurableFile.moveAside(stateURL, now: stamp)
+            return LoadResult(state: salvaged.state, notice: Self.partialNotice)
         }
+
+        // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
+        for url in [stateURL, prevURL, dailyURL] { DurableFile.moveAside(url, now: stamp) }
         logger.error("状態ファイルをどれも読めなかった")
         return LoadResult(state: .initial(), notice: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。")
     }
+
+    nonisolated static let partialNotice = "前回の状態の一部を読めなかったため、読めたところから復元しました。元のファイルは保存場所に残してあります。"
 
     private func read(_ url: URL) -> BrowserState? {
         guard let data = try? Data(contentsOf: url) else { return nil }
@@ -88,14 +117,47 @@ final class StateStore {
             return try StateMigration.decode(data) { version in
                 // 移行の前に、元のファイルを state.v<N>.json として残す
                 let keep = directory.appending(path: "state.v\(version).json")
-                if !FileManager.default.fileExists(atPath: keep.path) {
-                    try? data.write(to: keep, options: .atomic)
+                if !DurableFile.exists(keep) {
+                    try? DurableFile.write(data, to: keep)
                 }
             }
         } catch {
             logger.error("\(url.lastPathComponent, privacy: .public) を読めない：\(String(describing: error), privacy: .public)")
             return nil
         }
+    }
+
+    /// 控えを新しい順に：state.prev.json と state.daily.json は書いた時刻、世代の控えは名前の日時で比べる
+    private func backupsNewestFirst() -> [URL] {
+        let fm = FileManager.default
+        var dated: [(URL, Date)] = [prevURL, dailyURL].compactMap { url in
+            guard DurableFile.exists(url) else { return nil }
+            return (url, ((try? fm.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date) ?? .distantPast)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        for url in snapshots.list() {
+            let stamp = String(url.lastPathComponent.dropFirst("state-".count).prefix(15))
+            dated.append((url, formatter.date(from: stamp) ?? .distantPast))
+        }
+        // 同じ時刻なら、もとの並び（prev、daily、世代）を保つ
+        return dated.enumerated().sorted { a, b in a.element.1 != b.element.1 ? a.element.1 > b.element.1 : a.offset < b.offset }.map(\.element.0)
+    }
+
+    /// state.json が読めないとき、写しから読む。読めた写しを state.json に戻し、読めなかった state.json は残す
+    private func readMirror() -> BrowserState? {
+        guard let state = read(mirrorURL) else { return nil }
+        logger.error("state.json を読めず、同じ中身の写しから読んだ")
+        DurableFile.moveAside(stateURL, now: now())
+        Self.copyReplacing(mirrorURL, to: stateURL)
+        return state
+    }
+
+    private func salvage(_ url: URL) -> StateSalvage.Result? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return StateSalvage.salvage(data)
     }
 
     // MARK: - 書き込み
@@ -129,9 +191,9 @@ final class StateStore {
     }
 
     private func writeJob(_ state: BrowserState) -> @Sendable () -> Void {
-        let stateURL = stateURL, dailyURL = dailyURL, directory = directory
+        let stateURL = stateURL, dailyURL = dailyURL, mirrorURL = mirrorURL, directory = directory, snapshots = snapshots
         let date = now()
-        let today = calendar.startOfDay(for: date)
+        let calendar = calendar
         let logger = logger
         return {
             let data: Data
@@ -143,18 +205,34 @@ final class StateStore {
             }
             let fm = FileManager.default
             try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            // その日の最初の書き込みの前に、それまでの state.json を state.daily.json に写す
+            let hasState = fm.fileExists(atPath: stateURL.path)
+            // その日の最初の書き込みの前に、それまでの state.json を state.daily.json に写す。
+            // 時計が戻ったときも、日付が違えば写す（先の日付のまま止まらない）
             let dailyDate = (try? fm.attributesOfItem(atPath: dailyURL.path)[.modificationDate]) as? Date
-            if fm.fileExists(atPath: stateURL.path), dailyDate.map({ $0 < today }) ?? true {
+            if hasState, dailyDate.map({ !calendar.isDate($0, inSameDayAs: date) }) ?? true {
+                if DurableFile.exists(dailyURL), !Self.isReadable(dailyURL) { DurableFile.moveAside(dailyURL, now: date) }
                 Self.copyReplacing(stateURL, to: dailyURL)
                 // 日付の判定を同じ時計で行うため、写した時刻を記す
                 try? fm.setAttributes([.modificationDate: date], ofItemAtPath: dailyURL.path)
             }
+            // 読み戻せないものでは置き換えない（次の起動で読めず、控えに落ちる）
             do {
-                try data.write(to: stateURL, options: .atomic)
+                _ = try StateMigration.decode(data) { _ in }
+            } catch {
+                logger.error("書こうとした状態を読み戻せない。state.json は前のまま：\(String(describing: error), privacy: .public)")
+                try? DurableFile.write(data, to: directory.appending(path: "state.unreadable.json"))
+                return
+            }
+            do {
+                try DurableFile.write(data, to: stateURL)
             } catch {
                 logger.error("state.json の書き込みに失敗：\(String(describing: error), privacy: .public)")
+                return
             }
+            // 写しは前回の state.json と同じ中身なので、壊れていても残さずに置き換えてよい
+            try? DurableFile.write(data, to: mirrorURL)
+            // その時間の最初の書き込みで、世代の控えを置く（初めての起動の日にも控えができる）
+            if !snapshots.hasSnapshot(hourOf: date) { snapshots.take(data, at: date) }
         }
     }
 
@@ -165,32 +243,14 @@ final class StateStore {
 
     // MARK: - 部品
 
-    /// `<name>.broken-<時刻>.json`。同じ秒に前のものがあれば番号を付け、上書きで失わない（N-14）
-    private func brokenURL(_ name: String, stamp: String) -> URL {
-        var url = directory.appending(path: "\(name).broken-\(stamp).json")
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = directory.appending(path: "\(name).broken-\(stamp)-\(n).json")
-            n += 1
-        }
-        return url
-    }
-
-    private func copyReplacing(_ source: URL, to destination: URL) {
-        Self.copyReplacing(source, to: destination)
+    nonisolated private static func isReadable(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url) else { return false }
+        return (try? StateMigration.decode(data) { _ in }) != nil
     }
 
     nonisolated private static func copyReplacing(_ source: URL, to destination: URL) {
         guard let data = try? Data(contentsOf: source) else { return }
-        try? data.write(to: destination, options: .atomic)
-    }
-
-    nonisolated private static func stamp(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return formatter.string(from: date)
+        try? DurableFile.write(data, to: destination)
     }
 }
 

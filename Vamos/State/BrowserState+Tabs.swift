@@ -206,3 +206,51 @@ extension Array where Element == Node {
         }
     }
 }
+
+// MARK: - フォルダの入れ子の上限
+
+extension Folder {
+    /// 入れ子にできる段数。これより深いと JSON の入れ子の上限（512）に近づき、保存も読み込みもできなくなる。
+    /// Arc の取り込み（30 段）より少し深くまで許す
+    static let maxDepth = 32
+}
+
+extension Array where Element == Node {
+    /// フォルダの段数（フォルダがなければ 0）
+    var folderDepth: Int {
+        reduce(0) { depth, node in
+            guard case .folder(let folder) = node else { return depth }
+            return Swift.max(depth, 1 + folder.children.folderDepth)
+        }
+    }
+
+    /// そのフォルダが何段目か（一番上の階層のフォルダが 1）。なければ nil
+    func folderLevel(of id: UUID, level: Int = 1) -> Int? {
+        for node in self {
+            guard case .folder(let folder) = node else { continue }
+            if folder.id == id { return level }
+            if let found = folder.children.folderLevel(of: id, level: level + 1) { return found }
+        }
+        return nil
+    }
+
+    /// そのフォルダを直接含むフォルダ。一番上の階層なら nil
+    func parentFolder(of id: UUID, parent: UUID? = nil) -> UUID? {
+        for node in self {
+            guard case .folder(let folder) = node else { continue }
+            if folder.id == id { return parent }
+            if folder.children.contains(id: id) { return folder.children.parentFolder(of: id, parent: folder.id) }
+        }
+        return nil
+    }
+
+    /// 上限より深いフォルダをほどき、中身を 1 つ上の階層へ出す（中身は失わない）
+    func limitingFolderDepth(level: Int = 1) -> [Node] {
+        flatMap { node -> [Node] in
+            guard case .folder(var folder) = node else { return [node] }
+            if level > Folder.maxDepth { return folder.children.limitingFolderDepth(level: level) }
+            folder.children = folder.children.limitingFolderDepth(level: level + 1)
+            return [.folder(folder)]
+        }
+    }
+}

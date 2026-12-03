@@ -28,7 +28,9 @@ final class StateStoreTests {
 
     /// 保存場所にあるファイルの中身すべて
     private func contents() throws -> [Data] {
-        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).map { try Data(contentsOf: $0) }
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { !$0.hasDirectoryPath }
+            .map { try Data(contentsOf: $0) }
     }
 
     private func sampleState() -> BrowserState {
@@ -74,6 +76,7 @@ final class StateStoreTests {
         store.saveNow(state)
         _ = store.load() // prev を作る
         try Data("{壊れた".utf8).write(to: store.stateURL)
+        try Data("{壊れた".utf8).write(to: store.mirrorURL) // 同じ中身の写しも壊れた
         let result = StateStore(directory: directory).load()
         #expect(result.state == state)
         #expect(result.notice != nil)

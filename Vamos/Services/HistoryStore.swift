@@ -123,14 +123,32 @@ private final class HistoryDatabase: @unchecked Sendable {
 
     init?(url: URL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard open(url) else { return nil }
-        // 壊れたファイルは開けても読めず、そのままでは履歴がずっと記録されない。脇へ残して作り直す
-        if isCorrupt() {
-            sqlite3_close(db)
-            db = nil
-            Self.moveAside(url)
-            logger.error("履歴のファイルが壊れていたので、脇へ残して作り直した")
+        var salvaged: [Row] = []
+        // 壊れた・読めないファイルは開けても読めず、そのままでは履歴がずっと記録されない。
+        // 読める行を拾ってから、-wal と -shm と一緒に脇へ残し、作り直して拾った行を入れる
+        func rebuild() {
+            closeDatabase()
+            let broken = Self.moveAside(url, suffixes: ["", "-wal", "-shm"])
+            salvaged = broken.map(Self.salvage) ?? []
+            logger.error("履歴のファイルを読めず、脇へ残して作り直した（拾えた行 \(salvaged.count)）")
+        }
+        // 確かめるのは読み取り専用の接続で（閉じるときに -wal を本体へ書き戻さず、壊れた中身をそのまま残せる）。
+        // -shm は読み書きの索引だけなので、まずそれを脇へ残して確かめ直す
+        if !Self.isReadable(url) {
+            Self.moveAside(url, suffixes: ["-shm"])
+            if !Self.isReadable(url) { rebuild() }
+        }
+        if !open(url) {
+            rebuild()
             guard open(url) else { return nil }
+        }
+        if !canWrite() {
+            closeDatabase()
+            Self.moveAside(url, suffixes: ["-shm"])
+            if !open(url) || !canWrite() {
+                rebuild()
+                guard open(url) else { return nil }
+            }
         }
         exec("PRAGMA journal_mode=WAL")
         exec("PRAGMA synchronous=NORMAL")
@@ -150,6 +168,144 @@ private final class HistoryDatabase: @unchecked Sendable {
             exec("CREATE INDEX IF NOT EXISTS urls_profile ON urls(profile_id)")
             exec("PRAGMA user_version=\(Self.version)")
         }
+        if !salvaged.isEmpty { insert(salvaged) }
+    }
+
+    private func closeDatabase() {
+        sqlite3_close(db)
+        db = nil
+    }
+
+    /// 中身を最後まで読める（`quick_check`）。ファイルがなければ読めるとみなす（新しく作る）。
+    /// ほかが使用中（BUSY）も読めるとみなす
+    private static func isReadable(_ url: URL) -> Bool {
+        guard DurableFile.exists(url) else { return true }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return false }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let prepared = sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &statement, nil) & 0xFF
+        if prepared == SQLITE_BUSY || prepared == SQLITE_LOCKED { return true }
+        guard prepared == SQLITE_OK else { return false }
+        let step = sqlite3_step(statement) & 0xFF
+        if step == SQLITE_BUSY || step == SQLITE_LOCKED { return true }
+        guard step == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return false }
+        return String(cString: text) == "ok"
+    }
+
+    /// 書ける（-shm がディレクトリになっているなどで、読めても書けないことがある）
+    private func canWrite() -> Bool {
+        let code = sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) & 0xFF
+        if code == SQLITE_BUSY || code == SQLITE_LOCKED { return true }
+        guard code == SQLITE_OK else { return false }
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+        return true
+    }
+
+    /// 拾った 1 行
+    struct Row {
+        var profile: String, url: String, host: String, title: String, score: Double, lastVisit: Double
+    }
+
+    /// 壊れたファイルから読める行を拾う。-wal ごと読めなければ、本体だけの写しから拾う
+    private static func salvage(_ url: URL) -> [Row] {
+        // 一時フォルダの写しで読む（脇へ残したものには手を触れない）。-wal ごとで読めなければ、本体だけで
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "vamos-history-salvage-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? fm.removeItem(at: folder) }
+        guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return [] }
+        let copy = folder.appending(path: "h.sqlite")
+        guard (try? fm.copyItem(at: url, to: copy)) != nil else { return [] }
+        padToHeaderSize(copy)
+        let wal = URL(fileURLWithPath: url.path + "-wal"), walCopy = URL(fileURLWithPath: copy.path + "-wal")
+        if (try? fm.copyItem(at: wal, to: walCopy)) != nil {
+            let rows = scan(copy)
+            if !rows.isEmpty { return rows }
+            try? fm.removeItem(at: walCopy)
+            try? fm.removeItem(at: URL(fileURLWithPath: copy.path + "-shm"))
+        }
+        return scan(copy)
+    }
+
+    /// 途中で切れたファイルは、見出しにある大きさまで 0 で埋める。足りないページを読もうとして、
+    /// 表の一覧（sqlite_master）からして読めなくなるのを防ぐ
+    private static func padToHeaderSize(_ url: URL) {
+        guard let handle = try? FileHandle(forUpdating: url) else { return }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 100), header.count == 100 else { return }
+        let bytes = [UInt8](header)
+        let rawPageSize = Int(bytes[16]) << 8 | Int(bytes[17])
+        let pageSize = rawPageSize == 1 ? 65_536 : rawPageSize
+        let pages = bytes[28..<32].reduce(0) { $0 << 8 | Int($1) }
+        let expected = pageSize * pages
+        guard pageSize >= 512, pages > 0, expected <= 1 << 32,
+              let size = try? handle.seekToEnd(), Int(size) < expected else { return }
+        try? handle.truncate(atOffset: UInt64(expected))
+    }
+
+    /// 行 ID の順に、少しずつ読む。壊れたページに当たったら、その先へ飛ばし幅を倍にしながら進む
+    private static func scan(_ url: URL) -> [Row] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return []
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT id, profile_id, url, host, title, score, last_ts FROM urls WHERE id > ? ORDER BY id LIMIT 500"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+        var rows: [String: Row] = [:]
+        var last: Int64 = 0, skip: Int64 = 1
+        for _ in 0..<100_000 {
+            sqlite3_reset(statement)
+            sqlite3_bind_int64(statement, 1, last)
+            var read = 0, code = sqlite3_step(statement)
+            while code == SQLITE_ROW {
+                read += 1
+                last = sqlite3_column_int64(statement, 0)
+                func text(_ i: Int32) -> String? { sqlite3_column_text(statement, i).map { String(cString: $0) } }
+                if let profile = text(1), UUID(uuidString: profile) != nil, let url = text(2), URL(string: url) != nil {
+                    rows[profile + "\n" + url] = Row(profile: profile, url: url, host: text(3) ?? "", title: text(4) ?? "",
+                                                    score: sqlite3_column_double(statement, 5), lastVisit: sqlite3_column_double(statement, 6))
+                }
+                code = sqlite3_step(statement)
+            }
+            if code == SQLITE_DONE {
+                if read < 500 { break }
+                continue
+            }
+            // 壊れたページ：読めたところの先から、飛ばし幅を倍にして続ける（行 ID の上限を超えたら終える）
+            if read == 0 {
+                guard last < Int64.max / 4, skip < (1 << 40) else { break }
+                last += skip
+                skip *= 2
+            } else {
+                skip = 1
+            }
+        }
+        return Array(rows.values)
+    }
+
+    private func insert(_ rows: [Row]) {
+        exec("BEGIN")
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "INSERT OR IGNORE INTO urls (profile_id, url, host, title, score, last_ts) VALUES (?, ?, ?, ?, ?, ?)"
+        if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
+            for row in rows {
+                sqlite3_reset(statement)
+                sqlite3_bind_text(statement, 1, row.profile, -1, Self.transient)
+                sqlite3_bind_text(statement, 2, row.url, -1, Self.transient)
+                sqlite3_bind_text(statement, 3, row.host, -1, Self.transient)
+                sqlite3_bind_text(statement, 4, row.title, -1, Self.transient)
+                sqlite3_bind_double(statement, 5, row.score)
+                sqlite3_bind_double(statement, 6, row.lastVisit)
+                sqlite3_step(statement)
+            }
+        }
+        exec("COMMIT")
     }
 
     deinit { sqlite3_close(db) }
@@ -164,29 +320,25 @@ private final class HistoryDatabase: @unchecked Sendable {
         return true
     }
 
-    /// データベースとして読めない（`sqlite3_open_v2` は中身を読まないので、ここで確かめる）。
-    /// ほかが使用中（BUSY）などは壊れたとみなさない
-    private func isCorrupt() -> Bool {
-        let code = sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", nil, nil, nil) & 0xFF
-        return code == SQLITE_NOTADB || code == SQLITE_CORRUPT
-    }
-
-    /// `history.broken-<時刻>.sqlite` へ移す。-wal と -shm も一緒に
-    private static func moveAside(_ url: URL) {
+    /// `history.broken-<時刻>.sqlite` へ移す（`suffixes` の -wal・-shm も、同じ名前に付けて）。移した本体の場所を返す
+    @discardableResult
+    private static func moveAside(_ url: URL, suffixes: [String]) -> URL? {
         let fm = FileManager.default
         let stamp = Int(Date().timeIntervalSince1970)
         let base = url.deletingPathExtension().lastPathComponent
         var broken = url.deletingLastPathComponent().appending(path: "\(base).broken-\(stamp).sqlite")
         var n = 2
-        while fm.fileExists(atPath: broken.path) {
+        while ["", "-wal", "-shm"].contains(where: { DurableFile.exists(URL(fileURLWithPath: broken.path + $0)) }) {
             broken = url.deletingLastPathComponent().appending(path: "\(base).broken-\(stamp)-\(n).sqlite")
             n += 1
         }
-        for suffix in ["", "-wal", "-shm"] {
+        var moved = false
+        for suffix in suffixes {
             let from = URL(fileURLWithPath: url.path + suffix)
-            guard fm.fileExists(atPath: from.path) else { continue }
-            try? fm.moveItem(at: from, to: URL(fileURLWithPath: broken.path + suffix))
+            guard DurableFile.exists(from) else { continue }
+            if (try? fm.moveItem(at: from, to: URL(fileURLWithPath: broken.path + suffix))) != nil, suffix.isEmpty { moved = true }
         }
+        return moved ? broken : nil
     }
 
     private func exec(_ sql: String) {

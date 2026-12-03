@@ -63,6 +63,7 @@ final class Browser {
     /// - Parameter id: ページが開いた窓では、WebView を先に作ってからその ID を渡す
     @discardableResult
     func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool) -> UUID {
+        let url = url.storable
         let tab = Tab(id: id, url: url, title: url.host() ?? url.absoluteString, customTitle: nil, savedURL: nil, lastActiveAt: now())
         let spaceIndex = activeSpaceIndex
         var insertAt = 0
@@ -226,6 +227,7 @@ final class Browser {
 
     /// 一番上の枠の読み込みが確定した
     func pageCommitted(_ id: UUID, url: URL) {
+        let url = url.storable
         guard state.tab(id)?.url != url else { return }
         state.updateTab(id) { $0.url = url }
         commit()
@@ -239,7 +241,7 @@ final class Browser {
 
     /// ⌘L で今のタブに URL を開く
     func load(_ url: URL, inTab id: UUID) {
-        state.updateTab(id) { $0.url = url }
+        state.updateTab(id) { $0.url = url.storable }
         onEvent?(.load(id, url))
         commit()
     }
@@ -282,7 +284,7 @@ extension Browser {
         guard let s = state.spaces.firstIndex(where: { $0.id == id }) else { return }
         if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { state.spaces[s].name = name }
         if let color { state.spaces[s].color = color }
-        if let theme { state.spaces[s].theme = theme }
+        if let theme { state.spaces[s].theme = theme.sanitized }
         if let profileID, profileID != state.spaces[s].profileID, state.profile(profileID) != nil {
             let space = state.spaces[s]
             let ids = space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
@@ -432,7 +434,7 @@ extension Browser {
             return profile.id
         }
         func tab(_ url: URL, _ title: String, _ customTitle: String?) -> Tab {
-            Tab(id: UUID(), url: url, title: title, customTitle: customTitle, savedURL: url, lastActiveAt: date)
+            Tab(id: UUID(), url: url.storable, title: title, customTitle: customTitle, savedURL: url.storable, lastActiveAt: date)
         }
         func nodes(_ items: [ArcImport.Item]) -> [Node] {
             items.map { item in
@@ -584,6 +586,9 @@ extension Browser {
             switch destination {
             case .pinned(let parent?, _):
                 if parent == id || space.pinned.folder(id)?.children.contains(id: parent) == true { return }
+                // 入れ子の上限を超えるところへは入れない
+                let height = 1 + (space.pinned.folder(id)?.children.folderDepth ?? 0)
+                if let level = space.pinned.folderLevel(of: parent), level + height > Folder.maxDepth { return }
             case .pinned, .space: break
             default: return
             }
@@ -716,7 +721,14 @@ extension Browser {
     @discardableResult
     func createFolder(name: String = "新しいフォルダ", parent: UUID? = nil) -> UUID {
         let folder = Folder(id: UUID(), name: name, isOpen: true, children: [])
-        state.spaces[activeSpaceIndex].pinned.insertNode(.folder(folder), parent: parent, at: Int.max)
+        // 入れ子の上限に達したフォルダの中には作らず、同じ階層に作る
+        var parent = parent
+        if let p = parent, let level = activeSpace.pinned.folderLevel(of: p), level >= Folder.maxDepth {
+            parent = activeSpace.pinned.parentFolder(of: p)
+        }
+        if !state.spaces[activeSpaceIndex].pinned.insertNode(.folder(folder), parent: parent, at: Int.max) {
+            state.spaces[activeSpaceIndex].pinned.append(.folder(folder))
+        }
         commit()
         return folder.id
     }
