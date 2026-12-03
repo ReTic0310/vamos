@@ -109,7 +109,7 @@ extension PromptView {
             return view.subviews.lazy.compactMap(find).first
         }
         let button = try #require(find(self))
-        #expect(await waitUntil(timeout: .seconds(3)) { button.isEnabled })
+        #expect(await waitUntil { button.isEnabled })
         button.sendAction(button.action, to: button.target)
     }
 }

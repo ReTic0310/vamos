@@ -44,11 +44,14 @@ struct WelcomeViewTests {
         window.contentView!.addSubview(view)
         window.orderBack(nil)
         let web = try #require(view.subviews.compactMap { $0 as? WKWebView }.first)
-        // 読み込みと幕開けの準備が済むまで待つ（ボタンに手が届く状態）
+        // 読み込みが済むまで待つ（ボタンに手が届く状態）
         let ready = await waitUntil(timeout: .seconds(15)) {
-            (try? await web.evaluateJavaScript("document.readyState === 'complete' && document.body.classList.contains('opened') && !!document.querySelector('.back')") as? Bool) == true
+            (try? await web.evaluateJavaScript("document.readyState === 'complete' && !!document.querySelector('.back')") as? Bool) == true
         }
         try #require(ready)
+        // 幕開けは requestAnimationFrame で始まり、ウィンドウが画面に見えていないと（別のデスクトップ、全画面のアプリの裏）
+        // 描画が止まって来ない。試験ではここで幕を開けておく（同じクラスを付けるだけ）
+        _ = try? await web.evaluateJavaScript("document.body.classList.add('opened'); true")
 
         // いろいろな速さで連打する（同期で一気に、少しずつ間を空けて）。間合いはページの中で取る
         let next = "document.querySelector('.step:not([hidden]) [data-next]')?.click();"
