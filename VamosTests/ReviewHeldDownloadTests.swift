@@ -100,10 +100,11 @@ struct ReviewHeldDownloadTests {
         try await clickDownload(s, "late.bin")
         #expect(await waitUntil(timeout: .seconds(15)) { s.view.prompts.count == 1 })
         try? await Task.sleep(for: .seconds(90))
+        let heldBefore = s.runtime.heldDownloadCount(s.background)
         s.window.contentView = s.view
         try await s.view.prompts.first?.press(1)
-        #expect(await waitUntil(timeout: .seconds(20)) { s.runtime.downloads.items.first?.status == .finished },
-                "90 秒待ったあとの許可で保存できない: \(String(describing: s.runtime.downloads.items.first?.status))")
+        let finished = await waitUntil(timeout: .seconds(20)) { s.runtime.downloads.items.first?.status == .finished }
+        #expect(finished, "90 秒待ったあとの許可で保存できない: \(String(describing: s.runtime.downloads.items.first?.status))、押す前の預かり \(heldBefore)、押したあとの確認 \(s.view.prompts.count)、一覧 \(s.runtime.downloads.items.count)")
         #expect(saved(s) == ["late.bin"])
     }
 

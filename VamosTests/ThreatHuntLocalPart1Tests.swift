@@ -8,7 +8,7 @@ import WebKit
 /// 保存場所は一時フォルダ、キーチェーンは使い捨てのサービス名だけを使う
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)))
 struct ThreatHuntLocalPart1Tests {
-    let passwordService = "VamosTests ThreatHunt \(UUID().uuidString)"
+    let passwordService = TestKeychain.service("VamosTests ThreatHunt ")
 
     private func tempDirectory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "VamosThreatHunt-\(UUID().uuidString)", directoryHint: .isDirectory)

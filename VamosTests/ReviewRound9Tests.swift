@@ -269,4 +269,15 @@ struct ReviewRound9Tests {
         let entry = try #require(entries.first)
         #expect(t.store.isSame(entry.id, password: "right-pass") == true, "打ち間違えた方を保存した")
     }
+
+    /// テストの残りの項目を消す名前の型は、本物の名前に合わない
+    @Test func 残りを消す名前の型は本物の名前に合わない() {
+        for real in ["Vamos Passwords", "Vamos Passwords Keys", "Vamos Passkeys", "Vamos Passwords Debug", "Vamos Passwords Debug Keys", "Vamos Passkeys Debug"] {
+            #expect(real.wholeMatch(of: TestKeychain.leftoverPattern) == nil, "\(real)")
+        }
+        let id = UUID().uuidString
+        for test in ["Vamos Passwords Test \(id)", "Vamos Passwords Test \(id) Keys", "VamosTests HeldReview \(id) Keys", "VamosReviewTests-\(id) Keys"] {
+            #expect(test.wholeMatch(of: TestKeychain.leftoverPattern) != nil, "\(test)")
+        }
+    }
 }

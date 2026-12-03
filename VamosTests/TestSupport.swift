@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import Synchronization
 import Testing
 import UserNotifications
@@ -25,8 +26,33 @@ enum TestKeychain {
             defer { done = true }
             return !done
         }
-        if first { atexit { TestKeychain.removeAll() } }
+        if first {
+            // 終わるときの片付けは、xcodebuild がテストの宿主を終わらせ方によって走らないことがある。始めるときに前の回の残りも消す
+            sweepLeftovers()
+            atexit { TestKeychain.removeAll() }
+        }
         return name
+    }
+
+    /// テストが作る項目の名前（接頭辞＋UUID、鍵なら末尾に「 Keys」）。本物の名前（Vamos Passwords など）には合わない
+    nonisolated(unsafe) static let leftoverPattern = #/^(Vamos Passwords (Test|RedTeam|Routing) |VamosTests [A-Za-z0-9]+ |VamosFinalReview-|VamosReviewTests-)[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}( Keys)?$/#
+
+    /// 前の回のテストが残した項目を消す。名前は `leftoverPattern` に合うものだけ、本物の名前は KeychainWipeGuard が断る
+    static func sweepLeftovers() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
+        let services = Set(items.compactMap { $0[kSecAttrService as String] as? String })
+        for service in services where service.wholeMatch(of: leftoverPattern) != nil {
+            // この回のテストが使っている名前（並んで動くテストが今作ったもの）は消さない。消す直前に確かめる
+            let base = service.hasSuffix(" Keys") ? String(service.dropLast(" Keys".count)) : service
+            guard !names.withLock({ $0.contains(base) || $0.contains(service) }) else { continue }
+            KeychainWipeGuard.deleteAll(service: service)
+        }
     }
 
     /// 覚えた名前の項目をすべて消す

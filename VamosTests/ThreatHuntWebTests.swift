@@ -12,7 +12,7 @@ import WebKit
 /// 直したあとは退行のテストとして残す。直した形が元の期待と違うところは、テストの中に「調整：」として理由を書いた
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)))
 final class ThreatHuntWebTests {
-    let service = "VamosTests ThreatHunt \(UUID().uuidString)"
+    let service = TestKeychain.service("VamosTests ThreatHunt ")
     let directory = FileManager.default.temporaryDirectory.appending(path: "VamosThreatHunt-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     deinit {
