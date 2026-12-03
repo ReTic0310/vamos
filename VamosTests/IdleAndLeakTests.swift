@@ -91,6 +91,23 @@ struct IdleAndLeakTests {
 
     // MARK: - 閉じたものが残らない
 
+    @Test func サイドバーは閉じたタブとほかのSpaceの行を持ち続けない() {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "VamosLeakRows-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let browser = Browser(state: .initial())
+        let outline = SidebarOutline(browser: browser, favicons: FaviconStore(directory: dir))
+        let ids = (0..<50).map { _ in browser.openTab(url: URL(string: "https://example.com/")!, origin: .user, select: false) }
+        outline.render()
+        // 区切り線と「新しいタブ」の 2 行を足す
+        #expect(outline.cachedRowCount == 52)
+        for id in ids.dropFirst(10) { browser.closeTab(id) }
+        outline.render()
+        #expect(outline.cachedRowCount == 12)
+        browser.createSpace(name: "B", color: "#3366ff", profileID: browser.activeSpace.profileID)
+        outline.render()
+        #expect(outline.cachedRowCount == 2)
+    }
+
     /// 弱い参照が消えるまで待つ（WebKit は少し遅れて手放すことがある）
     private func released(_ object: () -> AnyObject?) async -> Bool {
         await waitUntil(timeout: .seconds(5)) { object() == nil }

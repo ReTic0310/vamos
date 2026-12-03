@@ -32,7 +32,9 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     private let outline = Outline()
     private var roots: [Row] = []
     private var rows: [UUID: Row] = [:]
-    private var signature: [String] = []
+    private var signature: [Shape] = []
+    /// 持っている行の数（テスト用）
+    var cachedRowCount: Int { rows.count }
     private var isSyncing = false
     private var renaming: UUID?
     var onNewTab: (() -> Void)?
@@ -97,6 +99,16 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         divider.title = space.name
         let middle: [Row] = [divider, row(Self.newTabID, .newTab)]
         roots = pinned + middle + tabs
+        // 今の並びにない行は手放す（閉じたタブやほかの Space の行を、描き直すたびに溜めない）
+        var live: [UUID: Row] = [:]
+        func collect(_ list: [Row]) {
+            for row in list {
+                live[row.id] = row
+                collect(row.children)
+            }
+        }
+        collect(roots)
+        rows = live
 
         let newSignature = Self.signature(roots)
         if newSignature != signature {
@@ -113,8 +125,23 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         syncSelection()
     }
 
-    private static func signature(_ rows: [Row]) -> [String] {
-        rows.flatMap { row in ["\(row.id)\(row.kind)\(row.isOpen)"] + signature(row.children) }
+    /// 並びの形（行の ID・種類・開閉）。文字にせずに比べる（タブが多いと、描き直すたびの文字づくりが重い）
+    private struct Shape: Equatable {
+        let id: UUID
+        let kind: Row.Kind
+        let isOpen: Bool
+    }
+
+    private static func signature(_ rows: [Row]) -> [Shape] {
+        var shapes: [Shape] = []
+        func add(_ list: [Row]) {
+            for row in list {
+                shapes.append(Shape(id: row.id, kind: row.kind, isOpen: row.isOpen))
+                add(row.children)
+            }
+        }
+        add(rows)
+        return shapes
     }
 
     private func expandOpenFolders(_ rows: [Row]) {

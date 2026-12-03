@@ -184,9 +184,13 @@ struct PerformanceTests {
         let browser = Browser(state: state)
         let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfIcons-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let outline = SidebarOutline(browser: browser, favicons: FaviconStore(directory: dir))
-        outline.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
-        let first = Self.measure("sidebar first render 500 tabs", runs: 1) { outline.render() }
+        let favicons = FaviconStore(directory: dir)
+        var outline = SidebarOutline(browser: browser, favicons: favicons)
+        let first = Self.measure("sidebar first render 500 tabs", runs: 5) {
+            outline = SidebarOutline(browser: browser, favicons: favicons)
+            outline.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
+            outline.render()
+        }
         let tabID = browser.activeSpace.tabs[3].id
         var i = 0
         let again = Self.measure("sidebar re-render after title change", runs: 9) {
