@@ -365,7 +365,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard !browser.state.settings.sidebarPinned, isFloatingShown else { return }
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(90))
             guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil, self.spaceCard == nil, self.library == nil,
                   let window = self.window else { return }
             // ポインタがまだサイドバーか左端にあれば隠さない
