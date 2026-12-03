@@ -989,7 +989,7 @@ Roa の設定にあって Vamos にない項目（メンバーカード、表示
 日本語と英語に対応する（ほかの言語は対象外。利用者の求めで、2026-12-03）。
 
 - 文字列は String Catalog（`Vamos/Localizable.xcstrings`）に置き、コードでは `String(localized:)`（SwiftUI では文字列キー）で引く。原文（開発の言語）は日本語で、英語の訳を足す。Info.plist の使用目的は `Vamos/InfoPlist.xcstrings` に置く。
-- 言語はシステムの言語の順に従い、日本語でも英語でもなければ日本語にする（`L10n.language`）。設定の一般の「言語」で「システムに合わせる／日本語／English」を選べる。このアプリだけの `AppleLanguages` に書き、次に起動したときから効く。
+- 言語はシステムの言語の順に従い、日本語でも英語でもなければ日本語にする（`L10n.language`）。設定の一般の「言語」で「システムに合わせる／日本語／English」を選べる。このアプリだけの `AppleLanguages` に書き、次に起動したときから効く。起動したときと違う言語を選んだら、その下に「今すぐ再起動」と「あとで」を出す。「今すぐ再起動」は Web エンジンの更新と同じ道（`AppDelegate.relaunch`：書き切ってから `-VamosRelaunch` で起動し直す）を使う。`CFBundleLocalizations` には ja と en を載せる。
 - 並べ方・日付・数・大きさは、その言語の書式（`ListFormatter`、`formatted`、`ByteCountFormatter`）で出す。英語の複数形は catalog の複数形で分ける。語順の違う文は引数の番号（`%1$@`）で並べ替える。
 - はじめの案内（HTML）の文は、Swift から言語に合わせて差し込む（`WelcomeView.localizedHTML`）。
 - 翻訳（9.14）は画面の言語へ訳す。

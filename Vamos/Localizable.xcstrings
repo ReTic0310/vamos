@@ -832,41 +832,21 @@
             "value" : "%#@spaces@, %#@pinned@ (%#@folders@), %#@favorites@"
           },
           "substitutions" : {
-            "spaces" : {
-              "argNum" : 1,
+            "favorites" : {
+              "argNum" : 4,
               "formatSpecifier" : "lld",
               "variations" : {
                 "plural" : {
                   "one" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld Space"
+                      "value" : "%lld favorite"
                     }
                   },
                   "other" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld Spaces"
-                    }
-                  }
-                }
-              }
-            },
-            "pinned" : {
-              "argNum" : 2,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld pinned item"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld pinned items"
+                      "value" : "%lld favorites"
                     }
                   }
                 }
@@ -892,21 +872,41 @@
                 }
               }
             },
-            "favorites" : {
-              "argNum" : 4,
+            "pinned" : {
+              "argNum" : 2,
               "formatSpecifier" : "lld",
               "variations" : {
                 "plural" : {
                   "one" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld favorite"
+                      "value" : "%lld pinned item"
                     }
                   },
                   "other" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld favorites"
+                      "value" : "%lld pinned items"
+                    }
+                  }
+                }
+              }
+            },
+            "spaces" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld Space"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld Spaces"
                     }
                   }
                 }
@@ -1473,6 +1473,16 @@
         }
       }
     },
+    "この Mac には Secure Enclave がありません。パスワードとパスキーの鍵はキーチェーンに置き、使う前に Vamos が Touch ID かパスワードで確認します（チップが守る Mac より守りは弱くなります）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no Secure Enclave. Keys for passwords and passkeys are kept in the keychain, and Vamos asks for Touch ID or your password before using them (less protection than on a Mac where the chip guards them)."
+          }
+        }
+      }
+    },
     "この Space のタブをすべて閉じる（⌘⇧T で戻せる）" : {
       "localizations" : {
         "en" : {
@@ -1591,26 +1601,6 @@
             "value" : "%#@passwords@ and %#@passkeys@ saved in this profile will also be deleted."
           },
           "substitutions" : {
-            "passwords" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld password"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld passwords"
-                    }
-                  }
-                }
-              }
-            },
             "passkeys" : {
               "argNum" : 2,
               "formatSpecifier" : "lld",
@@ -1626,6 +1616,26 @@
                     "stringUnit" : {
                       "state" : "translated",
                       "value" : "%lld passkeys"
+                    }
+                  }
+                }
+              }
+            },
+            "passwords" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld password"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld passwords"
                     }
                   }
                 }
@@ -1665,6 +1675,16 @@
         }
       }
     },
+    "このページに埋め込まれた部分が、ファイルをダウンロードしようとしています。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something embedded in this page is trying to download a file."
+          }
+        }
+      }
+    },
     "このページは日本語です" : {
       "localizations" : {
         "en" : {
@@ -1681,6 +1701,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Translate This Page"
+          }
+        }
+      }
+    },
+    "この保存場所のデータは、新しい版の Vamos で保存されています。この版では開けないため、データには手を付けずに終了します。新しい版の Vamos を使ってください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The data in this location was saved by a newer version of Vamos. This version can't open it, so Vamos will quit without touching your data. Please use the newer version of Vamos."
           }
         }
       }
@@ -1723,26 +1753,6 @@
             "value" : "Skipped %#@dup@ and %#@bad@.\nThe CSV you imported contains your passwords in plain text. Delete it when you no longer need it."
           },
           "substitutions" : {
-            "dup" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld existing or duplicate entry"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%lld existing or duplicate entries"
-                    }
-                  }
-                }
-              }
-            },
             "bad" : {
               "argNum" : 2,
               "formatSpecifier" : "lld",
@@ -1758,6 +1768,26 @@
                     "stringUnit" : {
                       "state" : "translated",
                       "value" : "%lld rows without a URL or password"
+                    }
+                  }
+                }
+              }
+            },
+            "dup" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld existing or duplicate entry"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld existing or duplicate entries"
                     }
                   }
                 }
@@ -4083,6 +4113,16 @@
         }
       }
     },
+    "新しい版の Vamos のデータです" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This data is from a newer version of Vamos"
+          }
+        }
+      }
+    },
     "既定" : {
       "localizations" : {
         "en" : {
@@ -4573,6 +4613,16 @@
         }
       }
     },
+    "言語を切り替えるには再起動が必要です" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Vamos to Change the Language"
+          }
+        }
+      }
+    },
     "記録を書けませんでした。ディスクの空きと権限を確かめてください。" : {
       "localizations" : {
         "en" : {
@@ -4783,6 +4833,16 @@
         }
       }
     },
+    "開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your open tabs will come back, but private windows will close and won't be restored."
+          }
+        }
+      }
+    },
     "開く" : {
       "localizations" : {
         "en" : {
@@ -4851,46 +4911,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "(no name)"
-          }
-        }
-      }
-    },
-    "このページに埋め込まれた部分が、ファイルをダウンロードしようとしています。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Something embedded in this page is trying to download a file."
-          }
-        }
-      }
-    },
-    "新しい版の Vamos のデータです" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This data is from a newer version of Vamos"
-          }
-        }
-      }
-    },
-    "この保存場所のデータは、新しい版の Vamos で保存されています。この版では開けないため、データには手を付けずに終了します。新しい版の Vamos を使ってください。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The data in this location was saved by a newer version of Vamos. This version can't open it, so Vamos will quit without touching your data. Please use the newer version of Vamos."
-          }
-        }
-      }
-    },
-    "この Mac には Secure Enclave がありません。パスワードとパスキーの鍵はキーチェーンに置き、使う前に Vamos が Touch ID かパスワードで確認します（チップが守る Mac より守りは弱くなります）。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac has no Secure Enclave. Keys for passwords and passkeys are kept in the keychain, and Vamos asks for Touch ID or your password before using them (less protection than on a Mac where the chip guards them)."
           }
         }
       }

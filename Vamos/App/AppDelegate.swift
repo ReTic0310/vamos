@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 単体テストの実行中は、テストの宿主として起動するだけにする
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
+        // 起動したときの言語の選び方を覚える（設定で変えたら「今すぐ再起動」を出す）
+        _ = L10n.choiceAtLaunch
         NSApp.mainMenu = MainMenu.make()
 
         // 同じ保存場所を使う Vamos がほかに動いていたら（開発版と配布版など）、書き合って変更を失わないよう、こちらは開かない
@@ -194,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 書き切ってから新しく起動し直す。新しい方は起動を済ませてから、こちらが終わって鍵が外れるまで（120 秒まで）待つ。
     /// こちらは新しい方の起動が済んだら終わる（鍵はプロセスが終わったときに外れ、それまで新しい方は状態を読まない）
-    private func relaunch() {
+    func relaunch() {
         session?.saveEverything()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
@@ -231,7 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettings(_ sender: Any?) {
         guard let browser, let runtime, let store else { return }
         if settings == nil {
-            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory, router: session?.routing.router))
+            let model = SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory, router: session?.routing.router)
+            // 言語を変えたときの「今すぐ再起動」は、Web エンジンの更新と同じ道で起動し直す
+            model.relaunch = { [weak self] in self?.relaunch() }
+            settings = SettingsWindowController(model: model)
         }
         settings?.model.refresh()
         settings?.showWindow(nil)

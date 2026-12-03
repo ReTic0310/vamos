@@ -30,6 +30,15 @@ enum L10n {
 
     private static let key = "AppleLanguages"
 
+    /// 起動したときの選び方。画面の言語は起動したときに決まるので、設定で変えても起動し直すまで変わらない
+    /// （起動の始めに 1 回読んでおく）
+    static let choiceAtLaunch = choice()
+
+    /// 設定の「言語」を変えたので、起動し直すと画面の言語が変わる
+    static func needsRelaunch(_ choice: Choice, atLaunch: Choice = choiceAtLaunch) -> Bool {
+        choice != atLaunch
+    }
+
     /// このアプリだけに設定した言語。なければシステムに合わせる
     /// - Parameter domain: 読む設定の領域（ふだんはこのアプリ。テストでは別の領域）
     static func choice(in defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier) -> Choice {

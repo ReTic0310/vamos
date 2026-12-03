@@ -276,7 +276,19 @@ struct GeneralSettingsView: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    .onChange(of: language) { _, choice in L10n.setChoice(choice) }
+                    .onChange(of: language) { _, choice in
+                        L10n.setChoice(choice)
+                        model.languageRestartDeferred = false
+                    }
+                }
+                if L10n.needsRelaunch(language), !model.languageRestartDeferred {
+                    SettingRow(title: String(localized: "言語を切り替えるには再起動が必要です"),
+                               note: String(localized: "開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。")) {
+                        HStack(spacing: 8) {
+                            Button(String(localized: "あとで")) { model.languageRestartDeferred = true }
+                            Button(String(localized: "今すぐ再起動")) { model.relaunch?() }
+                        }
+                    }
                 }
             }
             Panel {

@@ -26,6 +26,10 @@ final class SettingsModel {
     @ObservationIgnored private let history: HistoryStore?
     @ObservationIgnored let dataDirectory: URL
     @ObservationIgnored private let router: SpaceRouter?
+    /// 書き切ってから起動し直す（AppDelegate.relaunch）。言語を変えたときの「今すぐ再起動」
+    @ObservationIgnored var relaunch: (() -> Void)?
+    /// 言語を変えたあとの「あとで」を選んだ（もう一度変えるまで出さない）
+    var languageRestartDeferred = false
 
     init(browser: Browser, runtime: TabRuntime, history: HistoryStore?, dataDirectory: URL, router: SpaceRouter? = nil) {
         self.router = router

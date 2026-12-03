@@ -118,6 +118,23 @@ struct LocalizationTests {
         }
     }
 
+    /// Info.plist だけで対応言語が分かる（en.lproj があるだけでなく、CFBundleLocalizations にも載せる）
+    @Test func 対応言語にjaとenを載せる() {
+        let languages = Bundle.main.object(forInfoDictionaryKey: "CFBundleLocalizations") as? [String] ?? []
+        #expect(Set(languages) == ["ja", "en"])
+    }
+
+    /// 言語を変えたら「今すぐ再起動」と「あとで」を出す。起動したときと同じに戻したら出さない
+    @Test func 言語を変えたら再起動を勧める() throws {
+        #expect(L10n.needsRelaunch(.en, atLaunch: .ja))
+        #expect(L10n.needsRelaunch(.system, atLaunch: .en))
+        #expect(!L10n.needsRelaunch(.ja, atLaunch: .ja))
+        #expect(try Self.english("今すぐ再起動") == "Restart Now")
+        #expect(try Self.english("あとで") == "Later")
+        #expect(try Self.english("言語を切り替えるには再起動が必要です") == "Restart Vamos to Change the Language")
+        #expect(!Self.hasJapanese(try Self.english("開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。")))
+    }
+
     // MARK: 訳の中身
 
     @Test func 代表的な文が英語に訳されている() throws {
