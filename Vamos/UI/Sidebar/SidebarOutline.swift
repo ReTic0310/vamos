@@ -17,6 +17,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         var isOpen = false
         /// 音が鳴っている・消してある（読み込み済みのタブだけ）
         var audio: PageAudio.State = .silent
+        /// 分割の組に入っている（括って示す。9.13）
+        var inSplit = false
         var children: [Row] = []
 
         init(id: UUID, kind: Kind) {
@@ -154,6 +156,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
             r.isAway = !isTab && tab.savedURL.map { !Self.samePage($0, tab.url) } ?? false
             r.isTab = isTab
             r.audio = audioState?(tab.id) ?? .silent
+            r.inSplit = browser.activeSpace.split?.contains(tab.id) == true
             r.children = []
             return r
         case .folder(let folder):
@@ -281,6 +284,11 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         guard let id = SidebarDrag.id(from: info) else { return [] }
+        // タブを別のタブの真ん中に重ねたら、2 つを並べる（分割。9.13）
+        if let row = item as? Row, row.kind == .tab, index == NSOutlineViewDropOnItemIndex, row.id != id, browser.state.tab(id) != nil,
+           browser.state.reachableTabIDs(in: browser.activeSpace).contains(id) {
+            return .link
+        }
         if let row = item as? Row, row.kind == .tab {
             // 行の上に落とそうとしたら、その行の手前に落とす
             let parent = outlineView.parent(forItem: row)
@@ -293,7 +301,11 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
-        guard let id = SidebarDrag.id(from: info), let destination = destination(for: item, index: index, dragged: id) else { return false }
+        guard let id = SidebarDrag.id(from: info) else { return false }
+        if let row = item as? Row, row.kind == .tab, index == NSOutlineViewDropOnItemIndex {
+            return browser.makeSplit(left: row.id, right: id)
+        }
+        guard let destination = destination(for: item, index: index, dragged: id) else { return false }
         browser.move(id, to: destination)
         return true
     }
@@ -455,6 +467,8 @@ private final class Cell: NSTableCellView {
     private let accessory = IconButton("xmark", "", size: 22)
     /// 音の印（鳴っている・消してあるタブだけ）。押すとそのタブの音を消す・戻す
     private let audioButton = IconButton("speaker.wave.2.fill", "", size: 22)
+    /// 分割の組に入っている行の左端の線（2 つを括って示す）
+    private let splitBar = NSView()
     private var row: SidebarOutline.Row?
     private var titleTrailing: NSLayoutConstraint!
     private var titleBeforeAudio: NSLayoutConstraint!
@@ -484,6 +498,11 @@ private final class Cell: NSTableCellView {
             self.outline?.onToggleMute?(row.id)
         }
         audioButton.translatesAutoresizingMaskIntoConstraints = false
+        splitBar.wantsLayer = true
+        splitBar.layer?.cornerRadius = 1.25
+        splitBar.isHidden = true
+        splitBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(splitBar)
         addSubview(icon)
         addSubview(title)
         addSubview(audioButton)
@@ -508,6 +527,10 @@ private final class Cell: NSTableCellView {
             accessory.centerYAnchor.constraint(equalTo: centerYAnchor),
             audioButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             audioAtEdge,
+            splitBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.sidebarInset + 3),
+            splitBar.centerYAnchor.constraint(equalTo: centerYAnchor),
+            splitBar.widthAnchor.constraint(equalToConstant: 2.5),
+            splitBar.heightAnchor.constraint(equalToConstant: 16),
         ])
     }
 
@@ -540,6 +563,8 @@ private final class Cell: NSTableCellView {
             icon.isHidden = false
             titleCenter.constant = 0
         }
+        splitBar.isHidden = !(row.kind == .tab && row.inSplit)
+        splitBar.layer?.backgroundColor = colors.accent.cgColor
         // 見出しの行は、アイコンの位置から文字を始める
         if row.kind == .header {
             icon.isHidden = true

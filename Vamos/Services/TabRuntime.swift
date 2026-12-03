@@ -385,8 +385,9 @@ final class TabRuntime: NSObject {
         onCommit?(id, url, weight)
     }
 
+    /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
     private func isDisplayed(_ id: UUID) -> Bool {
-        browser.selectedTabID == id
+        browser.selectedTabID == id || browser.displayedSplit?.contains(id) == true
     }
 
     fileprivate func tabID(of webView: WKWebView) -> UUID? {

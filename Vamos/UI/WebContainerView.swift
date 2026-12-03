@@ -38,15 +38,20 @@ final class WebContainerView: NSView {
 
     override func layout() {
         super.layout()
-        layer?.shadowPath = content == nil ? nil : CGPath(roundedRect: bounds, cornerWidth: Theme.cardRadius, cornerHeight: Theme.cardRadius, transform: nil)
+        layer?.shadowPath = content == nil || isSplit ? nil : CGPath(roundedRect: bounds, cornerWidth: Theme.cardRadius, cornerHeight: Theme.cardRadius, transform: nil)
     }
 
     /// 枠の細い線。地の明るさに合わせる
+    /// 分割のときは、2 枚の板がそれぞれ枠と影を持つ（外側は透明にする）
+    private var isSplit: Bool { content is SplitContentView }
+
     func render() {
         let light = Theme.colors.palette.onLight
-        clip.layer?.borderWidth = content == nil ? 0 : 0.5
+        clip.layer?.borderWidth = content == nil || isSplit ? 0 : 0.5
+        clip.layer?.masksToBounds = !isSplit
+        needsLayout = true
         clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.1) : NSColor.white.withAlphaComponent(0.08)).cgColor
-        layer?.shadowOpacity = light ? 0.1 : 0.3
+        layer?.shadowOpacity = isSplit ? 0 : light ? 0.1 : 0.3
         hint.isHidden = content != nil
         if content == nil {
             let colors = Theme.colors
@@ -73,7 +78,8 @@ final class WebContainerView: NSView {
         }
         content = view
         let oldHadFocus = old.map { old in (window?.firstResponder as? NSView)?.isDescendant(of: old) ?? false } ?? false
-        old?.removeFromSuperview()
+        // 分割へ移るとき、古い中身（1 枚で出していたタブ）はもう分割の板へ載せ替えてある。そのときは外さない
+        if let old, old.superview === clip { old.removeFromSuperview() }
         if oldHadFocus, let view {
             window?.makeFirstResponder(view)
         }

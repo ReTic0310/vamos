@@ -213,6 +213,12 @@ final class SidebarView: NSView {
             menu.addItem(Action("今のページを登録し直す") { [weak self] in self?.browser.saveCurrentURL(id) }.item)
             menu.addItem(.separator())
         }
+        // 分割（9.13）：今のタブと並べる・解く
+        if let split = browser.activeSpace.split, split.contains(id) {
+            menu.addItem(Action("分割を解く") { [weak self] in self?.browser.unsplit() }.item)
+        } else if let current = browser.selectedTabID, current != id {
+            menu.addItem(Action("今のタブと並べる") { [weak self] in self?.browser.makeSplit(left: current, right: id) }.item)
+        }
         // 音が鳴っている・消してあるタブ
         switch audioState?(id) ?? .silent {
         case .playing: menu.addItem(Action("このタブの音を消す") { [weak self] in self?.onToggleMute?(id) }.item)

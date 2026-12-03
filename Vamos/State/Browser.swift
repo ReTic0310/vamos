@@ -90,6 +90,8 @@ final class Browser {
 
     func selectTab(_ id: UUID, notify: Bool) {
         guard state.reachableTabIDs(in: activeSpace).contains(id) else { return }
+        // 分割の片方を選んだら、その側を操作の対象にする（9.13）
+        if let side = activeSpace.split?.side(of: id) { state.spaces[activeSpaceIndex].split?.activeSide = side }
         let date = now()
         // 離れる側にも時刻を残す。「直前に見ていたタブ」と自動アーカイブの判定に使う
         if let previous = selectedTabID, previous != id {
@@ -137,6 +139,12 @@ final class Browser {
     func closeTab(_ id: UUID, returnTo: UUID? = nil, remember: Bool = true) {
         guard let place = state.place(of: id), let tab = state.tab(id) else { return }
         let wasSelected = selectedTabID == id
+        // 分割の片方を閉じたら、残った側を全幅で出す（9.13）
+        var returnTo = returnTo
+        if let split = activeSpace.split, split.contains(id) {
+            if wasSelected, returnTo == nil { returnTo = split.other(id) }
+            state.spaces[activeSpaceIndex].split = nil
+        }
         let orderBefore = state.sidebarOrder(spaceID: state.activeSpaceID)
         if place.isSaved {
             state.updateTab(id) { tab in
@@ -214,6 +222,7 @@ final class Browser {
     }
 
     func commit() {
+        pruneSplits()
         persist?(state)
         onEvent?(.changed)
     }
@@ -706,5 +715,69 @@ extension Browser {
             return nil
         }
         return find(activeSpace.pinned, parent: nil)
+    }
+}
+
+// MARK: - 分割（F-20、9.13）
+
+extension Split {
+    func contains(_ id: UUID) -> Bool { leftTabID == id || rightTabID == id }
+    func other(_ id: UUID) -> UUID? { leftTabID == id ? rightTabID : rightTabID == id ? leftTabID : nil }
+    func side(of id: UUID) -> Side? { leftTabID == id ? .left : rightTabID == id ? .right : nil }
+    var activeTabID: UUID { activeSide == .left ? leftTabID : rightTabID }
+}
+
+extension Browser {
+    /// 今表示している分割（選んでいるタブがその組に入っているときだけ）
+    var displayedSplit: Split? {
+        guard let split = activeSpace.split, let selected = selectedTabID, split.contains(selected) else { return nil }
+        return split
+    }
+
+    /// 2 つのタブを左右に並べる。Space ごとに 1 組までで、前の組は解ける。右側を操作の対象にして表示する
+    @discardableResult
+    func makeSplit(left: UUID, right: UUID) -> Bool {
+        let reachable = state.reachableTabIDs(in: activeSpace)
+        guard left != right, reachable.contains(left), reachable.contains(right) else { return false }
+        let ratio = activeSpace.split?.ratio ?? 0.5
+        state.spaces[activeSpaceIndex].split = Split(leftTabID: left, rightTabID: right, ratio: ratio, activeSide: .right)
+        selectTab(right, notify: false)
+        onEvent?(.preload(left))
+        commit()
+        return true
+    }
+
+    /// ⌃⇧=：今のタブを右に、直前に見ていたタブを左に並べる
+    @discardableResult
+    func splitWithPrevious() -> Bool {
+        guard let current = selectedTabID else { return false }
+        let reachable = state.reachableTabIDs(in: activeSpace)
+        guard let previous = visited.last(where: { $0 != current && reachable.contains($0) }) else { return false }
+        return makeSplit(left: previous, right: current)
+    }
+
+    /// ⌃⇧−：両方を残して分割だけを解く。対象の側を全幅で出す
+    func unsplit() {
+        guard activeSpace.split != nil else { return }
+        state.spaces[activeSpaceIndex].split = nil
+        commit()
+    }
+
+    /// 仕切りを動かした（左の幅の割合）
+    func setSplitRatio(_ ratio: Double) {
+        guard activeSpace.split != nil else { return }
+        state.spaces[activeSpaceIndex].split?.ratio = min(0.8, max(0.2, ratio))
+        commit()
+    }
+
+    /// 組のタブが Space から外れたら（別の Space へ移した、閉じた）解く
+    func pruneSplits() {
+        for index in state.spaces.indices {
+            guard let split = state.spaces[index].split else { continue }
+            let reachable = state.reachableTabIDs(in: state.spaces[index])
+            if split.leftTabID == split.rightTabID || !reachable.contains(split.leftTabID) || !reachable.contains(split.rightTabID) {
+                state.spaces[index].split = nil
+            }
+        }
     }
 }

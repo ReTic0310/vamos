@@ -127,6 +127,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             toast.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
         ])
         window.contentView = root
+        responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.firstResponderChanged() }
+        }
 
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.audioState = { [weak self] id in self?.runtime.audioState(of: id) ?? .silent }
@@ -180,8 +183,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.render()
         urlBar.render()
         urlBar.show(browser.selectedTab?.url)
-        // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）
-        webContainer.show(browser.selectedTabID.flatMap(runtime.view(for:)))
+        // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）。分割の片方なら 2 つを並べる（9.13）
+        if let split = browser.displayedSplit, let left = runtime.view(for: split.leftTabID), let right = runtime.view(for: split.rightTabID) {
+            webContainer.show(splitView(left: left, right: right, split: split))
+        } else {
+            webContainer.show(browser.selectedTabID.flatMap(runtime.view(for:)))
+        }
         findBar.render()
         if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
@@ -205,6 +212,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func navigationStateChanged(_ id: UUID) {
         guard id == browser.selectedTabID else { return }
         updateNavigation()
+    }
+
+    /// 分割の表示は 1 つを使い回す（並べ替えのたびに作り直さない）
+    private var splitContent: SplitContentView?
+    private var responderObservation: NSKeyValueObservation?
+
+    private func splitView(left: TabView, right: TabView, split: Split) -> SplitContentView {
+        let view: SplitContentView
+        if let existing = splitContent {
+            existing.setViews(left: left, right: right)
+            view = existing
+        } else {
+            view = SplitContentView(left: left, right: right)
+            view.onActivate = { [weak self] side in
+                guard let self, let split = self.browser.displayedSplit else { return }
+                let id = side == .left ? split.leftTabID : split.rightTabID
+                if self.browser.selectedTabID != id { self.browser.selectTab(id) }
+            }
+            view.onRatioChange = { [weak self] ratio in self?.browser.setSplitRatio(ratio) }
+            splitContent = view
+        }
+        view.ratio = split.ratio
+        let domain = { (id: UUID) in URLText.domain(self.browser.state.tab(id)?.url, size: 11.5) }
+        view.render(active: split.activeSide, leftDomain: domain(split.leftTabID), rightDomain: domain(split.rightTabID))
+        return view
     }
 
     private var currentWebView: VamosWebView? {
@@ -463,6 +495,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                                       attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 1.5)
     }
 
+    // MARK: - 分割（F-20、9.13）
+
+    /// ⌃⇧=：今のタブと直前に見ていたタブを並べる。並べているときは解く（JIS 配列では ⌃⇧− が ⌃⇧= と同じキーになるため）
+    @objc func toggleSplit(_ sender: Any?) {
+        if browser.displayedSplit != nil { browser.unsplit() } else { browser.splitWithPrevious() }
+    }
+
+    /// ⌃⇧−：両方を残して分割だけを解く
+    @objc func unsplit(_ sender: Any?) {
+        browser.unsplit()
+    }
+
+    /// キー入力の先が分割のもう一方に移ったら、その側を操作の対象にする（Tab キーなど、クリック以外で移ったとき）
+    private func firstResponderChanged() {
+        guard let split = browser.displayedSplit, let responder = window?.firstResponder as? NSView else { return }
+        for id in [split.leftTabID, split.rightTabID] where id != browser.selectedTabID {
+            if let webView = runtime.webView(for: id), responder.isDescendant(of: webView) { browser.selectTab(id) }
+        }
+    }
+
     /// Web インスペクタを開く（設定で入れたときだけ）
     @objc func showWebInspector(_ sender: Any?) {
         guard let webView = currentWebView else { return }
@@ -605,6 +657,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             // 設定で切っているときと、非公開の開き方が使えなくなったときは灰色（右クリックからは開ける）
             item.isHidden = !browser.state.settings.webInspector
             return browser.state.settings.webInspector && WebInspector.canShowDirectly && currentWebView != nil
+        case #selector(toggleSplit(_:)):
+            item.title = browser.displayedSplit != nil ? "分割を解く" : "直前のタブと並べる"
+            return browser.selectedTabID != nil
+        case #selector(unsplit(_:)):
+            return browser.displayedSplit != nil
         case #selector(toggleMute(_:)):
             let state = browser.selectedTabID.map(runtime.audioState(of:)) ?? .silent
             item.title = state == .muted ? "このタブの音を戻す" : "このタブの音を消す"
