@@ -36,3 +36,62 @@ enum UnloadPolicy {
         tabs.filter { !protected.contains($0.id) }.map(\.id)
     }
 }
+
+extension UnloadPolicy {
+    /// 1 つのタブを守るかを決める材料（TabRuntime が WebView から集める）
+    struct Signals: Sendable {
+        /// 表示中（分割の両方を含む）
+        var displayed = false
+        /// カメラかマイクを使用中
+        var capturing = false
+        var loading = false
+        var fullscreen = false
+        var downloading = false
+        /// 通知を許可したサイトのお気に入りとピン留め
+        var notifies = false
+        /// 最後に表示した（表示から外れた）ときからの秒数
+        var idle: TimeInterval = .infinity
+    }
+
+    enum Protection: Equatable, Sendable {
+        case keep
+        case unload
+        /// 音や動画を再生中なら守る（調べるのに時間がかかるので、ほかで決まらないときだけ聞く）
+        case keepIfPlaying
+    }
+
+    /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけを残す
+    static func protection(_ s: Signals, critical: Bool) -> Protection {
+        if s.displayed || s.capturing { return .keep }
+        if critical { return .unload }
+        if s.loading || s.fullscreen || s.downloading || s.notifies || s.idle < grace { return .keep }
+        return .keepIfPlaying
+    }
+
+    /// 自動アーカイブで移さないタブ（9.5）：カメラ・マイクの使用中と、音や動画の再生中。表示中と分割の相手は Browser が見る
+    static func archiveProtection(_ s: Signals) -> Protection {
+        s.capturing ? .keep : .keepIfPlaying
+    }
+}
+
+/// ページのプロセスが落ちたときにどうするか（9.4）
+enum CrashPolicy {
+    /// この秒数のうちに再び落ちたら、自動では読み込み直さない
+    static let window: TimeInterval = 10
+
+    enum Response: Equatable, Sendable {
+        /// 裏のタブ：アンロードにする
+        case discard
+        /// 表示中：1 回だけ読み込み直す
+        case reload
+        /// 表示中で繰り返し落ちた：「再読み込み」のボタンを出して止める
+        case showError
+    }
+
+    /// - Parameter lastCrash: 前に自動で読み込み直した時刻。`.reload` のときは呼ぶ側が `now` を記録する
+    static func response(displayed: Bool, lastCrash: Date?, now: Date) -> Response {
+        guard displayed else { return .discard }
+        if let lastCrash, now.timeIntervalSince(lastCrash) < window { return .showError }
+        return .reload
+    }
+}

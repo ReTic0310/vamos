@@ -15,6 +15,10 @@ final class TabRuntime: NSObject {
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
     private var lastCrash: [UUID: Date] = [:]
+    /// テストで時刻を進めるため
+    var now: () -> Date = Date.init
+    /// サイトのデータをディスクに残さない（UI テストと単体テスト）
+    private let ephemeral: Bool
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
     /// ダウンロード（9.11）
     let downloads = DownloadManager()
@@ -50,8 +54,10 @@ final class TabRuntime: NSObject {
     var onAudioChange: ((UUID) -> Void)?
 
     /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
-    init(browser: Browser, directory: URL) {
+    /// - Parameter ephemeral: サイトのデータをメモリだけに置く。利用者のコンテナにデータストアを増やさない
+    init(browser: Browser, directory: URL, ephemeral: Bool = StateStore.isUITest) {
         self.browser = browser
+        self.ephemeral = ephemeral
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.notifications = NotificationService(browser: browser)
@@ -177,7 +183,7 @@ final class TabRuntime: NSObject {
         let ids = UnloadPolicy.overLimit(loadedTabs, protected: protected)
         guard !ids.isEmpty else { return }
         logger.notice("上限を超えたのでアンロード：\(ids.count) 個（読み込み済み \(self.views.count)）")
-        discard(ids, removeSavedState: false)
+        unload(ids)
     }
 
     func unloadForMemoryPressure(critical: Bool) async {
@@ -185,6 +191,11 @@ final class TabRuntime: NSObject {
         let tabs = loadedTabs
         let ids = critical ? UnloadPolicy.onCritical(tabs, protected: protected) : UnloadPolicy.onWarning(tabs, protected: protected)
         logger.notice("メモリ逼迫（\(critical ? "critical" : "warning", privacy: .public)）でアンロード：\(ids.count) 個")
+        unload(ids)
+    }
+
+    /// 自動アンロード。守るかを調べている間（再生の状態を待つ間）に表示へ切り替わったタブは外さない
+    func unload(_ ids: [UUID]) {
         discard(ids, removeSavedState: false)
     }
 
@@ -195,26 +206,34 @@ final class TabRuntime: NSObject {
     /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけ
     private func protectedTabs(critical: Bool) async -> Set<UUID> {
         var keep = Set<UUID>()
-        let now = Date()
+        let now = now()
         let downloading = Set(downloads.running.compactMap { $0.download.webView.map(ObjectIdentifier.init) })
         for (id, view) in views {
             let webView = view.webView
-            if isDisplayed(id) || webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
-                keep.insert(id)
-                continue
-            }
-            if critical { continue }
-            if webView.isLoading || webView.fullscreenState != .notInFullscreen || downloading.contains(ObjectIdentifier(webView))
-                || now.timeIntervalSince(view.lastUsed) < UnloadPolicy.grace || notifies(id, url: webView.url) {
-                keep.insert(id)
-                continue
-            }
+            let signals = UnloadPolicy.Signals(
+                displayed: isDisplayed(id),
+                capturing: webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none,
+                loading: webView.isLoading,
+                fullscreen: webView.fullscreenState != .notInFullscreen,
+                downloading: downloading.contains(ObjectIdentifier(webView)),
+                notifies: notifies(id, url: webView.url),
+                idle: now.timeIntervalSince(view.lastUsed)
+            )
+            if await isProtected(UnloadPolicy.protection(signals, critical: critical), webView) { keep.insert(id) }
+        }
+        return keep
+    }
+
+    private func isProtected(_ protection: UnloadPolicy.Protection, _ webView: WKWebView) async -> Bool {
+        switch protection {
+        case .keep: return true
+        case .unload: return false
+        case .keepIfPlaying:
             let playback = await withCheckedContinuation { continuation in
                 webView.requestMediaPlaybackState { continuation.resume(returning: $0) }
             }
-            if playback == .playing { keep.insert(id) }
+            return playback == .playing
         }
-        return keep
     }
 
     /// 通知を許可したサイトのお気に入りとピン留め（通知は読み込み済みのあいだだけ届くので、アンロードしない。9.8）
@@ -230,14 +249,8 @@ final class TabRuntime: NSObject {
         var busy = Set<UUID>()
         for (id, view) in views {
             let webView = view.webView
-            if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none {
-                busy.insert(id)
-                continue
-            }
-            let playback = await withCheckedContinuation { continuation in
-                webView.requestMediaPlaybackState { continuation.resume(returning: $0) }
-            }
-            if playback == .playing { busy.insert(id) }
+            let signals = UnloadPolicy.Signals(capturing: webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none)
+            if await isProtected(UnloadPolicy.archiveProtection(signals), webView) { busy.insert(id) }
         }
         return busy
     }
@@ -265,7 +278,7 @@ final class TabRuntime: NSObject {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
         // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
-        let store = StateStore.isUITest ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
+        let store = ephemeral ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
         dataStores[profileID] = store
         return store
     }
@@ -467,9 +480,14 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        // 表示できない種類の応答と、添付ファイルとして送られた応答はダウンロードにする（9.11）
-        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
-        if disposition.hasPrefix("attachment") || !response.canShowMIMEType { return .download }
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        return Self.responsePolicy(contentDisposition: disposition, canShowMIMEType: response.canShowMIMEType)
+    }
+
+    /// 表示できない種類の応答と、添付ファイルとして送られた応答はダウンロードにする（9.11）
+    nonisolated static func responsePolicy(contentDisposition: String?, canShowMIMEType: Bool) -> WKNavigationResponsePolicy {
+        let disposition = contentDisposition?.lowercased() ?? ""
+        if disposition.hasPrefix("attachment") || !canShowMIMEType { return .download }
         return .allow
     }
 
@@ -531,14 +549,13 @@ extension TabRuntime: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let id = tabID(of: webView) else { return }
         logger.error("ページのプロセスが終了した")
-        guard isDisplayed(id) else {
+        let now = now()
+        switch CrashPolicy.response(displayed: isDisplayed(id), lastCrash: lastCrash[id], now: now) {
+        case .discard:
             discard([id], removeSavedState: false)
-            return
-        }
-        let now = Date()
-        if let last = lastCrash[id], now.timeIntervalSince(last) < 10 {
+        case .showError:
             tabView(of: webView)?.showError("ページの処理が繰り返し停止しました。") { [weak webView] in webView?.reload() }
-        } else {
+        case .reload:
             lastCrash[id] = now
             webView.reload()
         }
