@@ -1080,7 +1080,11 @@ extension TabRuntime: WKNavigationDelegate {
         // 印から 10 分以内で、この判定が `.allow` になったときだけ、この移動をブラウザが始めたものにする
         var marked: Date?
         var firstAfterRestore = false
+        // 利用者が始めた戻る・進む・再読み込みの印も、一番上の枠の判定のたびに使い切る（GET のページへ戻ったあとに残った印で、
+        // ページのスクリプトの history.go() をフォームの送り直しとして尋ねさせない）
+        var traversal = false
         if isMainFrame {
+            traversal = (webView as? VamosWebView)?.consumeBrowserTraversal(within: Self.formResubmissionTraversalWindow) ?? false
             marked = browserNavigation.removeValue(forKey: id).flatMap { now().timeIntervalSince($0) <= Self.browserNavigationTrust ? $0 : nil }
             nextBrowserNavigation[id] = nil
             firstAfterRestore = restoredFromState.remove(id) != nil
@@ -1127,7 +1131,7 @@ extension TabRuntime: WKNavigationDelegate {
         }
         // フォームの送り直し（POST の結果の再読み込み、POST の結果へ戻る・進む）は黙って送らない。表示中なら尋ね、裏のタブでは止める（9.4）
         if Self.isFormResubmission(action) {
-            guard await confirmFormResubmission(id, webView: webView, target: url) else { return .cancel }
+            guard await confirmFormResubmission(id, webView: webView, target: url, byBrowser: traversal) else { return .cancel }
         }
         // 新しい窓を開く移動（target=_blank など。targetFrame が nil）は、開いた元のページは移らない。
         // 開いた元の広告ブロック・確定前のオリジン・重みは変えない（窓は自分の移動の判定で、自分の置き場に付ける。9.10）
@@ -1186,14 +1190,13 @@ extension TabRuntime: WKNavigationDelegate {
     /// ページのスクリプトの `history.back()`・`location.reload()` は尋ねずに止める（別のサイトへ移ったあとに戻らせて、
     /// 前のサイトへの POST を送らせない。繰り返して確認を積ませない）。1 つのタブで尋ねるのは 1 度に 1 つ。
     /// 示すオリジンは、今のページではなく POST の送り先
-    private func confirmFormResubmission(_ id: UUID, webView: WKWebView, target: URL?) async -> Bool {
+    private func confirmFormResubmission(_ id: UUID, webView: WKWebView, target: URL?, byBrowser: Bool) async -> Bool {
         guard isDisplayed(id), let view = tabView(of: webView) else {
             logger.notice("裏のタブのフォームの送り直しを止めた")
             return false
         }
         let vamos = webView as? VamosWebView
-        guard vamos?.consumeBrowserTraversal(within: Self.formResubmissionTraversalWindow) == true
-                || vamos?.consumeUserAction(.formResubmission) == true else {
+        guard byBrowser || vamos?.consumeUserAction(.formResubmission) == true else {
             logger.notice("ページが始めたフォームの送り直しを止めた")
             return false
         }

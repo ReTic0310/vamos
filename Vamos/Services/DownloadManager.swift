@@ -177,8 +177,9 @@ final class DownloadManager: NSObject {
         "command", "terminal", "tool", "fileloc", "webloc", "inetloc", "scpt", "applescript", "scptd", "workflow",
         "jar", "action", "definition", "prefpane", "osax", "mpkg", "pkg", "app",
         // 開くと設定（証明書・VPN・プロキシ）を入れる・ショートカットを取り込む・システムやアプリに読み込まれる部品
-        "mobileconfig", "shortcut", "wflow", "saver", "qlgenerator", "mdimporter", "plugin", "bundle", "kext",
-        "systemextension", "appex", "xpc", "service", "mailbundle", "dylib",
+        // （.bundle・.plugin・.service は、git の束・systemd の設定などのふつうのファイルと名前が重なるので入れない）
+        "mobileconfig", "shortcut", "wflow", "saver", "qlgenerator", "mdimporter", "kext",
+        "systemextension", "appex", "xpc", "mailbundle", "dylib",
     ]
 
     /// 危ない種類のファイル名か（保存する名前で見る。大文字と小文字は区別しない）

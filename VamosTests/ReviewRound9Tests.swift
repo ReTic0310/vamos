@@ -126,7 +126,7 @@ struct ReviewRound9Tests {
     }
 
     /// 開くと設定を入れる・取り込む・読み込まれる種類も、保存の前に必ず聞く危ない種類にする
-    @Test(arguments: ["vpn.mobileconfig", "Fix.SHORTCUT", "a.saver", "x.plugin", "y.kext", "z.dylib", "invoice\u{202E}fdp.mobileconfig"])
+    @Test(arguments: ["vpn.mobileconfig", "Fix.SHORTCUT", "a.saver", "x.appex", "y.kext", "z.dylib", "invoice\u{202E}fdp.mobileconfig"])
     func 設定や部品のファイルも危ない種類(name: String) {
         #expect(DownloadManager.isDangerous(name))
     }
@@ -142,7 +142,7 @@ struct ReviewRound9Tests {
     // MARK: - パスワード（脅威の洗い出し 2 回目）
 
     /// 本物の VamosWebView にパスワードのスクリプトとサービスを付けたタブ
-    private func passwordTab(_ html: String, saved: Bool = false) async throws -> (passwords: PasswordService, view: TabView, decisions: () -> Int, cleanup: () -> Void) {
+    private func passwordTab(_ html: String, saved: Bool = false) async throws -> (passwords: PasswordService, view: TabView, decisions: () -> Int, cleanup: () -> Void, store: PasswordStore, profileID: UUID) {
         let service = TestKeychain.service("VamosTests Round9 Passwords ")
         let store = PasswordStore(file: nil, service: service)
         let profileID = UUID()
@@ -165,7 +165,7 @@ struct ReviewRound9Tests {
         webView.navigationDelegate = waiter
         webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/login"))
         try await waiter.wait()
-        return (passwords, view, { decisions }, { view.dismissPrompts(); window.close(); PasswordStore.removeAllKeychainItems(service: service) })
+        return (passwords, view, { decisions }, { view.dismissPrompts(); window.close(); PasswordStore.removeAllKeychainItems(service: service) }, store, profileID)
     }
 
     static let spamHTML = """
@@ -243,5 +243,30 @@ struct ReviewRound9Tests {
         (webView as? VamosWebView)?.noteUserInput()
         try await refocus("pw", "user")
         #expect(await waitUntil(timeout: .seconds(5)) { menuShown() })
+    }
+
+    /// ふつうのファイルと名前が重なる種類は、危ない種類にしない（git の束・systemd の設定）
+    @Test(arguments: ["repo.bundle", "nginx.service", "audio.plugin"])
+    func ふつうのファイルと重なる種類は危ない種類にしない(name: String) {
+        #expect(!DownloadManager.isDangerous(name))
+    }
+
+    /// 中（9 回目の見直し）：打ち間違えたパスワードの保存の確認を出している間に、正しいパスワードで送り直すと、
+    /// 続く送信を捨てていたので、答えると打ち間違えた方を保存した。直し：答えたら、いちばん新しい送信を保存する
+    @Test func 確認の間に送り直したら新しいパスワードを保存する() async throws {
+        let t = try await passwordTab(FormResubmitTests.loginLikeHTML + "<script>window.send = (pw) => { document.getElementById('user').value = 'tao@example.com'; const p = document.getElementById('pw'); p.value = pw; p.form.requestSubmit(); };</script>")
+        defer { t.cleanup() }
+        let webView = t.view.webView
+        (webView as? VamosWebView)?.noteUserInput()
+        _ = try await webView.callAsyncJavaScript("document.querySelector('form').onsubmit = () => false; send('wrong-pass')", contentWorld: .page)
+        #expect(await waitUntil(timeout: .seconds(10)) { t.view.prompts.count == 1 })
+        _ = try await webView.callAsyncJavaScript("send('right-pass')", contentWorld: .page)
+        #expect(await waitUntil(timeout: .seconds(10)) { t.decisions() >= 2 })
+        try await #require(t.view.prompts.first).press(2)
+        #expect(await waitUntil(timeout: .seconds(5)) { !t.store.entries(profileID: t.profileID, origin: PasswordOrigin("https://example.com")!).isEmpty })
+        let entries = t.store.entries(profileID: t.profileID, origin: PasswordOrigin("https://example.com")!)
+        #expect(entries.count == 1)
+        let entry = try #require(entries.first)
+        #expect(t.store.isSame(entry.id, password: "right-pass") == true, "打ち間違えた方を保存した")
     }
 }

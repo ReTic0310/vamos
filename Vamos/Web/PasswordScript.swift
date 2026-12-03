@@ -50,8 +50,8 @@ enum PasswordScript {
         const r = el.getBoundingClientRect();
         // 位置は文書の座標で見る（スクロールして見えなくなっただけの欄は見えているものとする）
         const left = r.left + scrollX, top = r.top + scrollY;
+        // 右・下へのはみ出しは見ない（中のスクロールの箱の下にある欄は、文書の大きさの外に見えても利用者は見られる）
         if (r.width < 4 || r.height < 4 || left + r.width <= 0 || top + r.height <= 0) return false;
-        if (left >= document.documentElement.scrollWidth || top >= document.documentElement.scrollHeight) return false;
         for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
           if (parseFloat(getComputedStyle(node).opacity) < 0.1) return false;
         }
@@ -174,6 +174,8 @@ enum PasswordScript {
       const activate = (el) => {
         const info = classify(el);
         if (!info) return;
+        // 見えない欄（透明・画面の外）には候補を出さない（ページが focus() で隠した欄に候補を出させ、選ばせない）
+        if (!shown(el)) return;
         const field = idOf(el);
         if (menuField === field) return;
         const rect = rectOf(el);
