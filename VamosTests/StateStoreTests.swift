@@ -3,12 +3,32 @@ import Testing
 @testable import Vamos
 
 @MainActor
-struct StateStoreTests {
+final class StateStoreTests {
     let directory: URL
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appending(path: "VamosTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    /// 試験で進める時計
+    final class Clock {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+
+    /// UTC の暦と、決めた時計で書く
+    private func store(_ clock: Clock) -> StateStore {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return StateStore(directory: directory, calendar: calendar, now: { clock.now })
+    }
+
+    /// 保存場所にあるファイルの中身すべて
+    private func contents() throws -> [Data] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).map { try Data(contentsOf: $0) }
     }
 
     private func sampleState() -> BrowserState {
@@ -95,7 +115,9 @@ struct StateStoreTests {
     }
 
     @Test func その日の最初の書き込みの前に日ごとの控えを作る() throws {
-        let store = StateStore(directory: directory)
+        // 日付の変わり目の直前から始める（実際の時計に頼ると、真夜中をまたいだときに結果が変わる）
+        let clock = Clock(Date(timeIntervalSince1970: 1_800_057_590)) // UTC 23:59:50
+        let store = store(clock)
         var state = sampleState()
         store.saveNow(state)
         #expect(!FileManager.default.fileExists(atPath: store.dailyURL.path)) // 最初の書き込みには写すものがない
@@ -107,6 +129,82 @@ struct StateStoreTests {
         store.saveNow(state)
         let again = try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL))
         #expect(again.spaces[0].name == daily.spaces[0].name) // 同じ日のうちは作り直さない
+
+        // 日付が変わった最初の書き込みで、その前の state.json（三回目）を写す
+        clock.now.addTimeInterval(20)
+        state.spaces[0].name = "翌日"
+        store.saveNow(state)
+        let next = try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL))
+        #expect(next.spaces[0].name == "三回目")
+        state.spaces[0].name = "翌日の二回目"
+        store.saveNow(state)
+        #expect(try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL)).spaces[0].name == "三回目")
+    }
+
+    /// 新しい版のアプリが書いた state.json を、古いアプリの読み込みと保存で失わない（あとで新しい版に戻せる）
+    @Test(arguments: [false, true]) func 新しい版のstate_jsonは読み込みと保存のあとも元のまま残る(withBackup: Bool) throws {
+        let store = StateStore(directory: directory)
+        if withBackup {
+            store.saveNow(sampleState())
+            _ = store.load() // 読める控え（prev）を作る
+        }
+        var json = try JSONSerialization.jsonObject(with: StateCoding.encoder().encode(sampleState())) as! [String: Any]
+        json["formatVersion"] = BrowserState.currentFormatVersion + 1
+        json["未来の項目"] = "x"
+        let newer = try JSONSerialization.data(withJSONObject: json)
+        try newer.write(to: store.stateURL)
+
+        let reopened = StateStore(directory: directory)
+        let result = reopened.load()
+        #expect(result.notice != nil)
+        var state = result.state
+        state.spaces[0].name = "古いアプリで変えた"
+        reopened.saveNow(state)
+        reopened.saveNow(state)
+
+        #expect(try contents().contains(newer))
+        #expect(StateStore(directory: directory).load().state.spaces[0].name == "古いアプリで変えた")
+    }
+
+    /// 同じ秒のうちに 2 回読めなかったときも、先に残したファイルを上書きしない（N-14）
+    @Test func 読めないファイルの改名が同じ秒に重なっても失わない() throws {
+        let clock = Clock(Date(timeIntervalSince1970: 1_800_000_000))
+        let first = Data("{壊れた 1".utf8), second = Data("{壊れた 2".utf8)
+        try first.write(to: store(clock).stateURL)
+        _ = store(clock).load()
+        try second.write(to: store(clock).stateURL)
+        let result = store(clock).load()
+        #expect(result.notice != nil)
+        let reopened = store(clock)
+        reopened.saveNow(result.state)
+        // 使い続けて日が変わり、日ごとの控えも入れ替わったあとでも残っている
+        clock.now.addTimeInterval(86_400)
+        reopened.saveNow(result.state)
+
+        let kept = try contents()
+        #expect(kept.contains(first))
+        #expect(kept.contains(second))
+    }
+
+    /// 書けない（権限・ディスクがいっぱい）ときも落ちず、前の state.json を壊さない。書けるようになれば次で書く
+    @Test func 書き込めなくても落ちず_前の状態ファイルを壊さない() throws {
+        let store = StateStore(directory: directory)
+        let before = sampleState()
+        store.saveNow(before)
+        var after = before
+        after.spaces[0].name = "書けなかった変更"
+
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        store.saveNow(after)
+        store.scheduleSave(after)
+        store.waitForWrites()
+        #expect(StateStore(directory: directory).load().state == before)
+
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        store.saveNow(after)
+        #expect(StateStore(directory: directory).load().state == after)
     }
 
     @Test func 版の移行は順に適用し_移行前に元の版を残す() throws {

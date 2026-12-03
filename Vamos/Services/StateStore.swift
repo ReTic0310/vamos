@@ -67,8 +67,7 @@ final class StateStore {
                 // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが日ごとの控えへ写して、
                 // 読める控えを壊れたもので上書きしてしまう（N-14）
                 if fm.fileExists(atPath: stateURL.path) {
-                    let broken = directory.appending(path: "state.broken-\(Self.stamp(now())).json")
-                    try? fm.moveItem(at: stateURL, to: broken)
+                    try? fm.moveItem(at: stateURL, to: brokenURL("state", stamp: Self.stamp(now())))
                 }
                 return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。")
             }
@@ -77,9 +76,7 @@ final class StateStore {
         // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
         let stamp = Self.stamp(now())
         for url in [stateURL, prevURL, dailyURL] where fm.fileExists(atPath: url.path) {
-            let name = url.deletingPathExtension().lastPathComponent
-            let broken = directory.appending(path: "\(name).broken-\(stamp).json")
-            try? fm.moveItem(at: url, to: broken)
+            try? fm.moveItem(at: url, to: brokenURL(url.deletingPathExtension().lastPathComponent, stamp: stamp))
         }
         logger.error("状態ファイルをどれも読めなかった")
         return LoadResult(state: .initial(), notice: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。")
@@ -139,7 +136,8 @@ final class StateStore {
 
     private func writeJob(_ data: Data) -> @Sendable () -> Void {
         let stateURL = stateURL, dailyURL = dailyURL, directory = directory
-        let today = calendar.startOfDay(for: now())
+        let date = now()
+        let today = calendar.startOfDay(for: date)
         let logger = logger
         return {
             let fm = FileManager.default
@@ -148,6 +146,8 @@ final class StateStore {
             let dailyDate = (try? fm.attributesOfItem(atPath: dailyURL.path)[.modificationDate]) as? Date
             if fm.fileExists(atPath: stateURL.path), dailyDate.map({ $0 < today }) ?? true {
                 Self.copyReplacing(stateURL, to: dailyURL)
+                // 日付の判定を同じ時計で行うため、写した時刻を記す
+                try? fm.setAttributes([.modificationDate: date], ofItemAtPath: dailyURL.path)
             }
             do {
                 try data.write(to: stateURL, options: .atomic)
@@ -163,6 +163,17 @@ final class StateStore {
     }
 
     // MARK: - 部品
+
+    /// `<name>.broken-<時刻>.json`。同じ秒に前のものがあれば番号を付け、上書きで失わない（N-14）
+    private func brokenURL(_ name: String, stamp: String) -> URL {
+        var url = directory.appending(path: "\(name).broken-\(stamp).json")
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = directory.appending(path: "\(name).broken-\(stamp)-\(n).json")
+            n += 1
+        }
+        return url
+    }
 
     private func copyReplacing(_ source: URL, to destination: URL) {
         Self.copyReplacing(source, to: destination)
