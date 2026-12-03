@@ -6,6 +6,11 @@ import AppKit
 final class SpaceSwitcher: NSView {
     private let browser: Browser
     private let stack = NSStackView()
+    /// 印が多くて収まらないときは横にスクロールする（はみ出した側の端は薄くする）
+    private let scroll = WheelScrollView()
+    private var scrollWidth: NSLayoutConstraint!
+    private let fade = CAGradientLayer()
+    private static let dotWidth: CGFloat = 20
     private let addButton = IconButton("plus", "新しい Space", size: 30)
     /// 左端：ダウンロードがあったときだけ出す
     let downloadsButton = DownloadsButton()
@@ -17,25 +22,43 @@ final class SpaceSwitcher: NSView {
         self.browser = browser
         super.init(frame: .zero)
         stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.spacing = 0
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.documentView = stack
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.wantsLayer = true
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateFade() }
+        }
         addButton.restingAlpha = 0.85
         addButton.onClick = { [weak self] in self?.onAdd?() }
-        addSubview(stack)
+        addSubview(scroll)
         addSubview(addButton)
         addSubview(downloadsButton)
         downloadsButton.isHidden = true
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 46),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 34),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -4),
+            scroll.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
+            scroll.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            scroll.heightAnchor.constraint(equalToConstant: 30),
+            scroll.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 34),
+            scroll.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -4),
             addButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            addButton.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
+            addButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             downloadsButton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            downloadsButton.centerYAnchor.constraint(equalTo: stack.centerYAnchor),
+            downloadsButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
         ])
+        // 全部が収まるなら印の数ぶんの幅（真ん中に寄る）。収まらなければ左右の制約で縮み、スクロールする
+        scrollWidth = scroll.widthAnchor.constraint(equalToConstant: 0)
+        scrollWidth.priority = .defaultHigh - 1
+        scrollWidth.isActive = true
     }
 
     @available(*, unavailable)
@@ -60,8 +83,39 @@ final class SpaceSwitcher: NSView {
             dot.setAccessibilityLabel("Space「\(space.name)」")
             dot.needsDisplay = true
         }
+        let width = Self.dotWidth * CGFloat(spaces.count)
+        stack.frame = NSRect(x: 0, y: 0, width: width, height: 30)
+        scrollWidth.constant = width
+        layoutSubtreeIfNeeded()
+        // 今の Space の印が見えるようにする
+        if let active = dots.first(where: \.isActive) {
+            let visible = scroll.contentView.bounds
+            let target = active.frame.insetBy(dx: -Self.dotWidth, dy: 0)
+            if target.minX < visible.minX || target.maxX > visible.maxX {
+                stack.scrollToVisible(target)
+            }
+        }
+        updateFade()
         addButton.needsDisplay = true
         downloadsButton.render()
+    }
+
+    override func layout() {
+        super.layout()
+        updateFade()
+    }
+
+    /// はみ出している側の端を薄くする（全部見えているときは何もしない）
+    private func updateFade() {
+        let visible = scroll.contentView.bounds
+        let content = stack.frame.width
+        guard content > visible.width + 1, visible.width > 0 else { scroll.layer?.mask = nil; return }
+        let edge = min(0.25, 16 / visible.width)
+        let left = visible.minX > 1, right = visible.maxX < content - 1
+        fade.frame = scroll.bounds
+        fade.colors = [left ? NSColor.clear.cgColor : NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, right ? NSColor.clear.cgColor : NSColor.black.cgColor]
+        fade.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
+        scroll.layer?.mask = fade
     }
 
     /// ポップオーバーを出す位置：新しい Space は「＋」、既存の Space はその印
@@ -94,7 +148,7 @@ final class SpaceSwitcher: NSView {
             registerForDraggedTypes([.vamosItem])
             setAccessibilityRole(.button)
             translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 26), heightAnchor.constraint(equalToConstant: 30)])
+            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: SpaceSwitcher.dotWidth), heightAnchor.constraint(equalToConstant: 30)])
         }
 
         @available(*, unavailable)
@@ -136,5 +190,21 @@ final class SpaceSwitcher: NSView {
             switcher?.dropped(item, on: self)
             return true
         }
+    }
+}
+
+/// 横だけにスクロールする欄。マウスのホイール（縦の回転）も横の移動として受ける
+@MainActor
+private final class WheelScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), event.phase.isEmpty, event.momentumPhase.isEmpty else {
+            return super.scrollWheel(with: event)
+        }
+        // マウスのホイール：縦の量で横へ動かす
+        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+        let maxX = max(0, (documentView?.frame.width ?? 0) - contentView.bounds.width)
+        let x = min(maxX, max(0, contentView.bounds.origin.x - delta))
+        contentView.scroll(to: NSPoint(x: x, y: 0))
+        reflectScrolledClipView(contentView)
     }
 }

@@ -128,9 +128,10 @@ final class URLBar: NSView {
         center.orientation = .horizontal
         center.spacing = 0
         center.translatesAutoresizingMaskIntoConstraints = false
+        // 翻訳のボタンは左端（必要なときだけ出す）
+        center.addArrangedSubview(translate)
         center.addArrangedSubview(copy)
         center.addArrangedSubview(urlField)
-        center.addArrangedSubview(translate)
         translate.isHidden = true
         translate.symbolSize = 12.5
         translate.onClick = { [weak self] in self?.onTranslate?() }
