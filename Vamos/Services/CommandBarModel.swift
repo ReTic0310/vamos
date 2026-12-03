@@ -106,6 +106,9 @@ enum CommandBarModel {
         var suggestions: [String] = []
         /// 今のプロファイルの履歴（順不同）
         var history: [HistoryEntry] = []
+        /// 履歴を探すための文字（`history` と同じ順の `historyKey`）。打つたびに作り直さないよう、1 回作って渡す。
+        /// 数が合わなければ使わず、その場で作る
+        var historyKeys: [HistoryKey] = []
         /// インライン補完で選んだホスト名（先頭の行にする）
         var inlineHost: String?
         var now = Date()
@@ -126,8 +129,9 @@ enum CommandBarModel {
         }
         // 足りない分を、今のプロファイルで最近見たページで埋める
         let current = context.selectedTabID.flatMap { context.state.tab($0)?.url.absoluteString }
-        let recentHistory = context.history.sorted { $0.lastVisit > $1.lastVisit }.filter { $0.url.absoluteString != current }
-        rows += recentHistory.prefix(maxRows * 2).map(historyRow)
+        // 全件を並べ替えず、新しいものから必要な数だけ取る
+        let recentHistory = top(maxRows * 2, of: context.history, by: { $0.lastVisit.timeIntervalSinceReferenceDate }) { current == nil || $0.url.absoluteString != current }
+        rows += recentHistory.map(historyRow)
         return Array(dedupe(rows).prefix(maxRows))
     }
 
@@ -195,10 +199,13 @@ enum CommandBarModel {
         rows += context.actions.filter { matches($0.title, nil) }.prefix(3).map {
             Suggestion(kind: .action($0.id), title: $0.title, detail: nil, url: nil)
         }
-        // 7. 履歴（重みの高い順）
-        rows += context.history.filter { matches($0.title, $0.url) }
-            .sorted { $0.decayedScore(at: context.now) > $1.decayedScore(at: context.now) }
-            .prefix(6).map(historyRow)
+        // 7. 履歴（重みの高い順）。履歴は多い（10 万件など）ので、探す文字は前もって作ったものを使い、全件を並べ替えずに上位だけ取る
+        let keys = context.historyKeys.count == context.history.count ? context.historyKeys : context.history.map(historyKey)
+        let needles = words.map { Array($0.utf8) }
+        rows += top(6, of: zip(context.history, keys), by: { $0.0.decayedScore(at: context.now) }) { _, key in
+            // 語は空白を含まないので、題名と URL のどちらかに入っていれば「題名 URL」に入っているのと同じ
+            needles.allSatisfy { key.title.utf8Contains($0) || key.url.utf8Contains($0) }
+        }.map { historyRow($0.0) }
         // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
         rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
             Suggestion(kind: .open($0.url), title: $0.title, detail: "アーカイブ・" + shortURL($0.url), url: $0.url)
@@ -216,6 +223,32 @@ enum CommandBarModel {
         guard !input.isEmpty else { return [] }
         let words = [input] + suggestions.filter { $0.lowercased() != input.lowercased() }.prefix(4)
         return words.prefix(maxRows).map { Suggestion(kind: .siteSearch(site, $0), title: $0, detail: nil, url: nil) }
+    }
+
+    /// 履歴を探すための、小文字にした題名と URL。別々に持つ（つないでから小文字にすると、日本語の題名で URL まで遅い道を通る）
+    struct HistoryKey: Sendable {
+        var title: String
+        var url: String
+    }
+
+    static func historyKey(_ entry: HistoryEntry) -> HistoryKey {
+        HistoryKey(title: entry.title.lowercased(), url: entry.url.absoluteString.lowercased())
+    }
+
+    /// `include` を満たすもののうち、`score` の高い順に `limit` 個。同じ値なら元の並びの順（安定な並べ替えの先頭と同じ）。
+    static func top<T>(_ limit: Int, of items: some Sequence<T>, by score: (T) -> Double, where include: (T) -> Bool) -> [T] {
+        guard limit > 0 else { return [] }
+        var best: [(score: Double, item: T)] = []
+        best.reserveCapacity(limit + 1)
+        for item in items where include(item) {
+            let value = score(item)
+            if best.count == limit, let last = best.last, value <= last.score { continue }
+            // 同じ値の後ろに入れる（先に出たものを前に保つ）
+            let at = best.firstIndex { $0.score < value } ?? best.count
+            best.insert((value, item), at: at)
+            if best.count > limit { best.removeLast() }
+        }
+        return best.map(\.item)
     }
 
     /// 同じ URL は先に出たものだけを残す
@@ -253,5 +286,29 @@ enum CommandBarModel {
     static func parseSuggestions(_ data: Data) -> [String] {
         guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any], array.count > 1 else { return [] }
         return (array[1] as? [String]) ?? []
+    }
+}
+
+extension String {
+    /// UTF-8 のバイトの並びとして含むか。`contains` より桁違いに速い（10 万件の履歴を打つたびに調べる）。
+    /// 文字の区切りや正規化の違いは見ないが、入力も題名もふつうは NFC なので、結果は `contains` と同じになる
+    func utf8Contains(_ needle: [UInt8]) -> Bool {
+        guard let first = needle.first else { return true }
+        var text = self
+        return text.withUTF8 { bytes in
+            let count = needle.count
+            guard bytes.count >= count else { return false }
+            var i = 0
+            let last = bytes.count - count
+            while i <= last {
+                if bytes[i] == first {
+                    var j = 1
+                    while j < count && bytes[i + j] == needle[j] { j += 1 }
+                    if j == count { return true }
+                }
+                i += 1
+            }
+            return false
+        }
     }
 }

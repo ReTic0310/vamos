@@ -38,6 +38,8 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private var menuItems: [String: NSMenuItem] = [:]
     /// 今のプロファイルの履歴（開いた時点の写し）
     private let history: [HistoryEntry]
+    /// 履歴を探すための文字。最初に文字を打ったときに 1 回だけ作る
+    private lazy var historyKeys = history.map(CommandBarModel.historyKey)
     /// インライン補完で足した続き（選択状態）と、そのホスト名
     private var completionSuffix = ""
     private var completionHost: String?
@@ -232,7 +234,8 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
             rows = CommandBarModel.siteSuggestions(site, input, suggestions: fetched)
         } else {
             let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID,
-                                                  actions: actions, suggestions: fetched, history: history, inlineHost: completionHost)
+                                                  actions: actions, suggestions: fetched, history: history,
+                                                  historyKeys: input.trimmingCharacters(in: .whitespaces).isEmpty ? [] : historyKeys, inlineHost: completionHost)
             if case .currentTab = mode, input == browser.selectedTab?.url.absoluteString {
                 rows = CommandBarModel.currentTab(context)
             } else {
