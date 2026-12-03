@@ -23,7 +23,11 @@ final class Browser {
         case blockerExceptionsChanged
     }
 
-    private(set) var state: BrowserState
+    private(set) var state: BrowserState {
+        didSet { revision &+= 1 }
+    }
+    /// 状態が変わるたびに増える（ウィンドウから見た状態の作り直しに使う）
+    private(set) var revision = 0
     var onEvent: ((Event) -> Void)?
     /// 状態が変わるたびに保存を頼む先（StateStore.scheduleSave）
     var persist: ((BrowserState) -> Void)?
@@ -32,11 +36,15 @@ final class Browser {
 
     /// ページが開いたタブ → 開いた元のタブ。`window.close()` で戻る先（保存しない）
     private var openers: [UUID: UUID] = [:]
-    /// 選んだ順（新しいものが末尾）。「直前に見ていたタブ」に使う（保存しない）
+    /// 選んだ順（新しいものが末尾）。「直前に見ていたタブ」に使う（保存しない）。今のウィンドウのもの
     var visited: [UUID] = []
+    /// ほかのウィンドウの「選んだ順」
+    private var visitedByWindow: [UUID: [UUID]] = [:]
+    /// 同じタブを複数のウィンドウが表示しようとしたときの決まり（9.15）
+    let display = TabDisplay()
 
     init(state: BrowserState) {
-        self.state = state.repaired()
+        self.state = state.repaired().withWindow()
     }
 
     // MARK: - 読み取り
@@ -63,6 +71,10 @@ final class Browser {
     /// - Parameter id: ページが開いた窓では、WebView を先に作ってからその ID を渡す
     @discardableResult
     func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool) -> UUID {
+        // ページが開いたタブは、開いた元を表示しているウィンドウに開く（9.15）
+        if case .page(let opener) = origin, let window = window(showing: opener), window != state.focusedWindowID {
+            return perform(in: window) { openTab(id: id, url: url, origin: origin, select: select) }
+        }
         let url = url.storable
         let tab = Tab(id: id, url: url, title: url.host() ?? url.absoluteString, customTitle: nil, savedURL: nil, lastActiveAt: now())
         let spaceIndex = activeSpaceIndex
@@ -100,10 +112,26 @@ final class Browser {
         }
         state.updateTab(id) { $0.lastActiveAt = date }
         state.spaces[activeSpaceIndex].selectedTabID = id
+        claimDisplayedTabs()
         visited.removeAll { $0 == id }
         visited.append(id)
         if visited.count > 100 { visited.removeFirst(visited.count - 100) }
         if notify { commit() }
+    }
+
+    /// そのタブを今のウィンドウで表示する。今の Space から選べなければ、そのタブのある Space へ移ってから選ぶ（通知を押したときなど）
+    func reveal(_ id: UUID) {
+        if !state.reachableTabIDs(in: activeSpace).contains(id) {
+            let home: UUID? = {
+                switch state.place(of: id) {
+                case .tab(let spaceID)?, .pinned(let spaceID)?: spaceID
+                default: nil
+                }
+            }()
+            guard let target = home ?? state.spaces.first(where: { state.reachableTabIDs(in: $0).contains(id) })?.id else { return }
+            state.activeSpaceID = target
+        }
+        selectTab(id)
     }
 
     /// サイドバーの並びで次・前へ。端では反対の端へ回る
@@ -254,8 +282,144 @@ final class Browser {
 
     func commit() {
         pruneSplits()
+        reconcileWindows()
         persist?(state)
         onEvent?(.changed)
+    }
+}
+
+// MARK: - ウィンドウ（9.15）
+
+extension Browser {
+    var focusedWindowID: UUID? { state.focusedWindowID }
+
+    /// そのウィンドウの見え方
+    func window(_ id: UUID) -> WindowState? { state.window(id) }
+
+    /// 今のウィンドウを替える。それまでの今のウィンドウの見え方は一覧に残し、新しい方の見え方を今の値へ入れる。
+    /// ウィンドウが前に来たときと、そのウィンドウで操作するときに呼ぶ
+    func focusWindow(_ id: UUID) {
+        guard id != state.focusedWindowID, let w = state.windows.firstIndex(where: { $0.id == id }) else { return }
+        syncFocusedWindow()
+        if let old = state.focusedWindowID { visitedByWindow[old] = visited }
+        state.load(state.windows[w])
+        state.focusedWindowID = id
+        visited = visitedByWindow.removeValue(forKey: id) ?? []
+        persist?(state)
+    }
+
+    /// 新しいウィンドウを開いて、今のウィンドウにする。最後に使った Space を表示し、ほかのウィンドウのタブは選ばない。
+    /// ウィンドウが 1 つもないとき（閉じたあとに Dock から開いたとき）は、最後のウィンドウの見え方をそのまま使う
+    @discardableResult
+    func openWindow(frame: String? = nil) -> UUID {
+        syncFocusedWindow()
+        let reopening = state.windows.isEmpty
+        var window = state.newWindow(keepSelection: reopening)
+        window.frame = frame
+        if let old = state.focusedWindowID { visitedByWindow[old] = visited }
+        if !reopening { visited = [] }
+        state.windows.append(window)
+        state.load(window)
+        state.focusedWindowID = window.id
+        claimDisplayedTabs()
+        commit()
+        return window.id
+    }
+
+    /// ウィンドウを閉じる。タブはすべてのウィンドウで共通なので閉じない。
+    /// 今のウィンドウなら、その見え方は今の値に残る（次に開くウィンドウが、最後に使った Space を表示する）
+    func closeWindow(_ id: UUID) {
+        guard let w = state.windows.firstIndex(where: { $0.id == id }) else { return }
+        if state.focusedWindowID == id {
+            syncFocusedWindow()
+            state.focusedWindowID = nil
+        } else {
+            visitedByWindow[id] = nil
+        }
+        state.windows.remove(at: w)
+        display.windowClosed(id)
+        commit()
+    }
+
+    /// ウィンドウの位置と大きさ（描き直しは要らないので、保存だけ頼む）
+    func setWindowFrame(_ id: UUID, _ frame: String) {
+        guard let w = state.windows.firstIndex(where: { $0.id == id }), state.windows[w].frame != frame else { return }
+        state.windows[w].frame = frame
+        persist?(state)
+    }
+
+    /// そのウィンドウで操作する。済んだら元の今のウィンドウへ戻す
+    func perform<T>(in window: UUID, _ body: () -> T) -> T {
+        guard window != state.focusedWindowID, state.windows.contains(where: { $0.id == window }) else { return body() }
+        let previous = state.focusedWindowID
+        focusWindow(window)
+        defer { if let previous { focusWindow(previous) } }
+        return body()
+    }
+
+    /// そのウィンドウが表示したいタブ：表示中の Space で選んでいるタブと、分割ならもう一方
+    func wantedTabs(in window: UUID) -> [UUID] {
+        guard let w = state.window(window), let selected = w.selectedTabID(in: w.activeSpaceID) else { return [] }
+        if let split = w.split(in: w.activeSpaceID), split.contains(selected) { return [split.leftTabID, split.rightTabID] }
+        return [selected]
+    }
+
+    /// どれかのウィンドウが表示したいタブ（自動アンロードで外さない。9.4）
+    var displayedTabIDs: Set<UUID> {
+        Set(state.windows.flatMap { wantedTabs(in: $0.id) })
+    }
+
+    func isDisplayed(_ tab: UUID) -> Bool {
+        state.windows.contains { wantedTabs(in: $0.id).contains(tab) }
+    }
+
+    /// そのウィンドウにタブの Web 表示を載せてよいか（9.15。決まりは TabDisplay）
+    func shows(_ tab: UUID, in window: UUID) -> Bool {
+        display.shows(tab, in: window) { [unowned self] in wantedTabs(in: $0).contains(tab) }
+    }
+
+    /// そのタブを表示しているウィンドウ。載せているウィンドウを先に、なければ表示したいウィンドウ
+    func window(showing tab: UUID) -> UUID? {
+        display.owner(of: tab) { [unowned self] in wantedTabs(in: $0).contains(tab) }
+            ?? state.windows.first { wantedTabs(in: $0.id).contains(tab) }?.id
+    }
+
+    /// 今のウィンドウが選んだタブを、そのウィンドウに載せる
+    private func claimDisplayedTabs() {
+        guard let focused = state.focusedWindowID else { return }
+        for tab in wantedTabs(in: focused) { display.selected(tab, in: focused) }
+    }
+
+    private func syncFocusedWindow() {
+        guard let focused = state.focusedWindowID, let w = state.windows.firstIndex(where: { $0.id == focused }) else { return }
+        state.windows[w] = state.snapshot(of: state.windows[w])
+    }
+
+    /// 変更のあとで、ほかのウィンドウの見え方を共通の状態に合わせる。選んでいたタブがなくなったら（ほかのウィンドウで閉じた、など）、
+    /// そのウィンドウは何も選ばない空の表示になる。隣のタブへは移らない（Arc と同じ。【実測 2026-12-03】）
+    private func reconcileWindows() {
+        syncFocusedWindow()
+        for w in state.windows.indices where state.windows[w].id != state.focusedWindowID {
+            let window = state.windows[w].normalized(in: state)
+            if window != state.windows[w] { state.windows[w] = window }
+        }
+    }
+
+    /// そのウィンドウで、タブの写しをクリックした：本物の Web 表示をそのウィンドウへ移す（9.15）
+    func claim(_ tab: UUID, in window: UUID) {
+        guard wantedTabs(in: window).contains(tab) else { return }
+        display.selected(tab, in: window)
+        onEvent?(.changed)
+    }
+}
+
+extension WindowState {
+    mutating func setSelection(_ tab: UUID?, in spaceID: UUID) {
+        if let i = spaces.firstIndex(where: { $0.spaceID == spaceID }) {
+            spaces[i].selectedTabID = tab
+        } else if let tab {
+            spaces.append(SpaceView(spaceID: spaceID, selectedTabID: tab, split: nil))
+        }
     }
 }
 
@@ -397,9 +561,14 @@ extension Browser {
         guard let hours = state.settings.archiveAfterHours, hours > 0 else { return [] }
         let limit = now().addingTimeInterval(-Double(hours) * 3600)
         var moved: [UUID] = []
+        // どのウィンドウでも、Space ごとに選んでいるタブと分割は移さない（9.15）
+        let windows = state.syncedWindows
         for s in state.spaces.indices {
             let space = state.spaces[s]
-            let keep: Set<UUID> = [space.selectedTabID, space.split?.leftTabID, space.split?.rightTabID].compactMap { $0 }.reduce(into: busy) { $0.insert($1) }
+            var keep = busy
+            for window in windows {
+                keep.formUnion([window.selectedTabID(in: space.id), window.split(in: space.id)?.leftTabID, window.split(in: space.id)?.rightTabID].compactMap { $0 })
+            }
             let stale = space.tabs.filter { $0.lastActiveAt < limit && !keep.contains($0.id) }
             guard !stale.isEmpty else { continue }
             for tab in stale { archive(tab, spaceID: space.id, closedByUser: false) }
@@ -812,6 +981,7 @@ extension Browser {
         let ratio = activeSpace.split?.ratio ?? 0.5
         state.spaces[activeSpaceIndex].split = Split(leftTabID: left, rightTabID: right, ratio: ratio, activeSide: .right)
         selectTab(right, notify: false)
+        claimDisplayedTabs()
         onEvent?(.preload(left))
         commit()
         return true

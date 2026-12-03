@@ -108,10 +108,10 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         if stored == .allow {
             // サイトは許可済み。macOS 側で切られていたら、表示中のタブで案内する
             if await authorizeSystem() { return "granted" }
-            if browser.selectedTabID == tabID, let view = promptHost?(tabID) { await explainSystemDenied(view, origin: origin) }
+            if browser.isDisplayed(tabID), let view = promptHost?(tabID) { await explainSystemDenied(view, origin: origin) }
             return "default"
         }
-        guard browser.selectedTabID == tabID, let view = promptHost?(tabID) else { return "default" }
+        guard browser.isDisplayed(tabID), let view = promptHost?(tabID) else { return "default" }
         let answer = await view.ask(.init(
             origin: origin,
             message: "通知を出す許可を求めています。\n許可すると、タブが裏にあっても macOS の通知として届きます。",
@@ -148,7 +148,7 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     private func show(tabID: UUID, pageID: String, origin: String, host: String, title: String, body: String, tag: String, silent: Bool) async -> Bool {
         guard let center else { return false }
         guard await authorizeSystem() else {
-            if browser.selectedTabID == tabID, !explainedThisLaunch, let view = promptHost?(tabID) {
+            if browser.isDisplayed(tabID), !explainedThisLaunch, let view = promptHost?(tabID) {
                 explainedThisLaunch = true
                 await explainSystemDenied(view, origin: origin)
             }

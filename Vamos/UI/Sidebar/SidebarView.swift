@@ -5,7 +5,7 @@ import AppKit
 /// 固定しているときは窓の地の上にそのまま載り、隠しているときは自分で地を持って重なる
 @MainActor
 final class SidebarView: NSView {
-    private let browser: Browser
+    private let browser: WindowBrowser
     let header = SidebarHeader()
     private let background = ThemeBackgroundView()
     /// お気に入りと一覧。Space を切り替えるとき、まとめて横に滑らせる
@@ -67,7 +67,7 @@ final class SidebarView: NSView {
         }
     }
 
-    init(browser: Browser, favicons: FaviconStore) {
+    init(browser: WindowBrowser, favicons: FaviconStore) {
         self.browser = browser
         favorites = FavoritesGrid(browser: browser, favicons: favicons)
         outline = SidebarOutline(browser: browser, favicons: favicons)
@@ -163,7 +163,7 @@ final class SidebarView: NSView {
     }
 
     func render() {
-        let colors = Theme.colors
+        let colors = themeColors
         appearance = colors.appearance
         background.apply(colors.palette)
         layer?.borderColor = colors.fg.withAlphaComponent(0.12).cgColor

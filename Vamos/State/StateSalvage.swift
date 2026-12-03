@@ -11,8 +11,14 @@ enum StateSalvage {
     }
 
     static func salvage(_ data: Data) -> Result? {
-        guard let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? (try? JSONSerialization.jsonObject(with: mended(data)) as? [String: Any]),
-              (json["formatVersion"] as? Int) == BrowserState.currentFormatVersion else { return nil }
+        guard var json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? (try? JSONSerialization.jsonObject(with: mended(data)) as? [String: Any]),
+              let version = json["formatVersion"] as? Int, version >= 1, version <= BrowserState.currentFormatVersion else { return nil }
+        // 前の版なら、先に今の版の形へ移す（移行は形の崩れた値を飛ばす）
+        for v in version..<BrowserState.currentFormatVersion {
+            guard let step = StateMigration.steps[v] else { return nil }
+            json = step(json)
+            json["formatVersion"] = v + 1
+        }
         var salvager = Salvager()
         guard let fixed = salvager.state(json),
               let encoded = try? JSONSerialization.data(withJSONObject: fixed),
@@ -127,6 +133,17 @@ enum StateSalvage {
             if !isUUID(json["activeSpaceID"]) {
                 json["activeSpaceID"] = (spaces.first as? [String: Any])?["id"] ?? UUID().uuidString
             }
+
+            // ウィンドウ（9.15）：読めないものは落とす。1 つもなければ起動時に作る
+            json["windows"] = (json["windows"] as? [Any] ?? []).compactMap { value -> Any? in
+                guard var window = value as? [String: Any] else { dropped += 1; return nil }
+                if let views = window["spaces"] as? [Any] {
+                    window["spaces"] = views.filter { decodes(WindowState.SpaceView.self, $0) || { dropped += 1; return false }() }
+                }
+                guard decodes(WindowState.self, window) else { dropped += 1; return nil }
+                return window
+            }
+            if json["focusedWindowID"] != nil, !isUUID(json["focusedWindowID"]) { json["focusedWindowID"] = nil }
 
             json["archive"] = (json["archive"] as? [Any] ?? []).filter { decodes(ArchivedTab.self, $0) || { dropped += 1; return false }() }
             json["permissions"] = (json["permissions"] as? [Any] ?? []).filter { decodes(SitePermission.self, $0) || { dropped += 1; return false }() }

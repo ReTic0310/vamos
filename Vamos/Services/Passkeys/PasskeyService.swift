@@ -45,7 +45,7 @@ final class PasskeyService: NSObject, WKScriptMessageHandlerWithReply {
             return PasskeyFailure.security.reply
         }
         // 表示中のタブだけ、1 タブに同時に 1 件まで（N-03 (5)(6)）
-        guard browser.selectedTabID == tabID, !busy.contains(tabID), let view = promptHost?(tabID),
+        guard browser.isDisplayed(tabID), !busy.contains(tabID), let view = promptHost?(tabID),
               let profileID = browser.state.profileID(ofTab: tabID), let request else {
             return PasskeyFailure.notAllowed.reply
         }

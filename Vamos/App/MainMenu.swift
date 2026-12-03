@@ -57,9 +57,12 @@ enum MainMenu {
     private static func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "ファイル")
         menu.addItem(item("新しいタブ", "newTab:", "t"))                                    // F-04
+        menu.addItem(item("新しいウィンドウ", "newWindow:", "n"))                             // 9.15
+        menu.addItem(item("新しいプライベートウィンドウ", "newPrivateWindow:", "n", [.command, .shift])) // 9.16
         menu.addItem(item("URL を編集", "editURL:", "l"))                                   // F-04
         menu.addItem(.separator())
         menu.addItem(item("タブを閉じる", "closeTab:", "w"))                                 // F-02
+        menu.addItem(standard("ウィンドウを閉じる", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])) // 9.15
         menu.addItem(item("閉じたタブを復元", "reopenClosedTab:", "t", [.command, .shift]))     // F-12
         menu.addItem(item("ピン留めを切り替え", "togglePin:", "d"))                           // F-02
         menu.addItem(item("新しいフォルダ", "newFolder:"))
@@ -152,7 +155,7 @@ enum MainMenu {
 
     private static func windowMenu() -> NSMenu {
         let menu = NSMenu(title: "ウインドウ")
-        // ⌘W はタブを閉じるに使うため、ここに「閉じる」は置かない
+        // ⌘W はタブを閉じるに使うため、ウィンドウを閉じるのは ⌘⇧W（ファイルのメニュー）
         menu.addItem(standard("しまう", #selector(NSWindow.performMiniaturize(_:)), "m"))
         menu.addItem(standard("拡大／縮小", #selector(NSWindow.performZoom(_:))))
         menu.addItem(.separator())

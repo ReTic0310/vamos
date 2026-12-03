@@ -85,7 +85,7 @@ class CardView: NSView {
 
     /// 今の Space の色を当てる
     func renderCard() {
-        let colors = Theme.colors
+        let colors = themeColors
         appearance = colors.appearance
         layer?.backgroundColor = colors.surface.cgColor
         layer?.cornerRadius = pill ? bounds.height / 2 : radius

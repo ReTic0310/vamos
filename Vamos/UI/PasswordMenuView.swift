@@ -54,7 +54,7 @@ final class PasswordMenuView: CardView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         for (index, row) in rows.enumerated() {
             let rect = rowRect(index)
             if index == selected || (selected == nil && index == hovered) {

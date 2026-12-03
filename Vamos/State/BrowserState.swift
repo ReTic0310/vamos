@@ -5,11 +5,14 @@ import Foundation
 // WKWebView などの実行時のオブジェクトはここに入れない（TabRuntime がタブ ID をキーに持つ）。
 
 struct BrowserState: Codable, Equatable, Sendable {
-    static let currentFormatVersion = 1
+    /// 2：ウィンドウごとの見え方（`windows`）を足した（9.15）
+    static let currentFormatVersion = 2
 
     var formatVersion: Int
     var profiles: [Profile]
     var spaces: [Space]
+    /// 今のウィンドウ（`focusedWindowID`）で表示している Space。
+    /// `Space.selectedTabID`・`Space.split`・`Settings` のサイドバーと URL バーの値も、今のウィンドウのもの（9.15）
     var activeSpaceID: UUID
     var archive: [ArchivedTab]
     var permissions: [SitePermission]
@@ -18,6 +21,35 @@ struct BrowserState: Codable, Equatable, Sendable {
     /// 削除待ちのデータストア（9.2）
     var pendingStoreRemovals: [UUID]
     var settings: Settings
+    /// 開いているウィンドウ（9.15）。サイドバーの中身はすべてのウィンドウで共通で、ここには見え方だけを持つ
+    var windows: [WindowState]
+    /// 最後に使ったウィンドウ。そのウィンドウの見え方は、上の `activeSpaceID` などと同じ値を持つ。
+    /// ウィンドウを閉じて 1 つもないときは nil（上の値は閉じたウィンドウのもので、次に開くウィンドウに使う）
+    var focusedWindowID: UUID?
+}
+
+/// ウィンドウ 1 枚ぶんの見え方（9.15）。Arc の StorableWindows.json と同じく、表示する Space、
+/// Space ごとの選んでいるタブと分割、サイドバーの幅と出し方をウィンドウごとに持つ
+struct WindowState: Codable, Equatable, Identifiable, Sendable {
+    struct SpaceView: Codable, Equatable, Sendable {
+        var spaceID: UUID
+        var selectedTabID: UUID?
+        var split: Split?
+    }
+
+    var id: UUID
+    var activeSpaceID: UUID
+    /// Space ごとの選択と分割。選んでいない Space は持たない
+    var spaces: [SpaceView]
+    var sidebarWidth: Double
+    var sidebarPinned: Bool
+    var urlBar: URLBarMode
+    /// ウィンドウの位置と大きさ（`NSStringFromRect`）。なければ既定の位置
+    var frame: String?
+
+    func view(of spaceID: UUID) -> SpaceView? { spaces.first { $0.spaceID == spaceID } }
+    func selectedTabID(in spaceID: UUID) -> UUID? { view(of: spaceID)?.selectedTabID }
+    func split(in spaceID: UUID) -> Split? { view(of: spaceID)?.split }
 }
 
 struct Profile: Codable, Equatable, Identifiable, Sendable {
@@ -302,8 +334,10 @@ extension BrowserState {
             permissions: [],
             blockerExceptions: [],
             pendingStoreRemovals: [],
-            settings: .default
-        )
+            settings: .default,
+            windows: [],
+            focusedWindowID: nil
+        ).withWindow()
     }
 
     /// 読み込み時に 1 回行う修復（7.1）
@@ -343,6 +377,82 @@ extension BrowserState {
         if !state.spaces.contains(where: { $0.id == state.activeSpaceID }) {
             state.activeSpaceID = state.spaces[0].id
         }
+        // ウィンドウ：同じ ID は 1 つに、指す先のない Space・タブ・分割は外す。今のウィンドウには上の値を写す
+        var seen = Set<UUID>()
+        state.windows = state.windows.filter { seen.insert($0.id).inserted }.map { $0.normalized(in: state) }
+        if let focused = state.focusedWindowID, let w = state.windows.firstIndex(where: { $0.id == focused }) {
+            state.windows[w] = state.snapshot(of: state.windows[w])
+        } else {
+            state.focusedWindowID = nil
+        }
+        return state
+    }
+
+    // MARK: ウィンドウ（9.15）
+
+    /// 今のウィンドウの値（`activeSpaceID`・Space の選択と分割・サイドバーと URL バー）を写した、そのウィンドウの見え方
+    func snapshot(of window: WindowState) -> WindowState {
+        var window = window
+        window.activeSpaceID = activeSpaceID
+        window.spaces = spaces.compactMap { space in
+            guard space.selectedTabID != nil || space.split != nil else { return nil }
+            return WindowState.SpaceView(spaceID: space.id, selectedTabID: space.selectedTabID, split: space.split)
+        }
+        window.sidebarWidth = settings.sidebarWidth
+        window.sidebarPinned = settings.sidebarPinned
+        window.urlBar = settings.urlBar
+        return window
+    }
+
+    /// そのウィンドウの見え方を、今のウィンドウの値（`activeSpaceID` など）へ入れる
+    mutating func load(_ window: WindowState) {
+        activeSpaceID = window.activeSpaceID
+        for i in spaces.indices {
+            let view = window.view(of: spaces[i].id)
+            spaces[i].selectedTabID = view?.selectedTabID
+            spaces[i].split = view?.split
+        }
+        settings.sidebarWidth = window.sidebarWidth
+        settings.sidebarPinned = window.sidebarPinned
+        settings.urlBar = window.urlBar
+    }
+
+    /// そのウィンドウから見た状態（`activeSpaceID` などを、そのウィンドウの値にしたもの）。今のウィンドウならそのまま
+    func projected(for window: WindowState) -> BrowserState {
+        guard window.id != focusedWindowID else { return self }
+        var state = self
+        state.load(window)
+        state.focusedWindowID = window.id
+        return state
+    }
+
+    /// ウィンドウの見え方。今のウィンドウなら今の値から作る
+    func window(_ id: UUID) -> WindowState? {
+        guard let window = windows.first(where: { $0.id == id }) else { return nil }
+        return id == focusedWindowID ? snapshot(of: window) : window
+    }
+
+    /// 今の値から新しいウィンドウを作る。`keepSelection` でなければ、どの Space のタブも選ばない
+    func newWindow(keepSelection: Bool) -> WindowState {
+        var window = snapshot(of: WindowState(id: UUID(), activeSpaceID: activeSpaceID, spaces: [], sidebarWidth: settings.sidebarWidth,
+                                              sidebarPinned: settings.sidebarPinned, urlBar: settings.urlBar, frame: nil))
+        if !keepSelection { window.spaces = [] }
+        return window
+    }
+
+    /// ウィンドウが 1 つもなければ、今の値で 1 つ作って今のウィンドウにする（起動時）。
+    /// 今のウィンドウがなければ、先頭のウィンドウを今のウィンドウにする
+    func withWindow() -> BrowserState {
+        var state = self
+        if let focused = state.focusedWindowID, state.windows.contains(where: { $0.id == focused }) { return state }
+        if let first = state.windows.first {
+            state.load(first)
+            state.focusedWindowID = first.id
+        } else {
+            let window = state.newWindow(keepSelection: true)
+            state.windows = [window]
+            state.focusedWindowID = window.id
+        }
         return state
     }
 
@@ -377,4 +487,87 @@ enum SpaceColor {
         guard let i = legacy.firstIndex(where: { $0.caseInsensitiveCompare(hex) == .orderedSame }) else { return hex }
         return swatches[i]
     }
+}
+
+extension WindowState {
+    /// 共通の状態に合わせて直す：ない Space を表示していれば先頭へ、選べないタブの選択と、組めない分割を外す
+    func normalized(in state: BrowserState) -> WindowState {
+        var window = self
+        if !state.spaces.contains(where: { $0.id == window.activeSpaceID }), let first = state.spaces.first {
+            window.activeSpaceID = first.id
+        }
+        var seen = Set<UUID>()
+        window.spaces = spaces.compactMap { view in
+            guard let space = state.space(view.spaceID), seen.insert(view.spaceID).inserted else { return nil }
+            let reachable = state.reachableTabIDs(in: space)
+            var view = view
+            if let selected = view.selectedTabID, !reachable.contains(selected) { view.selectedTabID = nil }
+            if let split = view.split {
+                if split.leftTabID == split.rightTabID || !reachable.contains(split.leftTabID) || !reachable.contains(split.rightTabID) {
+                    view.split = nil
+                } else if !split.ratio.isFinite {
+                    view.split?.ratio = 0.5
+                }
+            }
+            return view.selectedTabID == nil && view.split == nil ? nil : view
+        }
+        if !window.sidebarWidth.isFinite { window.sidebarWidth = Settings.default.sidebarWidth }
+        return window
+    }
+}
+
+extension BrowserState {
+    /// 今のウィンドウの見え方を今の値で置き換えたウィンドウの一覧（保存と比較に使う）
+    var syncedWindows: [WindowState] {
+        windows.map { $0.id == focusedWindowID ? snapshot(of: $0) : $0 }
+    }
+
+    /// 今のウィンドウの見え方は `activeSpaceID` などから決まるので、一覧に残っている古い値では比べない
+    static func == (a: BrowserState, b: BrowserState) -> Bool {
+        a.formatVersion == b.formatVersion && a.profiles == b.profiles && a.spaces == b.spaces && a.activeSpaceID == b.activeSpaceID
+            && a.archive == b.archive && a.permissions == b.permissions && a.blockerExceptions == b.blockerExceptions
+            && a.pendingStoreRemovals == b.pendingStoreRemovals && a.settings == b.settings
+            && a.focusedWindowID == b.focusedWindowID && a.syncedWindows == b.syncedWindows
+    }
+}
+
+extension BrowserState {
+    /// 今のウィンドウの見え方は、今の値から書く（一覧の古い値は書かない）
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(formatVersion, forKey: .formatVersion)
+        try c.encode(profiles, forKey: .profiles)
+        try c.encode(spaces, forKey: .spaces)
+        try c.encode(activeSpaceID, forKey: .activeSpaceID)
+        try c.encode(archive, forKey: .archive)
+        try c.encode(permissions, forKey: .permissions)
+        try c.encode(blockerExceptions, forKey: .blockerExceptions)
+        try c.encode(pendingStoreRemovals, forKey: .pendingStoreRemovals)
+        try c.encode(settings, forKey: .settings)
+        try c.encode(syncedWindows, forKey: .windows)
+        try c.encodeIfPresent(focusedWindowID, forKey: .focusedWindowID)
+    }
+}
+
+extension BrowserState {
+    /// プライベートウィンドウの状態（9.16）。メモリの上だけに置き、保存しない。プロファイルと Space を 1 つずつ持ち、
+    /// ふだんと見分けられるよう暗い色にする
+    static func privateSession() -> BrowserState {
+        let profile = Profile(id: UUID(), name: "プライベート", dataStoreID: UUID(), favorites: [])
+        var theme = SpaceTheme()
+        theme.mode = .dark
+        theme.grain = 0.1
+        theme.intensity = 0.9
+        let space = Space(id: UUID(), name: "プライベート", color: privateColor, profileID: profile.id, pinned: [], tabs: [], selectedTabID: nil,
+                          split: nil, theme: theme, icon: "symbol:eyeglasses")
+        var settings = Settings.default
+        settings.archiveAfterHours = nil
+        settings.welcomed = true
+        return BrowserState(formatVersion: currentFormatVersion, profiles: [profile], spaces: [space], activeSpaceID: space.id, archive: [],
+                            permissions: [], blockerExceptions: [], pendingStoreRemovals: [], settings: settings, windows: [], focusedWindowID: nil)
+            .withWindow()
+    }
+
+    /// プライベートウィンドウの地の色
+    static let privateColor = "#2a2733"
 }

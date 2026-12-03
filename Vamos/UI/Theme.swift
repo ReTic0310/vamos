@@ -293,3 +293,10 @@ extension NSImage {
         return image
     }
 }
+
+extension NSView {
+    /// このビューのウィンドウの配色（9.15。ウィンドウごとに表示する Space が違う）。まだウィンドウにない・ほかのウィンドウでは全体の組
+    var themeColors: ThemeColors {
+        (window as? VamosWindow)?.themeColors ?? Theme.colors
+    }
+}

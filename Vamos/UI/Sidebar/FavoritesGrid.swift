@@ -4,7 +4,7 @@ import AppKit
 /// 選んでいるものは白く浮かせ、読み込み済みでないものも同じ見た目にする（状態の違いを増やさない）
 @MainActor
 final class FavoritesGrid: NSView {
-    private let browser: Browser
+    private let browser: WindowBrowser
     private let favicons: FaviconStore
     private var tiles: [Tile] = []
     private var dropIndex: Int?
@@ -19,7 +19,7 @@ final class FavoritesGrid: NSView {
     /// 4 個までは 1 行に広げて並べる（Arc と同じ）
     private var columns: Int { max(1, min(Self.maxColumns, tiles.count)) }
 
-    init(browser: Browser, favicons: FaviconStore) {
+    init(browser: WindowBrowser, favicons: FaviconStore) {
         self.browser = browser
         self.favicons = favicons
         super.init(frame: .zero)
@@ -132,7 +132,7 @@ final class FavoritesGrid: NSView {
         override var wantsUpdateLayer: Bool { false }
 
         override func draw(_ dirtyRect: NSRect) {
-            let colors = Theme.colors
+            let colors = themeColors
             let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Theme.tileRadius, yRadius: Theme.tileRadius)
             if isSelected {
                 // 選んでいるものは白く浮かせる

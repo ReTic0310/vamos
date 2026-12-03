@@ -19,8 +19,10 @@ final class TabRuntime: NSObject {
     /// テストで時刻を進めるため
     var now: () -> Date = Date.init
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
-    /// ダウンロード（9.11）
-    let downloads = DownloadManager()
+    /// ダウンロード（9.11）。プライベートウィンドウも同じもの（保存したファイルは残す）
+    let downloads: DownloadManager
+    /// プライベートウィンドウのタブ（9.16）。メモリだけのデータストアを使い、タブの状態・履歴などをディスクに書かない
+    let isPrivate: Bool
     /// パスキー（9.6）
     let passkeys: PasskeyService
     /// パスワードの保存と自動入力（9.7）
@@ -89,26 +91,65 @@ final class TabRuntime: NSObject {
     init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService) {
         self.browser = browser
         self.dataStoreAccess = dataStores
+        self.isPrivate = false
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
+        self.downloads = DownloadManager()
         self.blocker = ContentBlocker(directory: directory.appending(path: "Blocker", directoryHint: .isDirectory))
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.passwords = PasswordService(store: PasswordStore(file: directory.appending(path: "passwords.json"), service: passwordService))
         self.notifications = NotificationService(browser: browser)
         super.init()
-        passwords.promptHost = { [weak self] id in self?.views[id] }
         passwords.context = { [weak self] webView in
             guard let self, let id = self.tabID(of: webView), let profileID = self.browser.state.profileID(ofTab: id) else { return nil }
             return PasswordService.PageContext(tabID: id, profileID: profileID, displayed: self.isDisplayed(id))
         }
+        connectServices()
+        // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
+        blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
+        try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        removeOrphanedStates()
+        observeScrollerStyle()
+    }
+
+    /// プライベートウィンドウのタブ（9.16）。データストアはメモリだけのものを 1 つ作り、ウィンドウを閉じたら捨てる。
+    /// 広告ブロックとダウンロードはふだんのものを使う。パスワードはふだんのプロファイル（`passwordProfileID`）の保管庫から、
+    /// 選んで本人確認を通したときだけ入れる（保存は尋ねない）。パスキーと通知の受け口は入れない
+    init(privateFor main: TabRuntime, browser: Browser, passwordProfileID: @escaping @MainActor () -> UUID?) {
+        self.browser = browser
+        self.isPrivate = true
+        let store = WKWebsiteDataStore.nonPersistent()
+        self.dataStoreAccess = DataStoreAccess(make: { _ in store }, remove: { _ in })
+        // 書かない（書く処理は isPrivate で止める）。指す先は使わない一時の場所
+        self.stateDirectory = FileManager.default.temporaryDirectory.appending(path: "VamosPrivate-unused", directoryHint: .isDirectory)
+        self.downloads = main.downloads
+        self.blocker = main.blocker
+        self.passkeys = PasskeyService(browser: browser, store: main.passkeys.store)
+        self.passwords = PasswordService(store: main.passwords.store)
+        self.notifications = NotificationService(browser: browser)
+        super.init()
+        passwords.isPrivate = true
+        // プライベートでは 5 分の猶予を使わず、入れるたびに本人確認をする
+        passwords.authenticate = { [authenticator = passwords.authenticator] reason, _ in
+            await authenticator.authenticate(reason: reason, scope: nil)
+        }
+        passwords.context = { [weak self] webView in
+            guard let self, let id = self.tabID(of: webView), let profileID = passwordProfileID() else { return nil }
+            return PasswordService.PageContext(tabID: id, profileID: profileID, displayed: self.isDisplayed(id))
+        }
+        connectServices()
+        observeScrollerStyle()
+    }
+
+    private func connectServices() {
+        passwords.promptHost = { [weak self] id in self?.views[id] }
         passkeys.promptHost = { [weak self] id in self?.views[id] }
         notifications.promptHost = { [weak self] id in self?.views[id] }
         notifications.webViewForTab = { [weak self] id in self?.views[id]?.webView }
         translator.promptHost = { [weak self] id in self?.views[id] }
         translator.webViewForTab = { [weak self] id in self?.views[id]?.webView }
-        // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
-        blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
-        try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-        removeOrphanedStates()
+    }
+
+    private func observeScrollerStyle() {
         // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
         NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -125,13 +166,14 @@ final class TabRuntime: NSObject {
     func view(for id: UUID) -> TabView? {
         if let view = views[id] { return view }
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
-        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: passkeys, passwords: passwords, notifications: notifications, linkHover: linkHover, translator: translator)
+        let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: isPrivate ? nil : passkeys, passwords: passwords,
+                                                          notifications: isPrivate ? nil : notifications, linkHover: linkHover, translator: translator)
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
         webView.isInspectable = browser.state.settings.webInspector
         let saved = stateURL(id)
-        if let data = try? Data(contentsOf: saved) {
+        if !isPrivate, let data = try? Data(contentsOf: saved) {
             // 戻る・進むの履歴が復元され、今のページが読み込み直される
             webView.interactionState = data
             // 戻したら消す。残すと、このあと異常終了したときに古い履歴へ戻ってしまう（9.4 の「異常終了のあと」）
@@ -396,7 +438,9 @@ final class TabRuntime: NSObject {
     /// WebView を破棄する。`removeSavedState` でなければ、先に `interactionState` を保存する（9.4 の手順）
     func discard(_ ids: [UUID], removeSavedState: Bool) {
         for id in ids {
-            if removeSavedState {
+            if isPrivate {
+                // 何も書かない・消すものもない
+            } else if removeSavedState {
                 try? FileManager.default.removeItem(at: stateURL(id))
             } else {
                 saveInteractionState(id)
@@ -442,7 +486,7 @@ final class TabRuntime: NSObject {
     }
 
     private func saveInteractionState(_ id: UUID) {
-        guard let data = views[id]?.webView.interactionState as? Data else { return }
+        guard !isPrivate, let data = views[id]?.webView.interactionState as? Data else { return }
         do {
             try data.write(to: stateURL(id), options: .atomic)
         } catch {
@@ -478,9 +522,24 @@ final class TabRuntime: NSObject {
     }
 
     /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
+    /// どれかのウィンドウで表示中か（9.15）
     private func isDisplayed(_ id: UUID) -> Bool {
-        browser.selectedTabID == id || browser.displayedSplit?.contains(id) == true
+        browser.isDisplayed(id)
     }
+
+    /// プライベートウィンドウを閉じた：すべてのタブを捨て、データストアを手放す（9.16）
+    func close() {
+        discard(Array(views.keys), removeSavedState: true)
+        dataStores = [:]
+        unloadTimer?.invalidate()
+        unloadTimer = nil
+    }
+
+    /// 読み込み済みのタブ（テスト用）
+    var loadedTabIDs: Set<UUID> { Set(views.keys) }
+
+    /// 作ったデータストア（テスト用）
+    var createdDataStores: [WKWebsiteDataStore] { Array(dataStores.values) }
 
     fileprivate func tabID(of webView: WKWebView) -> UUID? {
         (webView as? VamosWebView)?.tabID

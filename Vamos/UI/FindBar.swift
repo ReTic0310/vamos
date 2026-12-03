@@ -54,7 +54,7 @@ final class FindBar: CardView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func render() {
-        let colors = Theme.colors
+        let colors = themeColors
         renderCard()
         field.textColor = colors.fg
         status.textColor = colors.fg3

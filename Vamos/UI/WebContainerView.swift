@@ -90,7 +90,7 @@ final class WebContainerView: NSView {
     private var isSplit: Bool { content is SplitContentView }
 
     func render() {
-        let light = Theme.colors.palette.onLight
+        let light = themeColors.palette.onLight
         clip.layer?.borderWidth = content == nil || isSplit ? 0 : 0.5
         clip.layer?.masksToBounds = !isSplit
         needsLayout = true
@@ -98,7 +98,7 @@ final class WebContainerView: NSView {
         layer?.shadowOpacity = isSplit ? 0 : light ? 0.1 : 0.3
         hint.isHidden = content != nil
         if content == nil {
-            let colors = Theme.colors
+            let colors = themeColors
             let text = NSMutableAttributedString(string: "⌘T", attributes: [
                 .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: colors.fg2,
             ])
@@ -113,7 +113,8 @@ final class WebContainerView: NSView {
     /// フォーカスは、外す側がフォーカスを持っていたときだけ載せる側へ移す。
     func show(_ view: NSView?) {
         // 中身が同じでも（タブのない Space どうしの切り替え、起動直後など）、案内と色は描き直す
-        guard view !== content else { return render() }
+        // ほかのウィンドウへ移っていた Web 表示が戻ってきたときは、載せ直す（ビューの親は 1 つだけ。9.15）
+        guard view !== content || (view != nil && view?.superview !== clip) else { return render() }
         let old = content
         if let view {
             view.frame = clip.bounds
@@ -123,7 +124,7 @@ final class WebContainerView: NSView {
         content = view
         let oldHadFocus = old.map { old in (window?.firstResponder as? NSView)?.isDescendant(of: old) ?? false } ?? false
         // 分割へ移るとき、古い中身（1 枚で出していたタブ）はもう分割の板へ載せ替えてある。そのときは外さない
-        if let old, old.superview === clip { old.removeFromSuperview() }
+        if let old, old !== view, old.superview === clip { old.removeFromSuperview() }
         if oldHadFocus, let view {
             window?.makeFirstResponder(view)
         }
@@ -158,7 +159,7 @@ private final class DropHint: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func render() {
-        let accent = Theme.colors.accent
+        let accent = themeColors.accent
         layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
         layer?.borderColor = accent.withAlphaComponent(0.7).cgColor
         label.textColor = accent

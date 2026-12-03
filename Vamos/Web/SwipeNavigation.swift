@@ -163,7 +163,7 @@ private final class SwipeIndicator: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ direction: SwipeNavigator.Direction, progress: CGFloat, in bounds: NSRect) {
-        let colors = Theme.colors
+        let colors = themeColors
         if self.direction != direction || isHidden {
             self.direction = direction
             arrow.image = Theme.symbol(direction == .back ? "arrow.left" : "arrow.right", size: 17, weight: .semibold)

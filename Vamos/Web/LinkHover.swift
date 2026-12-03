@@ -137,7 +137,7 @@ final class LinkStatusView: CardView {
         }
         self.href = href
         renderCard()
-        let colors = Theme.colors
+        let colors = themeColors
         let text = NSMutableAttributedString(string: parts.head, attributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: colors.fg,
         ])

@@ -111,7 +111,7 @@ final class SplitContentView: NSView {
         }
 
         func render(isActive: Bool) {
-            let colors = Theme.colors
+            let colors = themeColors
             let light = colors.palette.onLight
             clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.1) : NSColor.white.withAlphaComponent(0.08)).cgColor
             layer?.shadowOpacity = light ? 0.1 : 0.3
