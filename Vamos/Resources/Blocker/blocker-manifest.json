@@ -1,23 +1,60 @@
 {
-  "converter" : 3,
+  "built" : "2026-12-03T08:53:53Z",
+  "converter" : 4,
+  "generation" : "b202612030853",
   "lists" : [
     {
-      "discarded" : 4347,
+      "discarded" : 4002,
       "name" : "easylist",
-      "rules" : 75493,
-      "version" : "202612022221"
+      "rules" : 75645,
+      "scriptlets" : 0,
+      "version" : "202612030839"
     },
     {
-      "discarded" : 89,
+      "discarded" : 20,
       "name" : "easyprivacy",
-      "rules" : 56840,
-      "version" : "202612022221"
+      "rules" : 56859,
+      "scriptlets" : 36,
+      "version" : "202612030850"
     },
     {
-      "discarded" : 1981,
+      "discarded" : 1310,
       "name" : "adguard-japanese",
-      "rules" : 10429,
-      "version" : "2.0.78.91"
+      "rules" : 10699,
+      "scriptlets" : 135,
+      "version" : "2.0.78.94"
+    },
+    {
+      "discarded" : 825,
+      "name" : "ublock-filters",
+      "rules" : 2593,
+      "scriptlets" : 2270,
+      "version" : "Wed, 02 Dec 2026 22:48:57 +0000"
+    },
+    {
+      "discarded" : 453,
+      "name" : "ublock-privacy",
+      "rules" : 1011,
+      "scriptlets" : 207,
+      "version" : "Tue, 01 Dec 2026 09:34:58 +0000"
+    },
+    {
+      "discarded" : 273,
+      "name" : "ublock-unbreak",
+      "rules" : 1639,
+      "scriptlets" : 292,
+      "version" : "Sun, 29 Nov 2026 14:20:31 +0000"
+    },
+    {
+      "discarded" : 63,
+      "name" : "ublock-quick-fixes",
+      "rules" : 83,
+      "scriptlets" : 95,
+      "version" : "Sun, 29 Nov 2026 05:46:03 +0000"
     }
+  ],
+  "parts" : [
+    "rules-1",
+    "rules-2"
   ]
 }

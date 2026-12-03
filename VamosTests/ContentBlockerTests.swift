@@ -70,11 +70,9 @@ struct FilterConverterTests {
         let lines = [
             "/^https?:\\/\\/ads\\./",            // 正規表現
             "||example.com^$csp=script-src 'none'", // 未対応の指定
-            "||example.com^$redirect=noop.js",
-            "example.com#@#.ad",                 // 隠す規則の例外
+            "@@||example.com^$redirect=noop.js", // 例外の redirect
             "example.com#?#.ad:-abp-has(.x)",    // 拡張のセレクタ
             "##.ad:has-text(広告)",
-            "example.com##+js(nobab)",           // スクリプトの差し込み
             "a.com,~b.a.com##.ad",               // 含むと除くが混ざる
             "google.*##.ad",                     // TLD のワイルドカード
             "||例え.jp^",                         // ASCII でない
@@ -105,7 +103,9 @@ struct FilterConverterTests {
         @@||example.org^$document
         """)
         #expect(output.listVersion == "202612021829")
-        #expect(output.rules.map(\.action.type) == ["css-display-none", "block", "ignore-previous-rules", "ignore-previous-rules"])
+        // 隠す規則のリストと止める規則のリストに分かれ、ページ全体の例外はどちらの最後にも付く
+        #expect(output.rules.map(\.action.type) == ["css-display-none", "ignore-previous-rules", "block", "ignore-previous-rules", "ignore-previous-rules"])
+        #expect(output.rules[1].trigger.ifDomain == ["*example.org"])
         #expect(output.rules.last?.trigger.ifDomain == ["*example.org"])
     }
 
@@ -133,16 +133,61 @@ struct FilterConverterTests {
     }
 
     @Test func 上限を超えたら分け例外はどれにも付ける() {
-        let rules = (0..<5).map { ContentRule(trigger: .init(urlFilter: "/a\($0)"), action: .init(type: "block")) }
-            + [ContentRule(trigger: .init(urlFilter: "/ok"), action: .init(type: "ignore-previous-rules"))]
-        let parts = FilterConverter.split(rules, limit: 3)
-        #expect(parts.count == 3)
+        var collector = FilterConverter.Collector()
+        collector.add(lines: (0..<5).map { Substring("/a\($0)") } + ["@@/ok", "@@||site.example^$document", "##.ad"])
+        let parts = collector.finish(limit: 4)
+        // 隠す規則のリスト 1 つと、止める規則のリスト 3 つ（2 件ずつ ＋ 通信の例外 ＋ ページの例外）
+        #expect(parts.count == 4)
         for part in parts {
-            #expect(part.count <= 3)
-            #expect(part.last?.action.type == "ignore-previous-rules")
+            #expect(part.count <= 4)
+            // ページ全体の例外は、どのリストの最後にも付く
+            #expect(part.last?.trigger.ifDomain == ["*site.example"])
         }
-        let blocks = parts.joined().filter { $0.action.type == "block" }
-        #expect(blocks.count == 5)
+        #expect(parts[0].first?.action.type == "css-display-none")
+        #expect(parts.joined().filter { $0.action.type == "block" }.count == 5)
+        #expect(parts.dropFirst().allSatisfy { $0.dropLast().last?.trigger.urlFilter == "/ok" })
+    }
+}
+
+/// リストをまたぐ例外と、uBlock Origin の書き方
+struct FilterCollectorTests {
+    private func rules(_ lists: [[Substring]]) -> [ContentRule] {
+        var collector = FilterConverter.Collector()
+        for lines in lists { collector.collectBadFilters(lines) }
+        for lines in lists { collector.add(lines: lines) }
+        return Array(collector.finish().joined())
+    }
+
+    /// `#@#` は、汎用の規則にはそのサイトを除く指定を足し、サイトの規則からはそのサイトを除く。別のリストの例外も効く
+    @Test func 隠す規則の例外はリストをまたいで効く() {
+        let all = rules([["##.banner", "example.com,other.com##.side", "##.gone", "shop.example.com##.side"],
+                         ["example.com#@#.banner", "example.com#@#.side", "#@#.gone", "example.com##+js(set, a, 1)"]])
+        let banner = all.first { $0.action.selector == ".banner" }
+        #expect(banner?.trigger.unlessDomain == ["*example.com"])
+        #expect(banner?.trigger.ifDomain == nil)
+        let side = all.filter { $0.action.selector == ".side" }
+        #expect(side.map(\.trigger.ifDomain) == [["*other.com"]])
+        #expect(!all.contains { $0.action.selector == ".gone" })
+    }
+
+    /// 広告ブロックの検出の囮は、汎用の隠す規則では隠さない（サイトを決めた規則は残す）
+    @Test func 囮の名前は汎用の隠す規則から除く() {
+        let all = rules([["##.adsbox", "##.pub_300x250", "##.real-ad", "example.com##.adsbox"]])
+        #expect(all.compactMap(\.action.selector) == [".real-ad", ".adsbox"])
+        #expect(all.last?.trigger.ifDomain == ["*example.com"])
+    }
+
+    @Test func badfilterで打ち消す() {
+        let all = rules([["||ads.example^$script", "||keep.example^"], ["||ads.example^$script,badfilter"]])
+        #expect(all.map(\.trigger.urlFilter) == [try! #require(FilterConverter.urlFilter("||keep.example^"))])
+    }
+
+    /// `$redirect=` は止める規則として扱う（失敗はページのスクリプトが成功に見せる）
+    @Test func redirectは止める規則() {
+        let all = rules([["||securepubads.g.doubleclick.net/tag/js/gpt.js$script,redirect=googletagservices_gpt.js", "||x.example^$redirect-rule=noopjs"]])
+        #expect(all.count == 1)
+        #expect(all.first?.action.type == "block")
+        #expect(all.first?.trigger.resourceType == ["script"])
     }
 }
 
@@ -173,41 +218,45 @@ struct ContentBlockerTests {
         #expect(events.filter { $0 == .blockerExceptionsChanged }.count == 4)
     }
 
-    /// 規則で消せない広告のスクリプトは、規則と一緒に付け外し、ほかのスクリプトは残す
-    @Test func 広告のスクリプトも付け外す() async throws {
+    /// 同梱した一式を WebKit が受け付け（1 つでも受け付けない規則があるとリスト全体が使えない）、
+    /// 規則とスクリプトをタブに付け外しでき、ほかのスクリプトは残る
+    @Test func 同梱した一式をコンパイルし付け外しできる() async throws {
         // アプリの規則の保存場所（WKContentRuleListStore.default()）には触れない
         let directory = FileManager.default.temporaryDirectory.appending(path: "VamosRuleTest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let blocker = ContentBlocker()
-        await blocker.load(store: try #require(WKContentRuleListStore(url: directory)))
-        #expect(blocker.manifest != nil)
-        let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(source: "/* other */", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        blocker.apply(to: controller, enabled: true)
-        #expect(controller.userScripts.filter(AdScriptlets.isOurs).count == AdScriptlets.userScripts.count)
-        #expect(controller.userScripts.contains { $0.source == "/* other */" })
-        blocker.apply(to: controller, enabled: false)
-        #expect(!controller.userScripts.contains(where: AdScriptlets.isOurs))
-        #expect(controller.userScripts.contains { $0.source == "/* other */" })
-    }
-
-    /// 同梱したリストを WebKit が受け付けること（1 つでも受け付けない規則があるとリスト全体が使えない）
-    @Test func 同梱したリストはコンパイルできる() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "VamosRuleTest-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try #require(WKContentRuleListStore(url: directory))
+        let store: WKContentRuleListStore = WKContentRuleListStore(url: directory)
         let blocker = ContentBlocker()
         var ready = false
         blocker.onReady = { ready = true }
         await blocker.load(store: store)
         let manifest = try #require(blocker.manifest)
         #expect(ready)
-        #expect(blocker.ruleLists.count == manifest.lists.count)
-        #expect(manifest.lists.map(\.name) == ["easylist", "easyprivacy", "adguard-japanese"])
+        #expect(blocker.ruleLists.count == manifest.parts.count)
+        #expect(manifest.converter == FilterConverter.version)
+        #expect(manifest.lists.map(\.name) == FilterSource.all.map(\.name))
+        // YouTube の広告の情報を除くスクリプトが uBlock のリストから入っている
+        let youtube = blocker.scriptlets.calls(for: "www.youtube.com").map { blocker.scriptlets.calls[$0][0] }
+        #expect(youtube.contains("json-prune-fetch-response"))
+        #expect(youtube.contains("set-constant"))
         // 2 回目は保存から読む（コンパイルし直さない）
         let ids = Set(await store.availableIdentifiers() ?? [])
-        #expect(ids == Set(manifest.lists.map { ContentBlocker.identifier($0, converter: manifest.converter) }))
+        #expect(ids == Set(manifest.parts.map { ContentBlocker.identifier(generation: manifest.generation, part: $0) }))
+
+        let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(source: "/* other */", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        blocker.apply(to: controller, enabled: true, host: "www.youtube.com")
+        #expect(controller.userScripts.filter(AdScriptlets.isOurs).count == 1)
+        #expect(controller.userScripts.contains { $0.source == "/* other */" })
+        #expect(blocker.scriptHosts(of: controller) == ["www.youtube.com"])
+        #expect(controller.userScripts.first(where: AdScriptlets.isOurs)?.source.contains("json-prune-fetch-response") == true)
+        // 専用のスクリプトのないホストは覚えない（入れ直さない）
+        blocker.prepareFrame(controller, host: "no-scriptlets.example")
+        #expect(blocker.scriptHosts(of: controller) == ["www.youtube.com"])
+        // サイト単位で切ると、規則もスクリプトも外れる
+        blocker.apply(to: controller, enabled: false, host: "www.youtube.com")
+        #expect(!controller.userScripts.contains(where: AdScriptlets.isOurs))
+        #expect(controller.userScripts.contains { $0.source == "/* other */" })
+        #expect(!blocker.isApplied(to: controller))
     }
 }

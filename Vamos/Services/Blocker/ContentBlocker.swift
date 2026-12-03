@@ -2,71 +2,130 @@ import Foundation
 import WebKit
 import os
 
-/// 広告ブロック（F-18、9.10）。同梱した規則をリストの版ごとに 1 回だけコンパイルし、以後は WebKit の保存から読む。
-/// サイト単位で切るときは、そのタブの WKUserContentController からリストを外す。
+/// 広告ブロック（F-18、9.10）。WebKit の規則（WKContentRuleList）で通信と要素を止め、ページの世界のスクリプト
+/// （ScriptletLibrary）で、規則では消せない広告を消し、止めたことをページから見えにくくする。
+/// 規則は一式ごとに 1 回だけコンパイルし、以後は WebKit の保存から読む。一式は同梱の版か、自動更新（BlockerUpdater）が作った版。
+/// サイト単位で切るときは、そのタブの WKUserContentController からリストとスクリプトを外す。
 /// （WebKit はリストごとに別々に規則を当てるので、`ignore-previous-rules` は同じリストの中でしか効かない。例外だけの小さなリストを後ろに足しても、ほかのリストの規則は消えない）
 @MainActor
 final class ContentBlocker {
-    struct Manifest: Codable, Sendable {
-        struct List: Codable, Sendable {
-            var name: String
-            var version: String
-            var rules: Int
-            var discarded: Int
-        }
-        var converter: Int
-        var lists: [List]
-    }
-
     static let identifierPrefix = "vamos."
+    /// 1 つのタブで覚えておくホストの数（その数だけのホストのスクリプトを、1 つのスクリプトにまとめて入れる）
+    static let hostLimit = 6
 
     private(set) var ruleLists: [WKContentRuleList] = []
-    private(set) var manifest: Manifest?
-    /// コンパイルが終わった（開いているタブにも当てる）
+    private(set) var manifest: BlockerManifest?
+    private(set) var scriptlets = ScriptletIndex()
+    /// 一式を入れ替えるたびに増える。付けているタブは、次に触れたときに付け直す
+    private(set) var generation = 0
+    /// コンパイルが終わった・一式を入れ替えた（開いているタブにも当てる）
     var onReady: (() -> Void)?
-    /// 各 WKUserContentController に今リストを付けているか。ページが開く窓は開いた元と共有するので、タブではなくこちらで覚える
-    private let applied = NSMapTable<WKUserContentController, NSNumber>.weakToStrongObjects()
+    /// 自動更新。置き場所を渡さないとき（テスト）は使わない
+    let updater: BlockerUpdater?
+    private var store: WKContentRuleListStore?
+    private var timer: Timer?
+
+    /// 各 WKUserContentController に今付けているもの。ページが開く窓は開いた元と共有するので、タブではなくこちらで覚える
+    private final class Applied {
+        var enabled = false
+        var generation = -1
+        /// スクリプトを入れたホスト（新しい順）
+        var hosts: [String] = []
+    }
+    private let applied = NSMapTable<WKUserContentController, Applied>.weakToStrongObjects()
     private let logger = Logger(subsystem: "Vamos", category: "Blocker")
 
-    /// 同梱のリストを読む。なければコンパイルし、古い版を消す
+    init(directory: URL? = nil) {
+        updater = directory.map { BlockerUpdater(directory: $0) }
+    }
+
+    static func identifier(generation: String, part: String) -> String {
+        "\(identifierPrefix)\(generation).\(part)"
+    }
+
+    // MARK: - 読み込み
+
+    /// 前の更新で作った一式か、同梱の一式を読む。WebKit の保存になければコンパイルし、使わない古い一式を消す
     func load(bundle: Bundle = .main, store: WKContentRuleListStore? = nil) async {
-        guard let store = store ?? WKContentRuleListStore.default(),
-              let url = Self.overrideURL(name: "blocker-manifest") ?? bundle.url(forResource: "blocker-manifest", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else {
+        guard let store = store ?? WKContentRuleListStore.default() else { return }
+        self.store = store
+        let bundled = Self.bundledSet(bundle: bundle)
+        var chosen: (manifest: BlockerManifest, lists: [WKContentRuleList], scriptlets: ScriptletIndex)?
+        // 更新した一式が、同梱の版より新しく、変換の決まりも同じで、WebKit の保存に揃っていれば使う
+        if let current = updater?.currentSet(), current.manifest.converter == FilterConverter.version,
+           (current.manifest.built ?? .distantPast) >= (bundled?.manifest.built ?? .distantPast) {
+            var lists: [WKContentRuleList] = []
+            for part in current.manifest.parts {
+                guard let list = try? await store.contentRuleList(forIdentifier: Self.identifier(generation: current.manifest.generation, part: part)) else { break }
+                lists.append(list)
+            }
+            if lists.count == current.manifest.parts.count {
+                chosen = (current.manifest, lists, current.scriptlets)
+            } else {
+                // 保存から消えていた。次の確認で元のリストから作り直す
+                updater?.invalidate()
+            }
+        }
+        if chosen == nil, let bundled {
+            var lists: [WKContentRuleList] = []
+            for part in bundled.manifest.parts {
+                let id = Self.identifier(generation: bundled.manifest.generation, part: part)
+                if let existing = try? await store.contentRuleList(forIdentifier: id) {
+                    lists.append(existing)
+                    continue
+                }
+                guard let file = Self.overrideURL(name: part) ?? bundle.url(forResource: part, withExtension: "json"),
+                      let json = try? String(contentsOf: file, encoding: .utf8) else {
+                    logger.error("規則のファイルがない：\(part, privacy: .public)")
+                    continue
+                }
+                let start = Date()
+                do {
+                    if let compiled = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) {
+                        lists.append(compiled)
+                        logger.notice("コンパイルした：\(id, privacy: .public)（\(Date().timeIntervalSince(start), format: .fixed(precision: 1)) 秒）")
+                    }
+                } catch {
+                    // 1 つでも受け付けない規則があるとリスト全体が失敗する。そのリストは使わずに続ける
+                    logger.error("コンパイルできない：\(id, privacy: .public) \(String(describing: error), privacy: .public)")
+                }
+            }
+            chosen = (bundled.manifest, lists, bundled.scriptlets)
+        }
+        guard let chosen else {
             logger.error("広告ブロックのリストが見つからない")
             return
         }
+        install(chosen.manifest, chosen.lists, chosen.scriptlets)
+    }
+
+    /// 同梱の一式（目録と索引）
+    static func bundledSet(bundle: Bundle = .main) -> (manifest: BlockerManifest, scriptlets: ScriptletIndex)? {
+        guard let url = overrideURL(name: "blocker-manifest") ?? bundle.url(forResource: "blocker-manifest", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let manifest = try? decoder.decode(BlockerManifest.self, from: data) else { return nil }
+        let scriptlets = (overrideURL(name: BlockerManifest.scriptletFile) ?? bundle.url(forResource: BlockerManifest.scriptletFile, withExtension: "json"))
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(ScriptletIndex.self, from: $0) } ?? ScriptletIndex()
+        return (manifest, scriptlets)
+    }
+
+    /// 一式を入れ替え、使わなくなった一式を WebKit の保存から消す
+    private func install(_ manifest: BlockerManifest, _ lists: [WKContentRuleList], _ index: ScriptletIndex) {
         self.manifest = manifest
-        var lists: [WKContentRuleList] = []
-        var wanted: Set<String> = []
-        for list in manifest.lists {
-            let id = Self.identifier(list, converter: manifest.converter)
-            wanted.insert(id)
-            if let existing = try? await store.contentRuleList(forIdentifier: id) {
-                lists.append(existing)
-                continue
-            }
-            guard let file = Self.overrideURL(name: list.name) ?? bundle.url(forResource: list.name, withExtension: "json"),
-                  let json = try? String(contentsOf: file, encoding: .utf8) else {
-                logger.error("規則のファイルがない：\(list.name, privacy: .public)")
-                continue
-            }
-            let start = Date()
-            do {
-                if let compiled = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) {
-                    lists.append(compiled)
-                    logger.notice("コンパイルした：\(id, privacy: .public)（\(Date().timeIntervalSince(start), format: .fixed(precision: 1)) 秒）")
-                }
-            } catch {
-                // 1 つでも受け付けない規則があるとリスト全体が失敗する。そのリストは使わずに続ける
-                logger.error("コンパイルできない：\(id, privacy: .public) \(String(describing: error), privacy: .public)")
-            }
-        }
-        for id in await store.availableIdentifiers() ?? [] where id.hasPrefix(Self.identifierPrefix) && !wanted.contains(id) {
-            try? await store.removeContentRuleList(forIdentifier: id)
-        }
         ruleLists = lists
+        scriptlets = index
+        generation += 1
+        let keep = Set(manifest.parts.map { Self.identifier(generation: manifest.generation, part: $0) })
+        if let store {
+            Task {
+                for id in await store.availableIdentifiers() ?? [] where id.hasPrefix(Self.identifierPrefix) && !keep.contains(id) {
+                    try? await store.removeContentRuleList(forIdentifier: id)
+                }
+            }
+        }
         onReady?()
     }
 
@@ -77,29 +136,90 @@ final class ContentBlocker {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    static func identifier(_ list: Manifest.List, converter: Int) -> String {
-        "\(identifierPrefix)\(list.name).\(list.version).c\(converter)"
+    // MARK: - 自動更新
+
+    /// 起動の少しあとに 1 回、以後は数時間ごとに「1 日たったか」を確かめる（たっていなければ何もしない）
+    func startAutoUpdate(delay: TimeInterval = 30) {
+        guard updater != nil, timer == nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            await self?.updateLists(force: false)
+        }
+        let timer = Timer(timeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = Task { await self?.updateLists(force: false) } }
+        }
+        timer.tolerance = 60 * 60
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
-    /// 付けるか外すか。変わらないときは何もしない（ページを移るたびに WebKit へ送り直さない）
-    func apply(to controller: WKUserContentController, enabled: Bool) {
-        let want = enabled && !ruleLists.isEmpty
-        guard applied.object(forKey: controller)?.boolValue != want else { return }
-        if want {
-            ruleLists.forEach(controller.add)
-        } else {
-            controller.removeAllContentRuleLists()
+    /// リストを取り直し、変わっていれば作り直して入れ替える。「今すぐ更新」は `force`
+    @discardableResult
+    func updateLists(force: Bool) async -> BlockerUpdater.Outcome {
+        guard let updater, let store = store ?? WKContentRuleListStore.default() else { return .skipped }
+        self.store = store
+        // 同梱の版を使っているとき（更新した一式がまだない・壊れた）は、変わっていなくても作る
+        let rebuild = manifest.map { !$0.generation.hasPrefix("u") } ?? true
+        return await updater.update(force: force, rebuild: rebuild, store: store) { [weak self] manifest, lists, index in
+            self?.install(manifest, lists, index)
         }
-        // 規則で消せない広告のスクリプトも一緒に付け外す。1 つずつは外せないので、ほかのスクリプトを付け直す
+    }
+
+    // MARK: - タブへの付け外し
+
+    /// 付けるか外すか。`host` は一番上のページのホスト（そのホストのスクリプトも入れる）。
+    /// 変わらないときは何もしない（ページを移るたびに WebKit へ送り直さない）
+    func apply(to controller: WKUserContentController, enabled: Bool, host: String? = nil) {
+        let want = enabled && !ruleLists.isEmpty
+        let state = applied.object(forKey: controller) ?? Applied()
+        applied.setObject(state, forKey: controller)
+        var hostsChanged = false
+        if want, let host = host?.lowercased(), !host.isEmpty { hostsChanged = remember(host, in: state) }
+        guard state.enabled != want || state.generation != generation || (want && hostsChanged) else { return }
+        if state.enabled != want || state.generation != generation {
+            controller.removeAllContentRuleLists()
+            if want { ruleLists.forEach(controller.add) }
+        }
+        state.enabled = want
+        state.generation = generation
+        installScripts(controller, state)
+    }
+
+    /// iframe のページを開くとき。そのホストのスクリプトがまだ入っていなければ足す
+    func prepareFrame(_ controller: WKUserContentController, host: String?) {
+        guard let state = applied.object(forKey: controller), state.enabled, state.generation == generation,
+              let host = host?.lowercased(), !host.isEmpty, remember(host, in: state) else { return }
+        installScripts(controller, state)
+    }
+
+    /// ホストを覚える。そのホスト専用のスクリプトがあり、まだ入れていなければ真（入れ直す）
+    private func remember(_ host: String, in state: Applied) -> Bool {
+        if let index = state.hosts.firstIndex(of: host) {
+            state.hosts.remove(at: index)
+            state.hosts.insert(host, at: 0)
+            return false
+        }
+        guard scriptlets.calls(for: host) != scriptlets.genericCalls() || AdScriptlets.needsFallback(host) else { return false }
+        state.hosts.insert(host, at: 0)
+        if state.hosts.count > Self.hostLimit { state.hosts.removeLast() }
+        return true
+    }
+
+    /// 1 つずつは外せないので、ほかのスクリプトを付け直してから、こちらのスクリプトを足す
+    private func installScripts(_ controller: WKUserContentController, _ state: Applied) {
         let others = controller.userScripts.filter { !AdScriptlets.isOurs($0) }
         controller.removeAllUserScripts()
         others.forEach(controller.addUserScript)
-        if want { AdScriptlets.userScripts.forEach(controller.addUserScript) }
-        applied.setObject(NSNumber(value: want), forKey: controller)
+        if state.enabled { controller.addUserScript(AdScriptlets.userScript(index: scriptlets, hosts: state.hosts)) }
     }
 
     func isApplied(to controller: WKUserContentController) -> Bool {
-        applied.object(forKey: controller)?.boolValue ?? false
+        applied.object(forKey: controller)?.enabled ?? false
+    }
+
+    /// 入れているスクリプトのホスト（テスト用）
+    func scriptHosts(of controller: WKUserContentController) -> [String] {
+        applied.object(forKey: controller)?.hosts ?? []
     }
 
     // MARK: - サイト単位の例外
