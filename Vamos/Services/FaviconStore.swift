@@ -40,6 +40,8 @@ final class FaviconStore {
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 8
+        // 全体の時間の上限（無通信の 8 秒だけでは、少しずつ流れ続ける応答を切れない）
+        configuration.timeoutIntervalForResource = Self.fetchTimeLimit
         session = URLSession(configuration: configuration)
     }
 
@@ -108,18 +110,62 @@ final class FaviconStore {
           .map(l => [l.href, l.getAttribute('sizes') || '', (l.getAttribute('rel') || '').toLowerCase()]);
         """
         guard let result = try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [[String]] else { return [] }
-        func score(_ entry: [String]) -> Int {
-            let size = entry[1].split(separator: "x").first.flatMap { Int($0) } ?? (entry[2].contains("apple") ? 180 : 16)
-            return abs(size - Self.pixelSize)
-        }
-        return result.filter { $0.count == 3 }.sorted { score($0) < score($1) }.compactMap { URL(string: $0[0]) }
+        return result.filter { $0.count == 3 }
+            .sorted { Self.score(sizes: $0[1], rel: $0[2]) < Self.score(sizes: $1[1], rel: $1[2]) }
+            .compactMap { URL(string: $0[0]) }
+    }
+
+    /// `sizes` の 1 つ目の幅として読む上限。ページが書く値なので、これより大きな数・負の数・数でないものは信じない
+    nonisolated static let maxDeclaredSize = 4096
+
+    /// `sizes`（`"32x32 64x64"`・`"any"` など）の 1 つ目の幅。ページが書いた文字なので、数でないものは nil、
+    /// 範囲の外（`-9223372036854775808` など）は 0…`maxDeclaredSize` に収める（引き算であふれないように）
+    nonisolated static func declaredSize(_ sizes: String) -> Int? {
+        guard let token = sizes.split(whereSeparator: \.isWhitespace).first?.lowercased().split(separator: "x").first else { return nil }
+        let negative = token.first == "-"
+        let digits = negative ? token.dropFirst() : token
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        if negative { return 0 }
+        // 桁が多すぎて Int にならないものは、上限とみなす
+        return min(Int(digits) ?? maxDeclaredSize, maxDeclaredSize)
+    }
+
+    /// 大きさの合うものほど小さい。書いてなければ apple-touch-icon は 180、ほかは 16 とみなす
+    nonisolated static func score(sizes: String, rel: String) -> Int {
+        let size = declaredSize(sizes) ?? (rel.contains("apple") ? 180 : 16)
+        return abs(size - pixelSize)
     }
 
     /// 取って、表示の大きさの PNG にする。画像を開くのはメインの外（大きな画像でメインを止めない）
     private func download(_ url: URL) async -> Data? {
-        guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
+        guard let data = await Self.fetch(url, session: session) else { return nil }
         return await Task.detached(priority: .utility) { Self.render(data) }.value
+    }
+
+    /// 1 つのアイコンの大きさの上限
+    nonisolated static let maxIconBytes = 1_000_000
+    /// 1 つのアイコンを取る時間の上限（データが少しずつ流れ続ける応答でも、ここで切る）
+    nonisolated static let fetchTimeLimit: TimeInterval = 20
+
+    /// 200 の応答の本文を、`maxIconBytes` を超えたところで読むのをやめながら取る（すべてを読んでから比べない）
+    nonisolated private static func fetch(_ url: URL, session: URLSession) async -> Data? {
+        guard let (bytes, response) = try? await session.bytes(from: url) else { return nil }
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= Int64(maxIconBytes) else { return nil }
+        return try? await collect(bytes, limit: maxIconBytes)
+    }
+
+    /// 上限を超えた
+    struct TooLarge: Error {}
+
+    /// バイトの列を `limit` まで集める。超えたら、その場で読むのをやめて投げる
+    nonisolated static func collect<S: AsyncSequence>(_ bytes: S, limit: Int) async throws -> Data where S.Element == UInt8 {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw TooLarge() }
+            data.append(byte)
+        }
+        return data
     }
 
     /// 開く前に縦横の画素数を確かめる上限（小さなファイルで巨大な画像を広げさせない）

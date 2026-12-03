@@ -55,11 +55,16 @@ final class DownloadManager: NSObject {
 
     /// 進行中の全体の進み具合（大きさのわからないものは除く）
     var overallFraction: Double? {
-        let known = running.filter { $0.total > 0 }
+        Self.overallFraction(running.map { (completed: $0.completed, total: $0.total) })
+    }
+
+    /// 大きさはサイトの応答（Content-Length）から来るので、Int64 で足すとあふれうる（落ちる）。Double で足す
+    nonisolated static func overallFraction(_ parts: [(completed: Int64, total: Int64)]) -> Double? {
+        let known = parts.filter { $0.total > 0 }
         guard !known.isEmpty else { return nil }
-        let total = known.reduce(Int64(0)) { $0 + $1.total }
-        let done = known.reduce(Int64(0)) { $0 + $1.completed }
-        return total > 0 ? Double(done) / Double(total) : nil
+        let total = known.reduce(0.0) { $0 + Double($1.total) }
+        let done = known.reduce(0.0) { $0 + Double(max(0, $1.completed)) }
+        return total > 0 ? min(1, done / total) : nil
     }
 
     /// - Parameter isPrivate: プライベートウィンドウのもの（隔離の属性に、取得元とページの URL を残さない。9.17）

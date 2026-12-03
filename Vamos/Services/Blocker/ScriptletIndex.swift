@@ -215,6 +215,18 @@ struct ScriptletIndex: Codable, Sendable, Equatable {
         a.calls == b.calls && a.filters == b.filters && a.byDomain == b.byDomain && a.generic == b.generic && a.exceptions == b.exceptions
     }
 
+    // MARK: - 確かめる
+
+    /// 番号がすべて範囲の中か。ディスクから読んだ索引は、壊れていれば使わない（添字の範囲の外で落ちないように）
+    var isValid: Bool {
+        guard calls.allSatisfy({ !$0.isEmpty }),
+              filters.allSatisfy({ calls.indices.contains($0.call) }),
+              generic.allSatisfy(filters.indices.contains),
+              byDomain.values.allSatisfy({ $0.allSatisfy(filters.indices.contains) }) else { return false }
+        // 例外の -1 は「すべて」
+        return exceptions.values.allSatisfy { $0.allSatisfy { $0 == -1 || calls.indices.contains($0) } }
+    }
+
     // MARK: - 引く
 
     /// ホスト名に当てる鍵：ホスト名の後ろの部分（`a.b.example.co.jp`、`b.example.co.jp`、…）と、

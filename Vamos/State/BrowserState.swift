@@ -354,6 +354,7 @@ extension BrowserState {
         if state.spaces.isEmpty {
             state.spaces = [Space(id: UUID(), name: String(localized: "ホーム"), color: SpaceColor.swatches[0], profileID: firstProfileID, pinned: [], tabs: [], selectedTabID: nil, split: nil)]
         }
+        state.makeIDsUnique()
         // 拡大率：数でない値・範囲の外・100% は捨てる。空になったら持たない
         for index in state.profiles.indices {
             guard let zoom = state.profiles[index].zoom else { continue }
@@ -396,6 +397,49 @@ extension BrowserState {
             state.focusedWindowID = nil
         }
         return state
+    }
+
+    /// 同じ ID のプロファイル・Space・タブ・フォルダが重なっていたら（壊れたファイル・手で直したファイル）、2 つ目からは新しい ID にする。
+    /// 中身は消さずに残す。ID をキーにした辞書（`Dictionary(uniqueKeysWithValues:)` など）で止まらないように。
+    /// 選択・分割・ウィンドウの見え方は、先に出てきたほうを指したままになる
+    mutating func makeIDsUnique() {
+        var seenProfiles = Set<UUID>()
+        for i in profiles.indices where !seenProfiles.insert(profiles[i].id).inserted {
+            profiles[i].id = UUID()
+            seenProfiles.insert(profiles[i].id)
+        }
+        var seenSpaces = Set<UUID>()
+        for i in spaces.indices where !seenSpaces.insert(spaces[i].id).inserted {
+            spaces[i].id = UUID()
+            seenSpaces.insert(spaces[i].id)
+        }
+        // タブとフォルダは、お気に入り・ピン留め・今日のタブをまたいで 1 つ（Browser は ID だけでタブを探す）
+        var seen = Set<UUID>()
+        func fresh(_ id: inout UUID) {
+            guard !seen.insert(id).inserted else { return }
+            id = UUID()
+            seen.insert(id)
+        }
+        func walk(_ nodes: inout [Node]) {
+            for j in nodes.indices {
+                switch nodes[j] {
+                case .tab(var tab):
+                    fresh(&tab.id)
+                    nodes[j] = .tab(tab)
+                case .folder(var folder):
+                    fresh(&folder.id)
+                    walk(&folder.children)
+                    nodes[j] = .folder(folder)
+                }
+            }
+        }
+        for p in profiles.indices {
+            for t in profiles[p].favorites.indices { fresh(&profiles[p].favorites[t].id) }
+        }
+        for s in spaces.indices {
+            walk(&spaces[s].pinned)
+            for t in spaces[s].tabs.indices { fresh(&spaces[s].tabs[t].id) }
+        }
     }
 
     // MARK: ウィンドウ（9.16）

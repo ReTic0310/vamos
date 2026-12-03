@@ -210,10 +210,34 @@ final class PasswordStore {
         return stored == given
     }
 
+    /// 使った日時を書くまでの間（自動入力のたびにメインで fsync しないよう、まとめて書く）
+    var usedSaveDelay: Duration = .seconds(5)
+    /// まだ書いていない「使った日時」がある
+    private(set) var hasPendingUsedSave = false
+    private var usedSaveTask: Task<Void, Never>?
+
+    /// 使った日時を記録する。失ってもよい値なので、すぐには書かず `usedSaveDelay` のあとにまとめて書く（控えも取らない）。
+    /// 終了・スリープでは `flush` が書き切る。保存・更新・削除は今までどおりその場で書く（そのときに、たまった日時も一緒に書く）
     func markUsed(_ id: UUID, at date: Date = Date()) {
         guard let index = storedEntries.firstIndex(where: { $0.id == id }) else { return }
         storedEntries[index].lastUsedAt = date
-        persist()
+        onChange?()
+        hasPendingUsedSave = true
+        guard usedSaveTask == nil else { return }
+        let delay = usedSaveDelay
+        usedSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    /// まとめている書き込みを今すぐ書く（終了・スリープの前）
+    func flush() {
+        usedSaveTask?.cancel()
+        usedSaveTask = nil
+        guard hasPendingUsedSave else { return }
+        persist(snapshot: false)
     }
 
     func delete(_ id: UUID) {
@@ -423,15 +447,20 @@ final class PasswordStore {
         persist()
     }
 
-    /// - Parameter deferredDuringImport: 取り込んだ行を足した。取り込みのあいだは書かず、終わりにまとめて書く
-    private func persist(deferredDuringImport: Bool = false) {
+    /// - Parameters:
+    ///   - deferredDuringImport: 取り込んだ行を足した。取り込みのあいだは書かず、終わりにまとめて書く
+    ///   - snapshot: 世代の控えも取る。中身が変わった（保存・更新・削除）ときだけ。使った日時だけのときは取らない
+    private func persist(deferredDuringImport: Bool = false, snapshot: Bool = true) {
         if deferredDuringImport, importDepth > 0 {
             persistPending = true
             return
         }
-        // 取り込みでたまった分も、ここで一緒に書く
+        // 取り込みでたまった分も、まとめている使った日時も、ここで一緒に書く
         persistPending = false
-        onChange?()
+        hasPendingUsedSave = false
+        usedSaveTask?.cancel()
+        usedSaveTask = nil
+        if snapshot { onChange?() }
         guard let file, !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -439,7 +468,7 @@ final class PasswordStore {
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             let data = try encoder.encode(Contents(entries: storedEntries, neverSave: storedNeverSave))
             try DurableFile.write(data, to: file)
-            snapshots?.take(data, at: Date())
+            if snapshot { snapshots?.take(data, at: Date()) }
         } catch {
             logger.error("パスワードの記録を保存できない：\(String(describing: error), privacy: .public)")
         }

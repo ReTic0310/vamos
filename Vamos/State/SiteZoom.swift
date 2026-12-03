@@ -35,7 +35,8 @@ enum SiteZoom {
 
     /// 表示用（「125%」）
     static func percent(_ value: Double) -> String {
-        "\(Int((value * 100).rounded()))%"
+        // 数でない値・極端な値で Int への変換が止まらないように、範囲に収めてから
+        "\(Int((value.isFinite ? min(max(value, 0), 100) * 100 : 100).rounded()))%"
     }
 }
 

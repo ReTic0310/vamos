@@ -155,7 +155,9 @@ nonisolated struct RoutingExample: Sendable {
             let bucket = Int(((UInt64(hash, radix: 16) ?? 0) >> 7) % UInt64(RoutingTuning.buckets))
             return Item(hash: hash, group: feature.group, value: feature.value, bucket: bucket)
         }
-        self.spaces = spaces
+        // 同じ Space が 2 回あっても 1 つに（壊れた state.json から来ても、Space をキーにした辞書で止まらないように）
+        var seen = Set<UUID>()
+        self.spaces = spaces.filter { seen.insert($0).inserted }
         self.rules = rules.filter { !$0.value.isEmpty }
         self.exactSpace = exactSpace.flatMap { spaces.contains($0) ? $0 : nil }
     }
@@ -197,8 +199,8 @@ nonisolated extension RoutingModel {
         // 語彙が小さいうちは、まだ使っていない Space の 1/V が大きすぎて、よく使った Space と並んでしまう。下限を置く
         let vocabulary = Double(max(counts.count, tuning.minVocabulary))
         var used = 0
-        var scores = Dictionary(uniqueKeysWithValues: example.spaces.map { ($0, 0.0) })
-        let totalsBySpace = Dictionary(uniqueKeysWithValues: example.spaces.map { ($0, decayed(totals[$0.uuidString], $0, now: now, tuning: tuning)) })
+        var scores = Dictionary(example.spaces.map { ($0, 0.0) }, uniquingKeysWith: { first, _ in first })
+        let totalsBySpace = Dictionary(example.spaces.map { ($0, decayed(totals[$0.uuidString], $0, now: now, tuning: tuning)) }, uniquingKeysWith: { first, _ in first })
         for item in example.items {
             guard let entry = counts[item.hash] else { continue }
             let mass = example.spaces.reduce(0.0) { $0 + decayed(entry, $1, now: now, tuning: tuning) }
@@ -249,7 +251,7 @@ nonisolated extension RoutingModel {
     func rulesOpinion(_ example: RoutingExample) -> [UUID: Double]? {
         let rules = example.rules.filter { $0.key != .advisor }
         guard !rules.isEmpty else { return nil }
-        var scores = Dictionary(uniqueKeysWithValues: example.spaces.map { ($0, 0.0) })
+        var scores = Dictionary(example.spaces.map { ($0, 0.0) }, uniquingKeysWith: { first, _ in first })
         for (rule, holders) in rules {
             for space in holders where scores[space] != nil { scores[space, default: 0] += theta(rule) }
         }
@@ -260,7 +262,7 @@ nonisolated extension RoutingModel {
     func advisorOpinion(_ example: RoutingExample, tuning: RoutingTuning) -> [UUID: Double]? {
         guard let pick = example.rules[.advisor]?.first, example.spaces.contains(pick), example.spaces.count > 1 else { return nil }
         let rest = (1 - tuning.advisorConfidence) / Double(example.spaces.count - 1)
-        return Dictionary(uniqueKeysWithValues: example.spaces.map { ($0, $0 == pick ? tuning.advisorConfidence : rest) })
+        return Dictionary(example.spaces.map { ($0, $0 == pick ? tuning.advisorConfidence : rest) }, uniquingKeysWith: { first, _ in first })
     }
 
     func opinions(_ example: RoutingExample, now: Date, tuning: RoutingTuning) -> [Expert: [UUID: Double]] {
@@ -294,7 +296,7 @@ nonisolated extension RoutingModel {
 
     func evaluate(_ example: RoutingExample, now: Date, tuning: RoutingTuning) -> Evaluation {
         let opinions = opinions(example, now: now, tuning: tuning)
-        var probabilities = Dictionary(uniqueKeysWithValues: example.spaces.map { ($0, 0.0) })
+        var probabilities = Dictionary(example.spaces.map { ($0, 0.0) }, uniquingKeysWith: { first, _ in first })
         if opinions.isEmpty || example.spaces.isEmpty {
             let uniform = example.spaces.isEmpty ? 0 : 1 / Double(example.spaces.count)
             probabilities = probabilities.mapValues { _ in uniform }
@@ -315,7 +317,7 @@ nonisolated extension RoutingModel {
             support += min(3, mass) * min(1, item.value * 2)
         }
         for rule in example.rules.keys { support += rule.support }
-        let order = Dictionary(uniqueKeysWithValues: example.spaces.enumerated().map { ($1, $0) })
+        let order = Dictionary(example.spaces.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let best = probabilities.max { a, b in a.value != b.value ? a.value < b.value : (order[a.key] ?? 0) > (order[b.key] ?? 0) }?.key
         return Evaluation(probabilities: probabilities, opinions: opinions, anchored: anchored(example, now: now, tuning: tuning),
                           support: support, best: best)

@@ -761,8 +761,8 @@ enum ScriptletLibrary {
     static func source(calls: [[String]], plan: [String: [Int]], extra: String = "") -> String {
         var used = Set<Int>()
         for ids in plan.values { used.formUnion(ids) }
-        // 使うものだけを番号を詰めて入れる
-        let order = used.sorted()
+        // 使うものだけを番号を詰めて入れる（範囲の外の番号は捨てる）
+        let order = used.filter(calls.indices.contains).sorted()
         var renumber: [Int: Int] = [:]
         for (i, id) in order.enumerated() { renumber[id] = i }
         let selected = order.map { calls[$0] }

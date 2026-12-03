@@ -37,7 +37,9 @@ enum HistoryWeight {
 
 /// 閲覧履歴（F-13、7.3）。プロファイルごとに分ける。
 /// 読むのはメモリ上の写しから（コマンドバーの入力のたびに引くため）。書くのは SQLite へ、直列のキューで後から。
-/// 起動を待たせないよう、読み込みは裏のキューで始めておき、初めて使うときに受け取る（終わっていなければそこで待つ）
+/// 起動を待たせないよう、ファイルの検査と読み込みは裏のキューで行う。終わったらメインで受け取る。
+/// 記録（ページの確定・題名）は受け取るまで脇にためて、受け取ってから当てる（メインを止めない）。
+/// 読む操作（コマンドバー・ライブラリ）だけは、まだなら終わるまで待つ
 @MainActor
 final class HistoryStore {
     /// 保持は最終訪問から 1 年
@@ -46,6 +48,8 @@ final class HistoryStore {
     /// 裏での読み込みを受け取った
     private var isLoaded = false
     private let database: HistoryDatabase?
+    /// 読み込みを受け取る前に来た記録。受け取ったあとに順に当てる
+    private var deferred: [() -> Void] = []
     /// 履歴を消したわけ
     enum ClearSource: Sendable {
         /// 利用者が設定の「履歴を消す」を選んだ（外部リンクの振り分けで学んだ内容もすべて消す。9.15）
@@ -59,25 +63,38 @@ final class HistoryStore {
 
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?, now: Date = Date()) {
-        database = file.flatMap(HistoryDatabase.init(url:))
+        database = file.map(HistoryDatabase.init(url:))
         guard let database else {
             isLoaded = true
             return
         }
-        database.startLoading(now: now, retention: Self.retention)
+        // 検査（quick_check と作り直し）と読み込みは裏のキューで。終わったらメインで受け取る
+        database.startLoading(now: now, retention: Self.retention) { [weak self] in
+            self?.loadIfNeeded()
+        }
     }
 
-    /// 裏での読み込みの結果を受け取る（済んでいなければ待つ）。写しを使う前に必ず呼ぶ
+    /// 裏での読み込みを受け取ったか（テスト用）
+    var hasLoaded: Bool { isLoaded }
+
+    /// 裏での読み込みの結果を受け取る（済んでいなければ待つ）。写しを使う前に必ず呼ぶ。
+    /// 受け取る前にためた記録を、ここで順に当てる
     private func loadIfNeeded() {
         guard !isLoaded else { return }
         isLoaded = true
         entries = database?.takeLoaded() ?? [:]
+        let pending = deferred
+        deferred = []
+        pending.forEach { $0() }
     }
 
-    /// 一番上の枠で確定した http・https のページを記録する
+    /// 一番上の枠で確定した http・https のページを記録する。読み込みを受け取る前なら、受け取ってから当てる（待たない）
     func record(profileID: UUID, url: URL, title: String?, weight: Double, at now: Date = Date()) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
-        loadIfNeeded()
+        guard isLoaded else {
+            deferred.append { [weak self] in self?.record(profileID: profileID, url: url, title: title, weight: weight, at: now) }
+            return
+        }
         let key = url.absoluteString
         var entry = entries[profileID]?[key]
             ?? HistoryEntry(url: url, host: HistoryEntry.host(of: url), title: "", score: 0, lastVisit: now)
@@ -120,9 +137,12 @@ final class HistoryStore {
         return added
     }
 
-    /// 題名は変わるたびに更新する
+    /// 題名は変わるたびに更新する。読み込みを受け取る前なら、受け取ってから当てる（待たない）
     func updateTitle(profileID: UUID, url: URL, title: String) {
-        loadIfNeeded()
+        guard isLoaded else {
+            deferred.append { [weak self] in self?.updateTitle(profileID: profileID, url: url, title: title) }
+            return
+        }
         let key = url.absoluteString
         guard !title.isEmpty, var entry = entries[profileID]?[key], entry.title != title else { return }
         entry.title = title
@@ -150,8 +170,9 @@ final class HistoryStore {
         onClear?(profileID, source)
     }
 
-    /// 書き込みを待つ（終了時）
+    /// 書き込みを待つ（終了時）。ためている記録も書き切る
     func flush() {
+        loadIfNeeded()
         database?.flush()
     }
 }
@@ -164,7 +185,13 @@ private final class HistoryDatabase: @unchecked Sendable {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let version: Int32 = 1
 
-    init?(url: URL) {
+    /// 開いて確かめる処理は、キューに積むだけで待たない（`setUp`）。開けなければ、この起動では何も書かない（`db` が nil）
+    init(url: URL) {
+        queue.async { [self] in setUp(url) }
+    }
+
+    /// ファイルを開き、読めるか・書けるかを確かめ、だめなら作り直す。キューの上で呼ぶ
+    private func setUp(_ url: URL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var salvaged: [Row] = []
         // 壊れた・読めないファイルは開けても読めず、そのままでは履歴がずっと記録されない。
@@ -183,14 +210,14 @@ private final class HistoryDatabase: @unchecked Sendable {
         }
         if !open(url) {
             rebuild()
-            guard open(url) else { return nil }
+            guard open(url) else { return }
         }
         if !canWrite() {
             closeDatabase()
             Self.moveAside(url, suffixes: ["-shm"])
             if !open(url) || !canWrite() {
                 rebuild()
-                guard open(url) else { return nil }
+                guard open(url) else { return }
             }
         }
         exec("PRAGMA journal_mode=WAL")
@@ -405,15 +432,19 @@ private final class HistoryDatabase: @unchecked Sendable {
 
     /// 古いもの（`retention` より前）を消してから、すべてを読む。キューの上で行い、結果は `takeLoaded` で受け取る。
     /// 古さは今と一番新しい訪問の早いほうから測る（時計が先へ飛んだ起動が 1 回あっても、履歴を消し去らない）
-    func startLoading(now: Date, retention: TimeInterval) {
+    /// 終わったら `ready` をメインで呼ぶ
+    func startLoading(now: Date, retention: TimeInterval, ready: @escaping @MainActor @Sendable () -> Void) {
         queue.async { [self] in
-            let base = newestVisitOnQueue().map { min($0, now) } ?? now
-            pruneOnQueue(before: base.addingTimeInterval(-retention))
-            var result: [UUID: [String: HistoryEntry]] = [:]
-            for (profileID, entry) in loadAllOnQueue() {
-                result[profileID, default: [:]][entry.url.absoluteString] = entry
+            if db != nil {
+                let base = newestVisitOnQueue().map { min($0, now) } ?? now
+                pruneOnQueue(before: base.addingTimeInterval(-retention))
+                var result: [UUID: [String: HistoryEntry]] = [:]
+                for (profileID, entry) in loadAllOnQueue() {
+                    result[profileID, default: [:]][entry.url.absoluteString] = entry
+                }
+                loaded = result
             }
-            loaded = result
+            DispatchQueue.main.async { MainActor.assumeIsolated { ready() } }
         }
     }
 
@@ -449,6 +480,8 @@ private final class HistoryDatabase: @unchecked Sendable {
         guard !entries.isEmpty else { return }
         let profile = profileID.uuidString
         queue.async { [self] in
+            // 開けなかった（この起動では書かない）
+            guard db != nil else { return }
             exec("BEGIN")
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
@@ -477,6 +510,8 @@ private final class HistoryDatabase: @unchecked Sendable {
     func upsert(profileID: UUID, entry: HistoryEntry) {
         let profile = profileID.uuidString
         queue.async { [self] in
+            // 開けなかった（この起動では書かない）
+            guard db != nil else { return }
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             let sql = """
@@ -499,6 +534,8 @@ private final class HistoryDatabase: @unchecked Sendable {
     func delete(profileID: UUID) {
         let profile = profileID.uuidString
         queue.async { [self] in
+            // 開けなかった（この起動では書かない）
+            guard db != nil else { return }
             do {
                 var statement: OpaquePointer?
                 defer { sqlite3_finalize(statement) }
@@ -514,6 +551,8 @@ private final class HistoryDatabase: @unchecked Sendable {
         let profile = profileID.uuidString
         let key = url.absoluteString
         queue.async { [self] in
+            // 開けなかった（この起動では書かない）
+            guard db != nil else { return }
             do {
                 var statement: OpaquePointer?
                 defer { sqlite3_finalize(statement) }

@@ -123,7 +123,8 @@ final class ContentBlocker {
         guard let manifest = try? decoder.decode(BlockerManifest.self, from: data) else { return nil }
         let scriptlets = (overrideURL(name: BlockerManifest.scriptletFile) ?? bundle.url(forResource: BlockerManifest.scriptletFile, withExtension: "json"))
             .flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(ScriptletIndex.self, from: $0) } ?? ScriptletIndex()
+            .flatMap { try? JSONDecoder().decode(ScriptletIndex.self, from: $0) }
+            .flatMap { $0.isValid ? $0 : nil } ?? ScriptletIndex()
         return (manifest, scriptlets)
     }
 

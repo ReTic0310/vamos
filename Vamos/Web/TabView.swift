@@ -67,6 +67,7 @@ final class TabView: NSView {
     /// 欄（一番上の枠のビューポートでの位置。CSS の px）の下に出す。下に入らなければ上に出す
     func showPasswordMenu(_ menu: PasswordMenuView, fieldRect: CGRect) {
         if passwordMenu !== menu { passwordMenu?.dismiss() }
+        let fieldRect = Self.sanitizedFieldRect(fieldRect)
         let scale = webView.pageZoom * webView.magnification
         var field = CGRect(x: fieldRect.minX * scale, y: fieldRect.minY * scale, width: fieldRect.width * scale, height: fieldRect.height * scale)
         if !webView.isFlipped { field.origin.y = webView.bounds.height - field.maxY }
@@ -84,6 +85,20 @@ final class TabView: NSView {
         if menu.superview !== self { addSubview(menu, positioned: .above, relativeTo: webView) }
         menu.needsDisplay = true
         passwordMenu = menu
+    }
+
+    /// ページの知らせた欄の位置の上限（CSS の px）。これより遠い値は、この範囲に収める
+    nonisolated static let maxFieldCoordinate: CGFloat = 1_000_000
+
+    /// ページが知らせた欄の位置を、描ける値にする。NaN・無限大は 0 に、極端な値は範囲に、負の幅・高さは 0 にする
+    /// （`min`・`max` は NaN を除かず、NaN の frame は CALayer の例外で落ちる）
+    nonisolated static func sanitizedFieldRect(_ rect: CGRect) -> CGRect {
+        func clean(_ value: CGFloat, lower: CGFloat) -> CGFloat {
+            value.isFinite ? min(max(value, lower), maxFieldCoordinate) : 0
+        }
+        // CGRect は負の幅を正すので、元の 4 つの値を直接見る
+        return CGRect(x: clean(rect.origin.x, lower: -maxFieldCoordinate), y: clean(rect.origin.y, lower: -maxFieldCoordinate),
+                      width: clean(rect.size.width, lower: 0), height: clean(rect.size.height, lower: 0))
     }
 
     // MARK: - 拡大率の一時表示（9.0）

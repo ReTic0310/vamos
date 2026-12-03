@@ -191,11 +191,7 @@ final class PasskeyStore {
     typealias EnclaveKeyMaker = (LAContext) throws -> (Data, P256.Signing.PublicKey)
 
     static let secureEnclaveKey: EnclaveKeyMaker = { context in
-        var error: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                                                           [.privateKeyUsage, .userPresence], &error) else {
-            throw error!.takeRetainedValue() as Error
-        }
+        let access = try KeyAccess.make([.privateKeyUsage, .userPresence])
         let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access, authenticationContext: context)
         return (key.dataRepresentation, key.publicKey)
     }

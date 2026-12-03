@@ -108,6 +108,11 @@ final class BlockerUpdater {
               let manifest = try? Self.decoder.decode(BlockerManifest.self, from: data),
               let index = try? Data(contentsOf: currentDirectory.appending(path: "\(BlockerManifest.scriptletFile).json")),
               let scriptlets = try? JSONDecoder().decode(ScriptletIndex.self, from: index) else { return nil }
+        // 番号の範囲の外を指す索引は使わない（同梱の版に戻り、次の更新で作り直す）
+        guard scriptlets.isValid else {
+            logger.error("広告ブロックのスクリプトの索引が壊れている。同梱の版を使う")
+            return nil
+        }
         return (manifest, scriptlets)
     }
 

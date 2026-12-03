@@ -755,9 +755,17 @@ final class TabRuntime: NSObject {
     /// どちらかが一番上のページと違えば、違う方を返す（別のオリジンの枠が、一番上と同じオリジンの URL へ移っても、同じオリジンにしない）
     private func frameOrigin(_ action: WKNavigationAction, in webView: WKWebView) -> String? {
         let top = Self.originKey(webView.url)
-        var origins = [Self.originKey(action.sourceFrame.securityOrigin)]
+        var origins: [String?] = []
+        // 始めた枠のない移動（nil）は、移る枠と一番上のページで比べる
+        if let source = Self.sourceFrame(of: action) { origins.append(Self.originKey(source.securityOrigin)) }
         if let target = action.targetFrame, !target.securityOrigin.host.isEmpty { origins.append(Self.originKey(target.securityOrigin)) }
-        return origins.first { $0 != top } ?? origins[0]
+        return origins.first { $0 != top } ?? origins.first ?? top
+    }
+
+    /// 移動を始めた枠。Swift では nil にならない型だが、WebKit の実装（WKNavigationAction.mm の `sourceFrame`）は
+    /// 始めた枠のない移動で nil を返す。nil を nil でない型のまま触ると落ちるので、Objective-C の側で読んで nil を確かめる
+    static func sourceFrame(of action: WKNavigationAction) -> WKFrameInfo? {
+        action.value(forKey: "sourceFrame") as? WKFrameInfo
     }
 
 
@@ -901,7 +909,8 @@ extension TabRuntime: WKNavigationDelegate {
         // download 属性つきのリンクなど（9.11）。枠の中や裏のタブから勝手に始めさせない
         if action.shouldPerformDownload {
             let from = frameOrigin(action, in: webView)
-            let decision = await downloadDecision(id, webView: webView, isMainFrame: action.sourceFrame.isMainFrame, from: from)
+            // 始めた枠が分からなければ、移る枠で決める
+            let decision = await downloadDecision(id, webView: webView, isMainFrame: Self.sourceFrame(of: action)?.isMainFrame ?? isMainFrame, from: from)
             return admit(decision, id: id, url: url) ? .download : .cancel
         }
         switch url.scheme?.lowercased() {
@@ -916,7 +925,7 @@ extension TabRuntime: WKNavigationDelegate {
             // ほかのアプリへは渡さない（ページの中のスクリプトは WebKit が移動とせずに扱う）
             return .cancel
         default:
-            await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
+            await confirmExternal(url, from: Self.sourceFrame(of: action), in: webView, tabID: id)
             return .cancel
         }
 
@@ -1202,12 +1211,14 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）
-    private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID) async {
+    private func confirmExternal(_ url: URL, from frame: WKFrameInfo?, in webView: WKWebView, tabID id: UUID) async {
         guard isDisplayed(id), let view = tabView(of: webView),
               let app = appForExternalURL(url) else { return }
         let appName = FileManager.default.displayName(atPath: app.path)
+        // 始めた枠が分からなければ、一番上のページのオリジンを示す
+        let origin = frame.map { originText($0, in: webView) } ?? webView.url.flatMap(Self.text) ?? ""
         let answer = await view.ask(.init(
-            origin: originText(frame, in: webView),
+            origin: origin,
             message: String(localized: "このページが「\(appName)」を開こうとしています。"),
             buttons: [String(localized: "キャンセル"), String(localized: "開く")],
             cancelIndex: 0

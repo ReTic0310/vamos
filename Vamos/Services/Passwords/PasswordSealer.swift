@@ -144,11 +144,7 @@ final class PasswordSealer {
                 let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob)
                 publicKey = key.publicKey
             } else {
-                var error: Unmanaged<CFError>?
-                guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                                                                   [.privateKeyUsage, .userPresence], &error) else {
-                    throw error!.takeRetainedValue() as Error
-                }
+                let access = try KeyAccess.make([.privateKeyUsage, .userPresence])
                 let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
                 try storeItem(key.dataRepresentation, account: Self.enclaveAccount)
                 publicKey = key.publicKey
@@ -197,5 +193,22 @@ final class PasswordSealer {
     nonisolated static func removeKeys(service: String) {
         guard KeychainWipeGuard.allowsWipe(service: service) else { return }
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "\(service) Keys"] as CFDictionary)
+    }
+}
+
+/// Secure Enclave の鍵の使い方の決まり（パスワードとパスキーで共通）
+nonisolated enum KeyAccess {
+    /// この端末に限り、ロック中は使えない決まりを作る
+    static func make(_ flags: SecAccessControlCreateFlags) throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error) else {
+            throw failure(error)
+        }
+        return access
+    }
+
+    /// 作れなかったわけ。Security が理由を返さなかったときも、落とさずに投げる
+    static func failure(_ error: Unmanaged<CFError>?) -> Error {
+        error.map { $0.takeRetainedValue() as Error } ?? CocoaError(.featureUnsupported)
     }
 }

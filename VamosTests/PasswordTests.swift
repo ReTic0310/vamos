@@ -41,6 +41,8 @@ final class PasswordStoreTests {
         #expect(reloaded.entries.count == 1)
         #expect(reloaded.password(of: entry.id) == "new")
         reloaded.markUsed(entry.id, at: Date(timeIntervalSince1970: 100))
+        // 使った日時はまとめて書く（終了・スリープの flush で書き切る。AuditFixTests）
+        reloaded.flush()
         #expect(PasswordStore(file: file, service: service).entry(entry.id)?.lastUsedAt == Date(timeIntervalSince1970: 100))
         reloaded.delete(entry.id)
         #expect(reloaded.entries.isEmpty)

@@ -89,10 +89,12 @@ final class AppSession {
         }
     }
 
-    /// 終了時とスリープ前：タブの状態、履歴、state.json を同期で書き切る（13 章）
+    /// 終了時とスリープ前：タブの状態、パスワードの使った日時、履歴、state.json を同期で書き切る（13 章）
     func saveEverything() {
         guard newerVersion == nil else { return }
         runtime.saveAllInteractionStates()
+        // 自動入力の「使った日時」はまとめて書いているので、ここで書き切る
+        runtime.passwords.store.flush()
         history.flush()
         routing.pause()
         routing.router.flush()
