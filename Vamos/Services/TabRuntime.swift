@@ -409,10 +409,23 @@ final class TabRuntime: NSObject {
         return await keep.union(playingOrUnresponsive(askPlayback))
     }
 
-    /// 読み込み済みのページが開いた窓の、開いた元のタブ（Browser が開いた元として覚えているもの）。
-    /// アンロードすると窓の `window.opener` が切れ、ログインの窓などが結果を返せなくなる（9.4）
+    /// 表示中の、ページが開いた窓の、開いた元のタブ（Browser が開いた元として覚えているもの）。
+    /// アンロードすると窓の `window.opener` が切れ、ログインの窓などが結果を返せなくなる（9.4）。
+    /// 守るのは表示中の窓の開いた元だけ（ウィンドウごとに数枚まで）。裏の窓や、開いた元として守られているだけの窓は数えない
+    /// （`_blank` のリンクをたどった鎖で何枚も守らない）
     var livePopupOpeners: Set<UUID> {
-        Set(livePopups.compactMap { views[$0] == nil ? nil : browser.opener(of: $0) })
+        Set(livePopups.compactMap { views[$0] == nil || !isDisplayed($0) ? nil : browser.opener(of: $0) })
+    }
+
+    /// 開いた元をたどって、最初の http(s) のページの URL（窓が about:blank のまま書かれているときの広告ブロックの合わせ先）
+    private func nearestWebURL(from id: UUID) -> URL? {
+        var current: UUID? = id
+        var seen: Set<UUID> = []
+        while let tab = current, seen.insert(tab).inserted {
+            if let url = views[tab]?.webView.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { return url }
+            current = browser.opener(of: tab)
+        }
+        return nil
     }
 
     /// 再生中かを尋ねる間の上限。ページのスクリプトが回り続けると答えが来ないので、ここで打ち切る（自動アーカイブとアンロードを止めない）
@@ -1217,7 +1230,8 @@ extension TabRuntime: WKUIDelegate {
         livePopups.insert(id)
         // 最初の中身は開いた元が書けるので、要求先が http(s) でなければ開いた元のサイトに合わせておく（移ったら自分の移動の判定で付け直す）
         let target = action.request.url
-        applyBlocker(to: newView.webView, url: ["http", "https"].contains(target?.scheme?.lowercased() ?? "") ? target : webView.url)
+        // 開いた元も about:blank の窓なら、さらにその開いた元の http(s) のページに合わせる
+        applyBlocker(to: newView.webView, url: ["http", "https"].contains(target?.scheme?.lowercased() ?? "") ? target : nearestWebURL(from: opener))
         let background = Self.opensInNewTab(action) && !action.modifierFlags.contains(.shift)
         // 確定するまでは要求先を URL バーに出さない（確定しない間の中身は開いた元が書ける。要求先を出すと偽の URL になる）。
         // 確定したら didCommit が本当の URL にする
