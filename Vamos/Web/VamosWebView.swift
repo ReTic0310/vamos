@@ -114,6 +114,9 @@ final class VamosWebView: WKWebView {
         super.keyDown(with: event)
     }
 
+    /// 入力欄に打ち込んで、まだ送っていない（UnsavedInput が立てる）。自動アンロードで外さない（9.4）
+    var hasUnsavedInput = false
+
     /// 横スワイプで戻る・進む（TabView が持つ）
     weak var swipe: SwipeNavigator?
 
@@ -127,7 +130,10 @@ final class VamosWebView: WKWebView {
         super.willOpenMenu(menu, with: event)
         guard let scheme = url?.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return }
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: String(localized: "日本語に翻訳"), action: #selector(MainWindowController.translatePage(_:)), keyEquivalent: ""))
+        // 分割では右クリックした側が選んでいる側と限らないので、このページのタブを項目に持たせる
+        let translate = NSMenuItem(title: String(localized: "日本語に翻訳"), action: #selector(MainWindowController.translatePage(_:)), keyEquivalent: "")
+        translate.representedObject = tabID
+        menu.addItem(translate)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -173,6 +179,9 @@ enum WebViewSettings {
         if let translator {
             configuration.userContentController.add(translator, contentWorld: TranslationScript.world, name: TranslationScript.handlerName)
         }
+        // 送っていない入力（9.4）：専用の隔離した世界に、すべての枠で入れる。受け口もその世界にだけ置く
+        configuration.userContentController.add(UnsavedInputHandler.shared, contentWorld: UnsavedInput.world, name: UnsavedInput.handlerName)
+        configuration.userContentController.addUserScript(UnsavedInput.userScript)
         configuration.websiteDataStore = dataStore
         configuration.applicationNameForUserAgent = applicationNameForUserAgent
         configuration.preferences.isElementFullscreenEnabled = true

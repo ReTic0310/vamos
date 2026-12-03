@@ -84,6 +84,8 @@ final class TabRuntime: NSObject {
     private var pendingHolds: [UUID: [URL]] = [:]
     /// 1 つのタブで預かるダウンロードの数の上限。超えた分は断る（裏のタブが大量に始めても、確認を積み上げない）
     static let maxHeldDownloads = 3
+    /// ページの `window.print()` で印刷の画面を出した時刻（続けて出させない）
+    private var lastPagePrint: [UUID: Date] = [:]
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -301,6 +303,9 @@ final class TabRuntime: NSObject {
         updateLimitCheck()
     }
 
+    /// 自動アンロードを始めたか（プライベートウィンドウも、ふだんのタブと同じに始める）
+    var isAutoUnloadEnabled: Bool { autoUnload }
+
     /// 上限を超えていればタイマーを動かし、収まっていれば止める
     private func updateLimitCheck() {
         let needed = autoUnload && views.count > UnloadPolicy.loadedLimit
@@ -332,12 +337,28 @@ final class TabRuntime: NSObject {
         unload(ids)
     }
 
+    /// メモリ逼迫の知らせが続けて来ても、調べるのは 1 つずつにする。調べている間に来た分は、終わってから 1 回だけやり直す（critical を優先）
+    private var memoryPressureRunning = false
+    private var memoryPressurePending: Bool?
+
     func unloadForMemoryPressure(critical: Bool) async {
-        let protected = await protectedTabs(critical: critical)
-        let tabs = loadedTabs
-        let ids = critical ? UnloadPolicy.onCritical(tabs, protected: protected) : UnloadPolicy.onWarning(tabs, protected: protected)
-        logger.notice("メモリ逼迫（\(critical ? "critical" : "warning", privacy: .public)）でアンロード：\(ids.count) 個")
-        unload(ids)
+        guard !memoryPressureRunning else {
+            memoryPressurePending = (memoryPressurePending ?? false) || critical
+            return
+        }
+        memoryPressureRunning = true
+        defer { memoryPressureRunning = false }
+        var critical = critical
+        while true {
+            let protected = await protectedTabs(critical: critical)
+            let tabs = loadedTabs
+            let ids = critical ? UnloadPolicy.onCritical(tabs, protected: protected) : UnloadPolicy.onWarning(tabs, protected: protected)
+            logger.notice("メモリ逼迫（\(critical ? "critical" : "warning", privacy: .public)）でアンロード：\(ids.count) 個")
+            unload(ids)
+            guard let pending = memoryPressurePending else { return }
+            memoryPressurePending = nil
+            critical = pending
+        }
     }
 
     /// 自動アンロード。守るかを調べている間（再生の状態を待つ間）に表示へ切り替わったタブは外さない
@@ -352,6 +373,7 @@ final class TabRuntime: NSObject {
     /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけ
     func protectedTabs(critical: Bool) async -> Set<UUID> {
         var keep = Set<UUID>()
+        var askPlayback: [UUID: WKWebView] = [:]
         let now = now()
         let downloading = Set(downloads.running.compactMap { $0.download.webView.map(ObjectIdentifier.init) })
         for (id, view) in views {
@@ -364,22 +386,34 @@ final class TabRuntime: NSObject {
                 // 預かったダウンロード（保存先を決めていない）は数えない。アンロードすると捨てる（discard）だけで、壊れるものはない
                 downloading: downloading.contains(ObjectIdentifier(webView)),
                 notifies: notifies(id, url: webView.url),
+                unsavedInput: webView.hasUnsavedInput,
                 idle: now.timeIntervalSince(view.lastUsed)
             )
-            if await isProtected(UnloadPolicy.protection(signals, critical: critical), webView) { keep.insert(id) }
+            switch UnloadPolicy.protection(signals, critical: critical) {
+            case .keep: keep.insert(id)
+            case .unload: break
+            case .keepIfPlaying: askPlayback[id] = webView
+            }
         }
-        return keep
+        return await keep.union(playingOrUnresponsive(askPlayback))
     }
 
-    private func isProtected(_ protection: UnloadPolicy.Protection, _ webView: WKWebView) async -> Bool {
-        switch protection {
-        case .keep: return true
-        case .unload: return false
-        case .keepIfPlaying:
-            let playback = await withCheckedContinuation { continuation in
-                webView.requestMediaPlaybackState { continuation.resume(returning: $0) }
+    /// 再生中かを尋ねる間の上限。ページのスクリプトが回り続けると答えが来ないので、ここで打ち切る（自動アーカイブとアンロードを止めない）
+    static let playbackQueryTimeout: Duration = .milliseconds(1500)
+
+    /// 音や動画を再生中のタブと、時間内に答えなかったタブ（守る側に倒す）。まとめて尋ね、待つのは全体で `playbackQueryTimeout` まで
+    private func playingOrUnresponsive(_ webViews: [UUID: WKWebView]) async -> Set<UUID> {
+        guard !webViews.isEmpty else { return [] }
+        let query = PlaybackQuery(pending: Set(webViews.keys))
+        return await withCheckedContinuation { continuation in
+            query.continuation = continuation
+            for (id, webView) in webViews {
+                webView.requestMediaPlaybackState { [query] state in query.answer(id, playing: state == .playing) }
             }
-            return playback == .playing
+            Task { @MainActor [query] in
+                try? await Task.sleep(for: Self.playbackQueryTimeout)
+                query.finish()
+            }
         }
     }
 
@@ -391,15 +425,20 @@ final class TabRuntime: NSObject {
         return browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow
     }
 
-    /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）
+    /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）。応答しないページは移さない（長くても `playbackQueryTimeout` で返る）
     func busyTabIDs() async -> Set<UUID> {
         var busy = Set<UUID>()
+        var askPlayback: [UUID: WKWebView] = [:]
         for (id, view) in views {
             let webView = view.webView
             let signals = UnloadPolicy.Signals(capturing: webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none)
-            if await isProtected(UnloadPolicy.archiveProtection(signals), webView) { busy.insert(id) }
+            switch UnloadPolicy.archiveProtection(signals) {
+            case .keep: busy.insert(id)
+            case .unload: break
+            case .keepIfPlaying: askPlayback[id] = webView
+            }
         }
-        return busy
+        return await busy.union(playingOrUnresponsive(askPlayback))
     }
 
     func isFullscreen(_ id: UUID?) -> Bool {
@@ -758,6 +797,9 @@ final class TabRuntime: NSObject {
     func close() {
         discard(Array(views.keys), removeSavedState: true)
         dataStores = [:]
+        autoUnload = false
+        memoryPressure?.cancel()
+        memoryPressure = nil
         unloadTimer?.invalidate()
         unloadTimer = nil
     }
@@ -1030,6 +1072,8 @@ extension TabRuntime: WKNavigationDelegate {
         // 確定した時点（新しいページを描く前）で、そのサイトの拡大率に合わせる
         applyStoredZoom(id, webView: webView)
         translator.pageChanged(id)
+        // 前のページで打った入力は、移動でなくなる（スクリプトの入らないページへ移ったときも外す）
+        (webView as? VamosWebView)?.hasUnsavedInput = false
         passwords.pageChanged(webView)
         lastRecorded[id] = nil
         recordVisit(id, url, weight: pendingWeight.removeValue(forKey: id) ?? HistoryWeight.minor)
@@ -1234,6 +1278,43 @@ extension TabRuntime: WKUIDelegate {
         guard let window = webView.window else { return nil }
         let response = await panel.beginSheetModal(for: window)
         return response == .OK ? panel.urls : nil
+    }
+
+    // ページの `window.print()`（F-01）。公開の受け口はないので、WebKit の非公開の受け口（WKUIDelegatePrivate）で受ける。
+    // macOS 26 の WebKit は、完了のブロックを取る方があればそちらを呼ぶ（WebKitDelegateTests で確かめる）。古い方も置いておく
+
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func webView(_ webView: WKWebView, printFrame frame: AnyObject?, pdfFirstPageSize size: CGSize, completionHandler: @escaping () -> Void) {
+        pagePrintRequested(webView)
+        // 印刷の画面はシートで出すので、ページは待たせない（待たせると、ページを描くのに WebKit のプロセスが要り、止まる）
+        completionHandler()
+    }
+
+    @objc(_webView:printFrame:)
+    func webView(_ webView: WKWebView, printFrame frame: AnyObject?) {
+        pagePrintRequested(webView)
+    }
+
+    /// 続けて印刷の画面を出させない間（ページが `window.print()` を繰り返しても、画面を積み上げない）
+    static let pagePrintInterval: TimeInterval = 5
+
+    /// 表示中のタブで、そのウィンドウにシートが出ていなく、少し前に出していないときだけ、印刷の画面をシートで出す。裏のタブからは出さない
+    private func pagePrintRequested(_ webView: WKWebView) {
+        guard let id = tabID(of: webView), isDisplayed(id), let window = webView.window, window.attachedSheet == nil else { return }
+        let now = now()
+        lastPagePrint = lastPagePrint.filter { now.timeIntervalSince($0.value) < Self.pagePrintInterval }
+        guard lastPagePrint[id] == nil else { return }
+        lastPagePrint[id] = now
+        let operation = webView.printOperation(with: .shared)
+        operation.view?.frame = webView.bounds
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    /// ページの右クリックの「画像をダウンロード」「リンク先のファイルをダウンロード」。利用者が選んだものなので、確認なしに
+    /// ダウンロードの一覧へ渡す（9.11）。受け手を付けないと WebKit は保存先を決められず止めてしまう。非公開の受け口（WKUIDelegatePrivate）
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func webView(_ webView: WKWebView, contextMenuDidCreateDownload download: WKDownload) {
+        downloads.add(download, isPrivate: isPrivate)
     }
 }
 

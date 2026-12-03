@@ -25,6 +25,10 @@ final class TabSwitcherPanel: NSView {
     private(set) var items: [Item] = []
     private(set) var selection = 0
     private var accent: NSColor = .controlAccentColor
+    /// 出したときのポインタの位置。ポインタが動くまでは、項目に載っていても選びを変えない（⌃Tab を押した瞬間に、
+    /// たまたまポインタの下に出た項目が選ばれないように）
+    private let pointerAtShow = NSEvent.mouseLocation
+    private var pointerMoved = false
 
     init() {
         super.init(frame: .zero)
@@ -77,7 +81,10 @@ final class TabSwitcherPanel: NSView {
             cells.forEach { $0.removeFromSuperview() }
             cells = items.indices.map { index in
                 let cell = Cell()
-                cell.onHover = { [weak self] in self?.onHover?(index) }
+                cell.onHover = { [weak self] in
+                    guard let self, index != self.selection, self.hasPointerMoved() else { return }
+                    self.onHover?(index)
+                }
                 cell.onClick = { [weak self] in self?.onClick?(index) }
                 stack.addArrangedSubview(cell)
                 return cell
@@ -88,6 +95,11 @@ final class TabSwitcherPanel: NSView {
         for (index, cell) in cells.enumerated() {
             cell.configure(items[index], selected: index == selection, accent: accent)
         }
+    }
+
+    private func hasPointerMoved() -> Bool {
+        if !pointerMoved, NSEvent.mouseLocation != pointerAtShow { pointerMoved = true }
+        return pointerMoved
     }
 
     /// 縮小画像が後から撮れた
@@ -180,12 +192,14 @@ final class TabSwitcherPanel: NSView {
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
-            let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
             addTrackingArea(area)
             tracking = area
         }
 
         override func mouseEntered(with event: NSEvent) { onHover?() }
+        /// 出たときからポインタの下にあった項目は、ポインタを動かしたところで選ぶ（mouseEntered は出たときに来て、そのときは選ばない）
+        override func mouseMoved(with event: NSEvent) { onHover?() }
         override func mouseDown(with event: NSEvent) { onClick?() }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }

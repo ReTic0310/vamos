@@ -52,9 +52,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 同じ保存場所を使う Vamos がほかに動いていたら（開発版と配布版など）、書き合って変更を失わないよう、こちらは開かない
         let directory = StateStore.defaultDirectory()
-        // Web エンジンの更新で自分が起動し直したとき（`-VamosRelaunch`）は、前の Vamos が書き切って終わるのを少し待つ
-        let relaunched = ProcessInfo.processInfo.arguments.contains(Self.relaunchArgument)
-        guard let lock = InstanceLock.acquire(directory: directory, waiting: relaunched ? .seconds(5) : .zero) else {
+        let wait = Self.lockWait(arguments: ProcessInfo.processInfo.arguments)
+        if wait == .zero {
+            start(lock: InstanceLock(directory: directory), directory: directory)
+        } else {
+            // Web エンジンの更新で自分が起動し直した（`-VamosRelaunch`）：前の Vamos が書き切って終わり、鍵が外れるのを待つ。
+            // 前の Vamos は、こちらの起動が済んだと知ってから終わるので、待つ間もメインスレッドを止めない（止めると起動が済まず、互いに待つ）
+            Task {
+                let lock = await InstanceLock.acquireWaiting(directory: directory, waiting: wait)
+                start(lock: lock, directory: directory)
+            }
+        }
+    }
+
+    /// 起動し直した新しい Vamos が、前の Vamos の鍵が外れるのを待つ長さ。ふつうの起動では待たない
+    static func lockWait(arguments: [String]) -> Duration {
+        arguments.contains(relaunchArgument) ? .seconds(30) : .zero
+    }
+
+    private func start(lock: InstanceLock?, directory: URL) {
+        guard let lock else {
             let alert = NSAlert()
             alert.messageText = String(localized: "Vamos はすでに起動しています")
             alert.informativeText = String(localized: "同じデータを 2 つの Vamos で同時に開くと、片方の変更が失われます。先に起動した Vamos を使ってください。")
@@ -153,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func askRestartForWebKitUpdate() {
         let alert = NSAlert()
         alert.messageText = String(localized: "Web エンジンの更新が入りました")
-        alert.informativeText = String(localized: "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻ります。")
+        alert.informativeText = String(localized: "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。")
         alert.addButton(withTitle: String(localized: "今すぐ再起動"))
         alert.addButton(withTitle: String(localized: "あとで"))
         let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
@@ -170,7 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 起動し直した新しい Vamos に渡す印（保存場所の鍵が外れるのを待たせる）
     static let relaunchArgument = "-VamosRelaunch"
 
-    /// 書き切ってから新しく起動し直す。新しい方は、こちらが終わって鍵が外れるまで（5 秒まで）待つ
+    /// 書き切ってから新しく起動し直す。新しい方は起動を済ませてから、こちらが終わって鍵が外れるまで（30 秒まで）待つ。
+    /// こちらは新しい方の起動が済んだら終わる（鍵はプロセスが終わったときに外れ、それまで新しい方は状態を読まない）
     private func relaunch() {
         session?.saveEverything()
         let configuration = NSWorkspace.OpenConfiguration()
