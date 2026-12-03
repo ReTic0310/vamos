@@ -176,6 +176,10 @@ final class SplitContentView: NSView {
     private final class DividerHandle: NSView {
         var onDrag: ((CGFloat, Bool) -> Void)?
 
+        /// 余白をつかむとウィンドウが動く設定（10.1）でも、仕切りではウィンドウを動かさない
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) {}
+
         override func resetCursorRects() {
             addCursorRect(bounds, cursor: .resizeLeftRight)
         }

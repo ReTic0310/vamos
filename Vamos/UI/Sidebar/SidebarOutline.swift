@@ -284,9 +284,10 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         guard let id = SidebarDrag.id(from: info) else { return [] }
-        // タブを別のタブの真ん中に重ねたら、2 つを並べる（分割。9.13）
-        if let row = item as? Row, row.kind == .tab, index == NSOutlineViewDropOnItemIndex, row.id != id, browser.state.tab(id) != nil,
-           browser.state.reachableTabIDs(in: browser.activeSpace).contains(id) {
+        // タブを別のタブの真ん中に重ねたら、2 つを並べる（分割。9.13）。
+        // 行の間を広げる表示（.gap）では NSOutlineView が「行の上」を提案しないので、ポインタの位置で決める
+        if let row = splitTarget(info, in: outlineView, dragged: id) {
+            outlineView.setDropItem(row, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .link
         }
         if let row = item as? Row, row.kind == .tab {
@@ -300,9 +301,22 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
         return destination(for: item, index: index, dragged: id) != nil ? .move : []
     }
 
+    /// ポインタがタブの行の真ん中（上下の 4 分の 1 を除く）にあれば、その行
+    private func splitTarget(_ info: any NSDraggingInfo, in outlineView: NSOutlineView, dragged id: UUID) -> Row? {
+        let point = outlineView.convert(info.draggingLocation, from: nil)
+        // row(at:) はドラッグ中に広げた間の分だけずれる（間の上では -1）。本来の行の位置から探す
+        guard let index = (0..<outlineView.numberOfRows).first(where: { outlineView.rect(ofRow: $0).contains(point) }) else { return nil }
+        guard let row = outlineView.item(atRow: index) as? Row, row.kind == .tab, row.id != id,
+              browser.state.tab(id) != nil, browser.state.reachableTabIDs(in: browser.activeSpace).contains(id) else { return nil }
+        let rect = outlineView.rect(ofRow: index)
+        let inset = rect.height / 4
+        return point.y > rect.minY + inset && point.y < rect.maxY - inset ? row : nil
+    }
+
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let id = SidebarDrag.id(from: info) else { return false }
-        if let row = item as? Row, row.kind == .tab, index == NSOutlineViewDropOnItemIndex {
+        // .gap の表示では「行の上」の指定が「間」に戻されることがあるので、落とした位置で決め直す
+        if let row = splitTarget(info, in: outlineView, dragged: id) {
             return browser.makeSplit(left: row.id, right: id)
         }
         guard let destination = destination(for: item, index: index, dragged: id) else { return false }

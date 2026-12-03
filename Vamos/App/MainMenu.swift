@@ -96,7 +96,11 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("このサイトで広告ブロックを切る", "toggleContentBlocker:"))            // F-18
         menu.addItem(item("直前のタブと並べる", "toggleSplit:", "=", [.control, .shift]))         // F-20
-        menu.addItem(item("分割を解く", "unsplit:", "-", [.control, .shift]))
+        // ⌃⇧− はキーだけ効かせる（分割中は上の項目が「分割を解く」になるので、同じ名前を 2 つ並べない）
+        let unsplit = item("分割を解く", "unsplit:", "-", [.control, .shift])
+        unsplit.isHidden = true
+        unsplit.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(unsplit)
         menu.addItem(item("このページを翻訳", "translatePage:"))                               // F-21
         menu.addItem(item("このタブの音を消す", "toggleMute:", "m", [.control]))                // 音（Arc と同じ印）
         menu.addItem(item("Web インスペクタを開く", "showWebInspector:", "i", [.command, .option])) // 設定で入れたときだけ出す

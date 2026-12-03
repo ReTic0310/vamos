@@ -43,6 +43,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var hideTask: Task<Void, Never>?
     private var urlBarHideTask: Task<Void, Never>?
     private var lastDomain: String?
+    /// 知らせの横の位置。分割のときは操作の対象の側の板の真ん中に寄せる
+    private lazy var toastCenter = toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor)
     /// 今の配置（変わったときだけ並べ直す）
     private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool)?
 
@@ -123,7 +125,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             topEdge.bottomAnchor.constraint(equalTo: webContainer.topAnchor, constant: 6),
             findBar.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor, constant: -10),
             findBar.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
-            toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor),
+            toastCenter,
             toast.topAnchor.constraint(equalTo: webContainer.topAnchor, constant: 10),
         ])
         window.contentView = root
@@ -195,6 +197,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         findBar.render()
         if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
+        alignToast()
         announceDomainIfHidden()
     }
 
@@ -220,6 +223,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 分割の表示は 1 つを使い回す（並べ替えのたびに作り直さない）
     private var splitContent: SplitContentView?
     private var responderObservation: NSKeyValueObservation?
+
+    /// 知らせ（ドメインの札など）を、分割のときは対象の側の板の上に出す
+    private func alignToast() {
+        guard let split = browser.displayedSplit else { toastCenter.constant = 0; return }
+        let width = webContainer.bounds.width
+        let usable = max(0, width - SplitContentView.gap)
+        let leftWidth = (usable * split.ratio).rounded()
+        let center = split.activeSide == .left ? leftWidth / 2 : leftWidth + SplitContentView.gap + (usable - leftWidth) / 2
+        toastCenter.constant = center - width / 2
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        alignToast()
+    }
 
     private func splitView(left: TabView, right: TabView, split: Split) -> SplitContentView {
         let view: SplitContentView
