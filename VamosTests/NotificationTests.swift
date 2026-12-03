@@ -85,7 +85,7 @@ struct NotificationTests {
 }
 
 @MainActor
-private final class LoadWaiter: NSObject, WKNavigationDelegate {
+final class LoadWaiter: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<Void, Never>?
     private var finished = false
     func wait() async {

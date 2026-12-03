@@ -46,6 +46,7 @@ struct WebKitDelegateTests {
             "download:didFailWithError:resumeData:",
         ]).isEmpty)
         #expect(missing(LinkHoverHandler.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
+        #expect(missing(PageTranslator.self, ["userContentController:didReceiveScriptMessage:"]).isEmpty)
         #expect(missing(PasskeyService.self, ["userContentController:didReceiveScriptMessage:replyHandler:"]).isEmpty)
         #expect(missing(NotificationService.self, [
             "userContentController:didReceiveScriptMessage:replyHandler:",

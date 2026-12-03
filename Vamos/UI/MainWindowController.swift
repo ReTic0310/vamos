@@ -154,6 +154,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
         runtime.downloads.onChange = { [weak self] in self?.sidebar.downloadsButton.render() }
+        runtime.translator.onNotice = { [weak self] text in
+            self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
+        }
         runtime.downloads.onNotice = { [weak self] text in
             self?.toast.show(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor]), for: 2)
         }
@@ -515,6 +518,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
+    // MARK: - 翻訳（F-21、9.14）
+
+    /// このページを日本語に訳す。訳しているときは原文に戻す
+    @objc func translatePage(_ sender: Any?) {
+        guard let id = browser.selectedTabID, runtime.webView(for: id) != nil else { return }
+        Task { await runtime.translator.toggle(id) }
+    }
+
     /// Web インスペクタを開く（設定で入れたときだけ）
     @objc func showWebInspector(_ sender: Any?) {
         guard let webView = currentWebView else { return }
@@ -662,6 +673,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             return browser.selectedTabID != nil
         case #selector(unsplit(_:)):
             return browser.displayedSplit != nil
+        case #selector(translatePage(_:)):
+            let translated = browser.selectedTabID.map(runtime.translator.isTranslated) ?? false
+            item.title = translated ? "原文に戻す" : "このページを翻訳"
+            guard let scheme = currentWebView?.url?.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https" || scheme == "file"
         case #selector(toggleMute(_:)):
             let state = browser.selectedTabID.map(runtime.audioState(of:)) ?? .silent
             item.title = state == .muted ? "このタブの音を戻す" : "このタブの音を消す"

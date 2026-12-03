@@ -94,10 +94,10 @@ enum MainMenu {
         menu.addItem(item("縮小", "zoomOut:", "-"))
         menu.addItem(item("実寸", "actualSize:", "0"))
         menu.addItem(.separator())
-        // 分割（F-20、⌃⇧= / ⌃⇧-）と翻訳（F-21）は v0.3。使えない項目は置かない
         menu.addItem(item("このサイトで広告ブロックを切る", "toggleContentBlocker:"))            // F-18
         menu.addItem(item("直前のタブと並べる", "toggleSplit:", "=", [.control, .shift]))         // F-20
         menu.addItem(item("分割を解く", "unsplit:", "-", [.control, .shift]))
+        menu.addItem(item("このページを翻訳", "translatePage:"))                               // F-21
         menu.addItem(item("このタブの音を消す", "toggleMute:", "m", [.control]))                // 音（Arc と同じ印）
         menu.addItem(item("Web インスペクタを開く", "showWebInspector:", "i", [.command, .option])) // 設定で入れたときだけ出す
         menu.addItem(.separator())
