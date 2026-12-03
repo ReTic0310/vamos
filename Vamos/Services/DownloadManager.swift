@@ -42,6 +42,12 @@ final class DownloadManager: NSObject {
     var onNotice: ((String) -> Void)?
     private let logger = Logger(subsystem: "Vamos", category: "Download")
     private var pendingRefresh = false
+    /// 保存先のフォルダ。テストでは一時フォルダを渡す
+    let directory: URL
+
+    init(directory: URL = .downloadsDirectory) {
+        self.directory = directory
+    }
 
     var running: [Item] { items.filter { $0.status == .running } }
 
@@ -78,6 +84,7 @@ final class DownloadManager: NSObject {
         item.download.cancel { _ in }
         item.status = .cancelled
         if let destination = item.destination { try? FileManager.default.removeItem(at: destination) }
+        release(item)
         onChange?()
     }
 
@@ -101,6 +108,22 @@ final class DownloadManager: NSObject {
             self?.pendingRefresh = false
             self?.onChange?()
         }
+    }
+
+    /// 進行中のダウンロードの保存先。ファイルができる前に同じ名前の 2 つ目が来ても、同じ保存先にしない
+    private var reserved: Set<URL> = []
+
+    /// サイトの提案から保存先を決め、終わるまで押さえておく
+    func reserveDestination(for suggestedFilename: String) -> URL {
+        let destination = Self.uniqueURL(for: Self.sanitize(suggestedFilename), in: directory) { [reserved] url in
+            reserved.contains(url) || FileManager.default.fileExists(atPath: url.path)
+        }
+        reserved.insert(destination)
+        return destination
+    }
+
+    private func release(_ item: Item) {
+        if let destination = item.destination { reserved.remove(destination) }
     }
 
     private func item(for download: WKDownload) -> Item? {
@@ -137,8 +160,7 @@ final class DownloadManager: NSObject {
 
 extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let name = Self.sanitize(suggestedFilename)
-        let destination = Self.uniqueURL(for: name, in: URL.downloadsDirectory)
+        let destination = reserveDestination(for: suggestedFilename)
         if let item = item(for: download) {
             item.filename = destination.lastPathComponent
             item.destination = destination
@@ -152,6 +174,7 @@ extension DownloadManager: WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         guard let item = item(for: download) else { return }
         item.status = .finished
+        release(item)
         if item.total > 0 { item.completed = item.total }
         if let destination = item.destination,
            let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? Int64 {
@@ -165,13 +188,14 @@ extension DownloadManager: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         guard let item = item(for: download), item.status == .running else { return }
         item.status = .failed(error.localizedDescription)
+        release(item)
         logger.error("ダウンロードに失敗：\(error.localizedDescription, privacy: .public)")
         onNotice?("ダウンロードできませんでした：\(item.filename)")
         onChange?()
     }
 
     /// 保存したファイルに隔離の属性が付いていなければ付ける（9.11）
-    private static func ensureQuarantine(_ url: URL, source: URL?) {
+    static func ensureQuarantine(_ url: URL, source: URL?) {
         let current = try? url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
         guard current == nil else { return }
         var values = URLResourceValues()

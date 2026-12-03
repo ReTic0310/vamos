@@ -128,6 +128,8 @@ final class TabView: NSView {
         errorView = view
     }
 
+    var isShowingError: Bool { errorView != nil }
+
     func hideError() {
         errorView?.removeFromSuperview()
         errorView = nil
