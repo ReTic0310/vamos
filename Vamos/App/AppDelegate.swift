@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: MainWindowController?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
+    /// Web エンジンの更新の見張り（11.2）
+    private var webKitWatcher: WebKitUpdateWatcher?
     /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
     private var pendingURLs: [URL] = []
 
@@ -89,6 +91,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         observeSleep()
+        // UI テストでは見張らない（確認の画面が操作を邪魔する）
+        if !StateStore.isUITest {
+            let watcher = WebKitUpdateWatcher()
+            watcher.onUpdate = { [weak self] _ in self?.askRestartForWebKitUpdate() }
+            watcher.start()
+            webKitWatcher = watcher
+        }
+    }
+
+    /// Web エンジンのセキュリティ更新が入った：再起動すると効く。開いていたタブは元に戻る
+    private func askRestartForWebKitUpdate() {
+        let alert = NSAlert()
+        alert.messageText = "Web エンジンの更新が入りました"
+        alert.informativeText = "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻ります。"
+        alert.addButton(withTitle: "今すぐ再起動")
+        alert.addButton(withTitle: "あとで")
+        let handle: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.relaunch()
+        }
+        if let window = windowController?.window, window.isVisible {
+            alert.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            handle(alert.runModal())
+        }
+    }
+
+    /// 書き切ってから新しく起動し直す
+    private func relaunch() {
+        session?.saveEverything()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+            Task { @MainActor in
+                // 新しい方が立ち上がれなかったら、今のまま使い続ける
+                guard error == nil else { return }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     /// スリープ前に同期で書き切る（13 章）
