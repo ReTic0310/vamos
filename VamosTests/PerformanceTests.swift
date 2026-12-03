@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 @testable import Vamos
 
 /// 速さの見張り。測った値を出し、余裕を大きく取った上限を超えたら落とす（遅い機械や並行実行でも揺れないように）
@@ -214,6 +215,43 @@ struct PerformanceTests {
             outline.render()
         }
         #expect(first < 5_000 && again < 500)
+    }
+
+    /// ポインタが動くたびの、重なりの下のページの判定（窓の中の見えているビューと、表示中の WebView 1 つ）
+    @Test func ポインタの移動ごとの重なりの判定() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = window.contentView!
+        let dir = FileManager.default.temporaryDirectory.appending(path: "VamosPerfCover-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let browser = Browser(state: Self.bigState(tabs: 5_000))
+        let sidebar = SidebarView(browser: browser, favicons: FaviconStore(directory: dir))
+        sidebar.frame = NSRect(x: 0, y: 0, width: 240, height: 800)
+        content.addSubview(sidebar)
+        sidebar.render()
+        sidebar.layoutSubtreeIfNeeded()
+        let webView = VamosWebView(tabID: UUID(), configuration: WKWebViewConfiguration())
+        webView.frame = NSRect(x: 250, y: 0, width: 1000, height: 800)
+        content.addSubview(webView)
+        var count = 0
+        var stack: [NSView] = [content]
+        while let view = stack.popLast() { count += 1; stack.append(contentsOf: view.subviews) }
+        let event = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 600, y: 400), modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+        let cost = Self.measure("coverage per mouse move (\(count) views), x100") {
+            for _ in 0..<100 { VamosWebView.updateCoverage(in: window, event: event) }
+        }
+        #expect(!webView.isPointerCovered)
+        #expect(cost < 500)
+        // 上に別の画面が重なれば覆われ、外せば戻る
+        let cover = NSView(frame: NSRect(x: 500, y: 300, width: 300, height: 300))
+        content.addSubview(cover)
+        VamosWebView.updateCoverage(in: window, event: event)
+        #expect(webView.isPointerCovered)
+        cover.removeFromSuperview()
+        VamosWebView.updateCoverage(in: window, event: event)
+        #expect(!webView.isPointerCovered)
     }
 
     @Test func 題名の変更_1万のタブ() {

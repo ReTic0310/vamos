@@ -14,7 +14,11 @@ final class VamosWebView: WKWebView {
         allowsBackForwardNavigationGestures = false
         // ピンチと 2 本指のダブルタップで拡大（Safari と同じ。pageZoom とは別の、見た目だけの拡大）
         allowsMagnification = true
+        Self.live.add(self)
     }
+
+    /// 生きているすべての WebView（弱く持つ）。ポインタが動くたびに窓の中のビューを全部たどらず、これだけを見る
+    private static let live = NSHashTable<VamosWebView>.weakObjects()
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -81,17 +85,14 @@ final class VamosWebView: WKWebView {
     /// 窓の中のポインタの位置で、各ページが覆われているかを決める（VamosWindow が動くたびに呼ぶ）
     static func updateCoverage(in window: NSWindow, event: NSEvent) {
         guard let content = window.contentView else { return }
+        let webViews = live.allObjects.filter { $0.window === window && $0.isDescendant(of: content) }
+        guard !webViews.isEmpty else { return }
         let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
         let hit = content.hitTest(point)
-        var stack: [NSView] = [content]
-        while let view = stack.popLast() {
-            if let webView = view as? VamosWebView {
-                let inside = webView.bounds.contains(webView.convert(event.locationInWindow, from: nil))
-                let onPage = hit.map { $0 === webView || $0.isDescendant(of: webView) } ?? false
-                webView.setPointerCovered(inside && !onPage && !webView.isHiddenOrHasHiddenAncestor, event: event)
-                continue
-            }
-            stack.append(contentsOf: view.subviews)
+        for webView in webViews {
+            let inside = webView.bounds.contains(webView.convert(event.locationInWindow, from: nil))
+            let onPage = hit.map { $0 === webView || $0.isDescendant(of: webView) } ?? false
+            webView.setPointerCovered(inside && !onPage && !webView.isHiddenOrHasHiddenAncestor, event: event)
         }
     }
 
