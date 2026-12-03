@@ -6,9 +6,9 @@ import WebKit
 
 /// 待ち合わせの道具。決まった時間を眠って待たず、条件か知らせを、期限つきで待つ
 
-/// 条件が成り立つまで待つ。期限を過ぎたら偽
+/// 条件が成り立つまで待つ。期限を過ぎたら偽。成り立てばすぐ返るので、期限は重い試験と並んでメインが詰まっても足りる長さにする
 @MainActor
-func waitUntil(timeout: Duration = .seconds(10), _ condition: () async throws -> Bool) async rethrows -> Bool {
+func waitUntil(timeout: Duration = .seconds(30), _ condition: () async throws -> Bool) async rethrows -> Bool {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if try await condition() { return true }
