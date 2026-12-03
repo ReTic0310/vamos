@@ -21,7 +21,7 @@ final class TabRuntime: NSObject {
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
     /// ダウンロード（9.11）。プライベートウィンドウも同じもの（保存したファイルは残す）
     let downloads: DownloadManager
-    /// プライベートウィンドウのタブ（9.16）。メモリだけのデータストアを使い、タブの状態・履歴などをディスクに書かない
+    /// プライベートウィンドウのタブ（9.17）。メモリだけのデータストアを使い、タブの状態・履歴などをディスクに書かない
     let isPrivate: Bool
     /// パスキー（9.6）
     let passkeys: PasskeyService
@@ -113,7 +113,7 @@ final class TabRuntime: NSObject {
         observeScrollerStyle()
     }
 
-    /// プライベートウィンドウのタブ（9.16）。データストアはメモリだけのものを 1 つ作り、ウィンドウを閉じたら捨てる。
+    /// プライベートウィンドウのタブ（9.17）。データストアはメモリだけのものを 1 つ作り、ウィンドウを閉じたら捨てる。
     /// 広告ブロックとダウンロードはふだんのものを使う。パスワードはふだんのプロファイル（`passwordProfileID`）の保管庫から、
     /// 選んで本人確認を通したときだけ入れる（保存は尋ねない）。パスキーと通知の受け口は入れない
     init(privateFor main: TabRuntime, browser: Browser, passwordProfileID: @escaping @MainActor () -> UUID?) {
@@ -386,7 +386,7 @@ final class TabRuntime: NSObject {
         case .reset: value = 1
         }
         if let host = SiteZoom.key(for: webView.url), let profileID = browser.state.profileID(ofTab: id) {
-            // プライベートでは覚えない（9.16）
+            // プライベートでは覚えない（9.17）
             browser.setZoom(value, profileID: profileID, host: host, persist: !isPrivate)
         }
         // 覚えないページと、変わらなかった（最大・最小）ときも、このタブには当てて知らせる
@@ -579,12 +579,12 @@ final class TabRuntime: NSObject {
     }
 
     /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
-    /// どれかのウィンドウで表示中か（9.15）
+    /// どれかのウィンドウで表示中か（9.16）
     private func isDisplayed(_ id: UUID) -> Bool {
         browser.isDisplayed(id)
     }
 
-    /// プライベートウィンドウを閉じた：すべてのタブを捨て、データストアを手放す（9.16）
+    /// プライベートウィンドウを閉じた：すべてのタブを捨て、データストアを手放す（9.17）
     func close() {
         discard(Array(views.keys), removeSavedState: true)
         dataStores = [:]

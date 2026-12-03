@@ -134,7 +134,7 @@ enum StateSalvage {
                 json["activeSpaceID"] = (spaces.first as? [String: Any])?["id"] ?? UUID().uuidString
             }
 
-            // ウィンドウ（9.15）：読めないものは落とす。1 つもなければ起動時に作る
+            // ウィンドウ（9.16）：読めないものは落とす。1 つもなければ起動時に作る
             json["windows"] = (json["windows"] as? [Any] ?? []).compactMap { value -> Any? in
                 guard var window = value as? [String: Any] else { dropped += 1; return nil }
                 if let views = window["spaces"] as? [Any] {

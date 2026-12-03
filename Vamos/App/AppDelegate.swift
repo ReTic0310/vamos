@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var runtime: TabRuntime?
     private var favicons: FaviconStore?
     private var history: HistoryStore?
-    /// 開いているウィンドウ（9.15、9.16）
+    /// 開いているウィンドウ（9.16、9.17）
     private(set) var windows: WindowManager?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .seconds(600), tolerance: .seconds(60))
             }
         }
-        // 前回のウィンドウを、それぞれの Space・選択・位置で戻す（9.15）
+        // 前回のウィンドウを、それぞれの Space・選択・位置で戻す（9.16）
         windows.restoreWindows()
         NSApp.activate()
         // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）
@@ -205,13 +205,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showWelcome()
     }
 
-    /// ⌘N（9.15）
+    /// ⌘N（9.16）
     @objc func newWindow(_ sender: Any?) {
         windows?.newWindow()
         NSApp.activate()
     }
 
-    /// ⌘⇧N（9.16）
+    /// ⌘⇧N（9.17）
     @objc func newPrivateWindow(_ sender: Any?) {
         windows?.newPrivateWindow()
         NSApp.activate()
@@ -329,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Dock のアイコン：隠したウィンドウを再び出す。ウィンドウを閉じて 1 つもなければ開く（10.1、9.15）
+    /// Dock のアイコン：隠したウィンドウを再び出す。ウィンドウを閉じて 1 つもなければ開く（10.1、9.16）
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { windows?.reopen() }
         return true

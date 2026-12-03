@@ -113,7 +113,7 @@ final class WebContainerView: NSView {
     /// フォーカスは、外す側がフォーカスを持っていたときだけ載せる側へ移す。
     func show(_ view: NSView?) {
         // 中身が同じでも（タブのない Space どうしの切り替え、起動直後など）、案内と色は描き直す
-        // ほかのウィンドウへ移っていた Web 表示が戻ってきたときは、載せ直す（ビューの親は 1 つだけ。9.15）
+        // ほかのウィンドウへ移っていた Web 表示が戻ってきたときは、載せ直す（ビューの親は 1 つだけ。9.16）
         guard view !== content || (view != nil && view?.superview !== clip) else { return render() }
         let old = content
         if let view {

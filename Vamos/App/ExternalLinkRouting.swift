@@ -11,7 +11,7 @@ final class ExternalLinkRouting {
     var now: () -> Date = Date.init
     /// プライベートのタブ（覚えない）
     var isPrivateTab: (UUID) -> Bool = { _ in false }
-    /// 開く直前（Cookie を待ったあと）。開く先のウィンドウを今のウィンドウにする（9.15 複数ウィンドウ）
+    /// 開く直前（Cookie を待ったあと）。開く先のウィンドウを今のウィンドウにする（9.16 複数ウィンドウ）
     var beforeOpen: () -> Void = {}
     /// 振り分けの知らせを出す（テストでは差し替える）
     var showNotice: (_ tabID: UUID, _ spaceName: String, _ undo: @escaping () -> Void) -> Void = { _, _, _ in }

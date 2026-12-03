@@ -1,6 +1,6 @@
 import Foundation
 
-/// 1 つのウィンドウから見た Browser（9.15）。画面の部品はこれを通して読み書きする。
+/// 1 つのウィンドウから見た Browser（9.16）。画面の部品はこれを通して読み書きする。
 /// - 読むとき：そのウィンドウの見え方（表示中の Space、選んでいるタブ、分割、サイドバー）で見た状態を返す。今のウィンドウを替えない
 /// - 変えるとき：先にそのウィンドウを今のウィンドウにしてから、Browser に頼む（別のウィンドウへ落としたときなども、落とした側で動く）
 @MainActor
@@ -47,7 +47,7 @@ final class WindowBrowser {
 
     var canReopenClosedTab: Bool { model.canReopenClosedTab }
 
-    /// そのタブの Web 表示を、このウィンドウに載せてよいか（9.15）
+    /// そのタブの Web 表示を、このウィンドウに載せてよいか（9.16）
     func shows(_ tab: UUID) -> Bool { model.shows(tab, in: windowID) }
 
     /// このウィンドウでタブの写しをクリックした：本物の Web 表示をこちらへ移す

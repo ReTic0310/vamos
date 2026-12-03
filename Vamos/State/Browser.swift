@@ -42,7 +42,7 @@ final class Browser {
     var visited: [UUID] = []
     /// ほかのウィンドウの「選んだ順」
     private var visitedByWindow: [UUID: [UUID]] = [:]
-    /// 同じタブを複数のウィンドウが表示しようとしたときの決まり（9.15）
+    /// 同じタブを複数のウィンドウが表示しようとしたときの決まり（9.16）
     let display = TabDisplay()
     /// 保存しない拡大率（プライベートのウィンドウなど、state にないプロファイル）。終了で消える（9.0）
     var transientZoom: [UUID: [String: Double]] = [:]
@@ -76,7 +76,7 @@ final class Browser {
     /// - Parameter spaceID: 開く Space（外部リンクの振り分け。9.15）。nil なら今の Space。選ぶなら、その Space へ切り替える
     @discardableResult
     func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool, spaceID: UUID? = nil) -> UUID {
-        // ページが開いたタブは、開いた元を表示しているウィンドウに開く（9.15）
+        // ページが開いたタブは、開いた元を表示しているウィンドウに開く（9.16）
         if case .page(let opener) = origin, let window = window(showing: opener), window != state.focusedWindowID {
             return perform(in: window) { openTab(id: id, url: url, origin: origin, select: select, spaceID: spaceID) }
         }
@@ -296,7 +296,7 @@ final class Browser {
     }
 }
 
-// MARK: - ウィンドウ（9.15）
+// MARK: - ウィンドウ（9.16）
 
 extension Browser {
     var focusedWindowID: UUID? { state.focusedWindowID }
@@ -381,7 +381,7 @@ extension Browser {
         state.windows.contains { wantedTabs(in: $0.id).contains(tab) }
     }
 
-    /// そのウィンドウにタブの Web 表示を載せてよいか（9.15。決まりは TabDisplay）
+    /// そのウィンドウにタブの Web 表示を載せてよいか（9.16。決まりは TabDisplay）
     func shows(_ tab: UUID, in window: UUID) -> Bool {
         display.shows(tab, in: window) { [unowned self] in wantedTabs(in: $0).contains(tab) }
     }
@@ -413,7 +413,7 @@ extension Browser {
         }
     }
 
-    /// そのウィンドウで、タブの写しをクリックした：本物の Web 表示をそのウィンドウへ移す（9.15）
+    /// そのウィンドウで、タブの写しをクリックした：本物の Web 表示をそのウィンドウへ移す（9.16）
     func claim(_ tab: UUID, in window: UUID) {
         guard wantedTabs(in: window).contains(tab) else { return }
         display.selected(tab, in: window)
@@ -569,11 +569,12 @@ extension Browser {
         guard let hours = state.settings.archiveAfterHours, hours > 0 else { return [] }
         let limit = now().addingTimeInterval(-Double(hours) * 3600)
         var moved: [UUID] = []
-        // どのウィンドウでも、Space ごとに選んでいるタブと分割は移さない（9.15）
+        // どのウィンドウでも、Space ごとに選んでいるタブと分割は移さない（9.16）
         let windows = state.syncedWindows
         for s in state.spaces.indices {
             let space = state.spaces[s]
-            var keep = busy
+            // 今のウィンドウの見え方（ウィンドウが 1 つもないときは、次に開くウィンドウが使う最後の見え方）も守る
+            var keep = busy.union([space.selectedTabID, space.split?.leftTabID, space.split?.rightTabID].compactMap { $0 })
             for window in windows {
                 keep.formUnion([window.selectedTabID(in: space.id), window.split(in: space.id)?.leftTabID, window.split(in: space.id)?.rightTabID].compactMap { $0 })
             }

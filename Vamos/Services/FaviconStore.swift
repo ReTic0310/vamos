@@ -11,7 +11,7 @@ final class FaviconStore {
     private static let pixelSize = 64
 
     private let directory: URL
-    /// ディスクに書くか。プライベートウィンドウ（9.16）ではメモリにだけ置く（ふだんのアイコンは読むだけ）
+    /// ディスクに書くか。プライベートウィンドウ（9.17）ではメモリにだけ置く（ふだんのアイコンは読むだけ）
     let persistent: Bool
     /// 読んだアイコン（1 つ 16KB ほど）。履歴の一覧などで多くのサイトを出しても、増え続けないよう上限を置く
     private let cache: NSCache<NSString, NSImage> = {

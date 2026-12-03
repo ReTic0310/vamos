@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// ウィンドウ 1 枚（10.1、9.15）。サイドバーの中身はすべてのウィンドウで共通で、表示する Space・選んでいるタブ・分割・
+/// ウィンドウ 1 枚（10.1、9.16）。サイドバーの中身はすべてのウィンドウで共通で、表示する Space・選んでいるタブ・分割・
 /// サイドバーの幅と出し方はウィンドウごと（`WindowBrowser` が、このウィンドウから見た状態を返す）。Arc と同じ作り：Space の色の地の上に、左のサイドバーと、角を丸めた Web 表示の板を載せる。
 /// タイトルバーは隠し、信号機のボタンはサイドバーの最上段に来る（サイドバーと一緒に出入りする）。
 /// メニューの動作（8.2）の多くはここで受けて、Browser か表示中の WebView へ渡す。
@@ -56,7 +56,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 今の配置（変わったときだけ並べ直す）
     private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool, library: Bool)?
 
-    /// プライベートウィンドウ（9.16）
+    /// プライベートウィンドウ（9.17）
     let isPrivate: Bool
     /// 閉じた（AppDelegate が一覧から外す）
     var onClose: ((MainWindowController) -> Void)?
@@ -91,7 +91,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         if isPrivate { window.title = "プライベート" }
-        // 位置と大きさはウィンドウごとに保存する（9.15）。前の版の 1 枚だけのウィンドウは、macOS が覚えていた位置を使う
+        // 位置と大きさはウィンドウごとに保存する（9.16）。前の版の 1 枚だけのウィンドウは、macOS が覚えていた位置を使う
         if let text = browser.model.window(browser.windowID)?.frame, case let frame = NSRectFromString(text), frame.width >= 200, frame.height >= 200 {
             window.setFrame(frame, display: false)
         } else if !isPrivate, !window.setFrameUsingName("MainWindow") {
@@ -286,7 +286,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         lastSelectedTabID = selected
         // 選んでいるタブがなければ何も載せず、Space の色の面だけを出す（9.0）。分割の片方なら 2 つを並べる（9.13）。
-        // 同じタブを選んでいるウィンドウがほかにもあるとき、本物の Web 表示を載せるかは TabDisplay が決め、載せない側は写しを出す（9.15）
+        // 同じタブを選んでいるウィンドウがほかにもあるとき、本物の Web 表示を載せるかは TabDisplay が決め、載せない側は写しを出す（9.16）
         let wanted = browser.displayedSplit.map { [$0.leftTabID, $0.rightTabID] } ?? selected.map { [$0] } ?? []
         var contents: [UUID: NSView] = [:]
         for id in wanted {
@@ -350,7 +350,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         alignToast()
     }
 
-    // MARK: - ほかのウィンドウが本物を持つタブの写し（9.15）
+    // MARK: - ほかのウィンドウが本物を持つタブの写し（9.16）
 
     /// タブ → 写し。本物がこのウィンドウへ戻ったら捨てる
     private var snapshots: [UUID: TabSnapshotView] = [:]
@@ -979,7 +979,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - NSWindowDelegate
 
-    /// 閉じてもアプリは終了しない（10.1）。タブはすべてのウィンドウで共通なので、閉じない（9.15）
+    /// 閉じてもアプリは終了しない（10.1）。タブはすべてのウィンドウで共通なので、閉じない（9.16）
     func windowWillClose(_ notification: Notification) {
         recordFrame()
         commandBar?.close()
@@ -1010,7 +1010,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 /// メインのウィンドウ。メニューで受けられないショートカット（JIS 配列の ⌃⇧= など）を先に見る
 @MainActor
 final class VamosWindow: NSWindow {
-    /// このウィンドウの Space の配色。描く前と、イベントを渡す前に Theme へ入れる（ウィンドウごとに Space が違う。9.15）
+    /// このウィンドウの Space の配色。描く前と、イベントを渡す前に Theme へ入れる（ウィンドウごとに Space が違う。9.16）
     var palette: SpacePalette? {
         didSet {
             guard let palette, palette != oldValue else { return }

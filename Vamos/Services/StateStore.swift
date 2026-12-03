@@ -262,7 +262,7 @@ enum StateMigration {
     typealias Step = @Sendable ([String: Any]) -> [String: Any]
     static let steps: [Int: Step] = [1: addWindows]
 
-    /// 1 → 2：ウィンドウごとの見え方（9.15）。それまでの 1 枚のウィンドウを、今の値（表示中の Space、Space ごとの選択と分割、
+    /// 1 → 2：ウィンドウごとの見え方（9.16）。それまでの 1 枚のウィンドウを、今の値（表示中の Space、Space ごとの選択と分割、
     /// サイドバーと URL バー）から作る。形の崩れた値は飛ばす（読んだあと repaired() で直す）
     static let addWindows: Step = { json in
         var json = json

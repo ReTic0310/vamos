@@ -303,7 +303,7 @@ final class PasswordServiceTests {
         #expect(await wait { decisions.count == 3 })
         #expect(decisions.last == PasswordSaveDecision.none)
     }
-    /// プライベートウィンドウ（9.16）：送信しても保存を尋ねない。同じ受け口をふだんに戻すと尋ねる（知らせ自体は届いている）
+    /// プライベートウィンドウ（9.17）：送信しても保存を尋ねない。同じ受け口をふだんに戻すと尋ねる（知らせ自体は届いている）
     @Test func プライベートでは保存を尋ねない() async throws {
         let profile = UUID()
         let store = PasswordStore(file: nil, service: service)

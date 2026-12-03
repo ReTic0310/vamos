@@ -1,6 +1,6 @@
 import AppKit
 
-/// 開いているウィンドウの一覧（9.15、9.16）。ふだんのウィンドウは Browser の `windows` と 1 対 1 で、
+/// 開いているウィンドウの一覧（9.16、9.17）。ふだんのウィンドウは Browser の `windows` と 1 対 1 で、
 /// プライベートウィンドウはそれぞれ自分の PrivateSession を持つ。
 /// タブの実行環境（TabRuntime）やダウンロードからの知らせは 1 か所で受けて、関わるウィンドウへ配る
 @MainActor
@@ -42,7 +42,7 @@ final class WindowManager {
             guard let view = runtime?.view(for: tabID) else { return }
             view.showRouteNotice(RouteNoticeView(message: "「\(name)」で開きました", actionTitle: "今のSpaceで開き直す", action: undo))
         }
-        // プライベートのタブは使い方として覚えない（9.16）。プライベートのタブはふだんの Browser に入らないが、念のため見る
+        // プライベートのタブは使い方として覚えない（9.17）。プライベートのタブはふだんの Browser に入らないが、念のため見る
         session.routing.isPrivateTab = { [weak self] id in
             self?.privateSessions.values.contains { $0.browser.state.tab(id) != nil } ?? false
         }
@@ -106,7 +106,7 @@ final class WindowManager {
         if let focused { browser.focusWindow(focused) }
     }
 
-    /// ⌘N：新しいウィンドウ。最後に使った Space を表示し、ほかのウィンドウのタブは選ばない（9.15）
+    /// ⌘N：新しいウィンドウ。最後に使った Space を表示し、ほかのウィンドウのタブは選ばない（9.16）
     @discardableResult
     func newWindow() -> MainWindowController {
         let previous = frontNormalController?.window
@@ -117,7 +117,7 @@ final class WindowManager {
         return controller
     }
 
-    /// ⌘⇧N：プライベートウィンドウ（9.16）
+    /// ⌘⇧N：プライベートウィンドウ（9.17）
     @discardableResult
     func newPrivateWindow() -> MainWindowController {
         let previous = frontController?.window
@@ -180,7 +180,7 @@ final class WindowManager {
 
     // MARK: - 外から開くもの
 
-    /// ほかのアプリが開いたリンクを開くウィンドウ。前のふだんのウィンドウで、なければ新しく開く。プライベートには開かない（9.16）。
+    /// ほかのアプリが開いたリンクを開くウィンドウ。前のふだんのウィンドウで、なければ新しく開く。プライベートには開かない（9.17）。
     /// 振り分けの決まりを足すときは、ここだけを変える
     func windowForExternalLinks() -> MainWindowController {
         frontNormalController ?? newWindow()

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Vamos
 
-/// 複数のウィンドウ（9.15）。サイドバーの中身は共通、選択・表示中の Space・分割・サイドバーはウィンドウごと。
+/// 複数のウィンドウ（9.16）。サイドバーの中身は共通、選択・表示中の Space・分割・サイドバーはウィンドウごと。
 /// 同じタブを 2 つのウィンドウで選んだときのふるまいは、Arc で確かめたもの【実測 2026-12-03】
 @MainActor
 struct MultiWindowTests {

@@ -73,7 +73,7 @@ enum FuzzOp: CustomStringConvertible {
     case deepFolders(Int)
     /// 数でない値（NaN・無限大）の配色と分割
     case oddNumbers(Double)
-    /// ウィンドウ（9.15）：開く、閉じる（最後の 1 つも）、前に出す、写しを押して本物を移す
+    /// ウィンドウ（9.16）：開く、閉じる（最後の 1 つも）、前に出す、写しを押して本物を移す
     case openWindow
     case closeWindow(Int)
     case focusWindow(Int)
@@ -369,7 +369,7 @@ final class FuzzRunner {
         var problems: [String] = []
         let after = state
         if after != after.repaired() { problems.append("修復で変わる（行き先のない参照、深すぎるフォルダ、数でない値）") }
-        // ウィンドウ（9.15）
+        // ウィンドウ（9.16）
         if let focused = after.focusedWindowID, !after.windows.contains(where: { $0.id == focused }) { problems.append("今のウィンドウが一覧にない") }
         if Set(after.windows.map(\.id)).count != after.windows.count { problems.append("同じウィンドウが 2 つある") }
         for window in after.syncedWindows where window != window.normalized(in: after) { problems.append("ウィンドウの見え方が共通の状態と合わない") }

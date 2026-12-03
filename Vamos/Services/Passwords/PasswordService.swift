@@ -64,7 +64,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     /// 保存を尋ねるかの判定（テスト用）
     var onDecision: ((PasswordSaveDecision) -> Void)?
     var now: () -> Date = Date.init
-    /// プライベートウィンドウ（9.16）：保存を尋ねず、入力しても「最後に使った日時」を書かない（何もディスクに残さない）
+    /// プライベートウィンドウ（9.17）：保存を尋ねず、入力しても「最後に使った日時」を書かない（何もディスクに残さない）
     var isPrivate = false
 
     struct PageContext {

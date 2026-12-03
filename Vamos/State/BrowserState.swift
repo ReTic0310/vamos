@@ -5,14 +5,14 @@ import Foundation
 // WKWebView などの実行時のオブジェクトはここに入れない（TabRuntime がタブ ID をキーに持つ）。
 
 struct BrowserState: Codable, Equatable, Sendable {
-    /// 2：ウィンドウごとの見え方（`windows`）を足した（9.15）
+    /// 2：ウィンドウごとの見え方（`windows`）を足した（9.16）
     static let currentFormatVersion = 2
 
     var formatVersion: Int
     var profiles: [Profile]
     var spaces: [Space]
     /// 今のウィンドウ（`focusedWindowID`）で表示している Space。
-    /// `Space.selectedTabID`・`Space.split`・`Settings` のサイドバーと URL バーの値も、今のウィンドウのもの（9.15）
+    /// `Space.selectedTabID`・`Space.split`・`Settings` のサイドバーと URL バーの値も、今のウィンドウのもの（9.16）
     var activeSpaceID: UUID
     var archive: [ArchivedTab]
     var permissions: [SitePermission]
@@ -21,14 +21,14 @@ struct BrowserState: Codable, Equatable, Sendable {
     /// 削除待ちのデータストア（9.2）
     var pendingStoreRemovals: [UUID]
     var settings: Settings
-    /// 開いているウィンドウ（9.15）。サイドバーの中身はすべてのウィンドウで共通で、ここには見え方だけを持つ
+    /// 開いているウィンドウ（9.16）。サイドバーの中身はすべてのウィンドウで共通で、ここには見え方だけを持つ
     var windows: [WindowState]
     /// 最後に使ったウィンドウ。そのウィンドウの見え方は、上の `activeSpaceID` などと同じ値を持つ。
     /// ウィンドウを閉じて 1 つもないときは nil（上の値は閉じたウィンドウのもので、次に開くウィンドウに使う）
     var focusedWindowID: UUID?
 }
 
-/// ウィンドウ 1 枚ぶんの見え方（9.15）。Arc の StorableWindows.json と同じく、表示する Space、
+/// ウィンドウ 1 枚ぶんの見え方（9.16）。Arc の StorableWindows.json と同じく、表示する Space、
 /// Space ごとの選んでいるタブと分割、サイドバーの幅と出し方をウィンドウごとに持つ
 struct WindowState: Codable, Equatable, Identifiable, Sendable {
     struct SpaceView: Codable, Equatable, Sendable {
@@ -396,7 +396,7 @@ extension BrowserState {
         return state
     }
 
-    // MARK: ウィンドウ（9.15）
+    // MARK: ウィンドウ（9.16）
 
     /// 今のウィンドウの値（`activeSpaceID`・Space の選択と分割・サイドバーと URL バー）を写した、そのウィンドウの見え方
     func snapshot(of window: WindowState) -> WindowState {
@@ -558,7 +558,7 @@ extension BrowserState {
 }
 
 extension BrowserState {
-    /// プライベートウィンドウの状態（9.16）。メモリの上だけに置き、保存しない。プロファイルと Space を 1 つずつ持ち、
+    /// プライベートウィンドウの状態（9.17）。メモリの上だけに置き、保存しない。プロファイルと Space を 1 つずつ持ち、
     /// ふだんと見分けられるよう暗い色にする
     static func privateSession() -> BrowserState {
         let profile = Profile(id: UUID(), name: "プライベート", dataStoreID: UUID(), favorites: [])
