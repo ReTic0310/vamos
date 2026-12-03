@@ -42,7 +42,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var isURLBarShown = false
     private var hideTask: Task<Void, Never>?
     private var urlBarHideTask: Task<Void, Never>?
-    private var lastDomain: String?
     /// 知らせの横の位置。分割のときは操作の対象の側の板の真ん中に寄せる
     private lazy var toastCenter = toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor)
     /// 今の配置（変わったときだけ並べ直す）
@@ -215,7 +214,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if !findBar.isHidden, findTabID != browser.selectedTabID { closeFindBar(focusPage: false) }
         updateNavigation()
         alignToast()
-        announceDomainIfHidden()
     }
 
     /// 戻る・進む・再読み込みのボタンを、表示中のタブに合わせる
@@ -454,20 +452,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     @objc func toggleURLBarMode(_ sender: Any?) {
         browser.setURLBarMode(browser.state.settings.urlBar == .toolbar ? .hover : .toolbar)
-    }
-
-    // MARK: - ドメインの通知（10.2）
-
-    /// URL が画面に出ていないとき（hover の URL バーを閉じているとき）は、
-    /// 登録可能なドメインが変わるたびに、Web 表示の上端へ 2.5 秒だけ出す（N-04）
-    private func announceDomainIfHidden() {
-        let url = browser.selectedTab?.url
-        let host = url?.host(percentEncoded: true)
-        let domain = host.map { PublicSuffixList.shared.registrableDomain(of: $0) ?? $0 }
-        defer { lastDomain = domain }
-        let hidden = browser.state.settings.urlBar == .hover && !isURLBarShown
-        guard hidden, domain != nil, domain != lastDomain, lastDomain != nil || browser.selectedTabID != nil else { return }
-        toast.show(URLText.domain(url, size: 12.5), for: 2.5)
     }
 
     /// ページが全画面に入ったときは「（ドメイン）が全画面で表示中。Esc で解除」を 3 秒だけ出す
