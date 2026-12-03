@@ -52,7 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 同じ保存場所を使う Vamos がほかに動いていたら（開発版と配布版など）、書き合って変更を失わないよう、こちらは開かない
         let directory = StateStore.defaultDirectory()
-        guard let lock = InstanceLock(directory: directory) else {
+        // Web エンジンの更新で自分が起動し直したとき（`-VamosRelaunch`）は、前の Vamos が書き切って終わるのを少し待つ
+        let relaunched = ProcessInfo.processInfo.arguments.contains(Self.relaunchArgument)
+        guard let lock = InstanceLock.acquire(directory: directory, waiting: relaunched ? .seconds(5) : .zero) else {
             let alert = NSAlert()
             alert.messageText = String(localized: "Vamos はすでに起動しています")
             alert.informativeText = String(localized: "同じデータを 2 つの Vamos で同時に開くと、片方の変更が失われます。先に起動した Vamos を使ってください。")
@@ -61,6 +63,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         instanceLock = lock
+
+        // 新しい版の Vamos が書いた状態：読まず、何も書かずに知らせて終わる（13 章）。空の状態で始めると、
+        // タブの記録やパスキーの持ち主を書き換えてしまう
+        if StateStore.newerVersion(in: directory) != nil {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "新しい版の Vamos のデータです")
+            alert.informativeText = StateStore.newerNotice
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
 
         let session = AppSession(directory: directory)
         // passwords.json を失っても、キーチェーンの項目から記録を戻す（13 章）。UI テストでは利用者の項目を読まない
@@ -150,11 +163,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 書き切ってから新しく起動し直す
+    /// 起動し直した新しい Vamos に渡す印（保存場所の鍵が外れるのを待たせる）
+    static let relaunchArgument = "-VamosRelaunch"
+
+    /// 書き切ってから新しく起動し直す。新しい方は、こちらが終わって鍵が外れるまで（5 秒まで）待つ
     private func relaunch() {
         session?.saveEverything()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
+        configuration.arguments = [Self.relaunchArgument]
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             Task { @MainActor in
                 // 新しい方が立ち上がれなかったら、今のまま使い続ける

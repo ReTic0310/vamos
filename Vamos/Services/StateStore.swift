@@ -15,6 +15,11 @@ final class StateStore {
         var state: BrowserState
         /// 画面に出す知らせ（控えから読んだ、壊れていたなど）
         var notice: String?
+        /// state.json（か同じ中身の写し）をそのまま読めず、控え・拾い読み・空の状態から始めた。
+        /// プロファイルやタブが欠けているかもしれないので、それに合わせてほかの記録を書き換えたり消したりしない（13 章）
+        var recovered = false
+        /// 新しい版の Vamos が書いた状態（読まない・何も書かない。アプリは知らせて終わる）
+        var newerVersion: Int?
     }
 
     nonisolated static let debounce: Duration = .milliseconds(500)
@@ -28,6 +33,8 @@ final class StateStore {
     private let logger = Logger(subsystem: "Vamos", category: "StateStore")
     private let calendar: Calendar
     private let now: () -> Date
+    /// 書かない（新しい版の Vamos が書いた状態を開いた）
+    private(set) var isReadOnly = false
 
     init(directory: URL, calendar: Calendar = .current, now: @escaping () -> Date = Date.init) {
         self.directory = directory
@@ -38,7 +45,15 @@ final class StateStore {
     /// UI テストとして起動した（`-VamosUITest`）。状態は一時フォルダ、サイトのデータはディスクに残さない
     static let isUITest = ProcessInfo.processInfo.arguments.contains("-VamosUITest")
 
-    /// `~/Library/Application Support/Vamos/`（サンドボックス下ではコンテナの中）
+    /// 保存場所のフォルダ名。開発版（Debug）は配布版と同じバンドル ID（同じコンテナ）なので、別のフォルダにする。
+    /// 開発中の版が、ふだん使っている配布版の状態・パスワードの記録・パスキーを書き換えないように（13 章）
+    #if DEBUG
+    nonisolated static let folderName = "Vamos Debug"
+    #else
+    nonisolated static let folderName = "Vamos"
+    #endif
+
+    /// `~/Library/Application Support/Vamos/`（サンドボックス下ではコンテナの中。開発版は `Vamos Debug/`）
     static func defaultDirectory() -> URL {
         // UI テストでは、利用者の状態に触れないよう、起動のたびに空の一時フォルダを使う
         if isUITest {
@@ -46,7 +61,7 @@ final class StateStore {
             try? FileManager.default.removeItem(at: directory)
             return directory
         }
-        return URL.applicationSupportDirectory.appending(path: "Vamos", directoryHint: .isDirectory)
+        return URL.applicationSupportDirectory.appending(path: folderName, directoryHint: .isDirectory)
     }
 
     var stateURL: URL { directory.appending(path: "state.json") }
@@ -59,6 +74,12 @@ final class StateStore {
     // MARK: - 読み込み
 
     func load() -> LoadResult {
+        // 新しい版が書いたもの：控えへ落ちず、改名も上書きもしない（その版で開き直せば、そのまま使える）
+        if let version = Self.newerVersion(in: directory) {
+            isReadOnly = true
+            logger.error("新しい版（\(version)）の状態ファイル。読まず、書かない")
+            return LoadResult(state: .initial(), notice: Self.newerNotice, recovered: true, newerVersion: version)
+        }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let backups = backupsNewestFirst()
         if !DurableFile.exists(stateURL), !DurableFile.exists(mirrorURL), !backups.contains(where: DurableFile.exists) {
@@ -80,10 +101,11 @@ final class StateStore {
 
         // 一部だけ読めない：落としたものが少なければ、控え（古い）よりこちらを使う。元のファイルは残す
         let salvaged = DurableFile.exists(stateURL) ? salvage(stateURL) : nil
-        if let salvaged, salvaged.dropped <= Self.salvageLimit {
+        // ただし、必須の配列をまるごと落としたもの（Space・プロファイルがすべてない、など）は、読める控えより優先しない
+        if let salvaged, salvaged.dropped <= Self.salvageLimit, !salvaged.lostWholeArray {
             logger.error("state.json の一部を読めず、\(salvaged.dropped) 件を落として読んだ")
             DurableFile.moveAside(stateURL, now: now())
-            return LoadResult(state: salvaged.state, notice: Self.partialNotice)
+            return LoadResult(state: salvaged.state, notice: Self.partialNotice, recovered: true)
         }
 
         for backup in backups {
@@ -92,7 +114,7 @@ final class StateStore {
                 // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが控えへ写して、
                 // 読める控えを壊れたもので上書きしてしまう（N-14）
                 DurableFile.moveAside(stateURL, now: now())
-                return LoadResult(state: state.repaired(), notice: String(localized: "前回の状態を読めなかったため、控えから復元しました。元のファイルは保存場所に残してあります。"))
+                return LoadResult(state: state.repaired(), notice: String(localized: "前回の状態を読めなかったため、控えから復元しました。元のファイルは保存場所に残してあります。"), recovered: true)
             }
         }
 
@@ -100,13 +122,25 @@ final class StateStore {
         let stamp = now()
         if let salvaged = salvaged ?? backups.lazy.compactMap({ self.salvage($0) }).first {
             DurableFile.moveAside(stateURL, now: stamp)
-            return LoadResult(state: salvaged.state, notice: Self.partialNotice)
+            return LoadResult(state: salvaged.state, notice: Self.partialNotice, recovered: true)
         }
 
         // どれも読めない：読めなかったファイルを改名して残し、空の状態で始める
         for url in [stateURL, prevURL, dailyURL] { DurableFile.moveAside(url, now: stamp) }
         logger.error("状態ファイルをどれも読めなかった")
-        return LoadResult(state: .initial(), notice: String(localized: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。"))
+        return LoadResult(state: .initial(), notice: String(localized: "前回の状態を読めなかったため、空の状態で起動しました。元のファイルは保存場所に残してあります。"), recovered: true)
+    }
+
+    nonisolated static let newerNotice = String(localized: "この保存場所のデータは、新しい版の Vamos で保存されています。この版では開けないため、データには手を付けずに終了します。新しい版の Vamos を使ってください。")
+
+    /// state.json か写しが、今の版より新しい版で書かれていればその版（版だけを読む）
+    nonisolated static func newerVersion(in directory: URL, current: Int = BrowserState.currentFormatVersion) -> Int? {
+        struct Peek: Decodable { var formatVersion: Int }
+        let versions = ["state.json", "state.mirror.json"].compactMap { name -> Int? in
+            guard let data = try? Data(contentsOf: directory.appending(path: name)) else { return nil }
+            return (try? JSONDecoder().decode(Peek.self, from: data))?.formatVersion
+        }
+        return versions.filter { $0 > current }.max()
     }
 
     nonisolated static let partialNotice = String(localized: "前回の状態の一部を読めなかったため、読めたところから復元しました。元のファイルは保存場所に残してあります。")
@@ -184,7 +218,7 @@ final class StateStore {
 
     /// エンコードも書き込みのキューで行う（タブが多いと数十 ms かかるので、メインを止めない）
     func flush(sync: Bool) {
-        guard let state = latest else { return }
+        guard !isReadOnly, let state = latest else { return }
         latest = nil
         let job = writeJob(state)
         if sync { queue.sync(execute: job) } else { queue.async(execute: job) }

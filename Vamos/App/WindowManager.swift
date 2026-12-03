@@ -183,12 +183,18 @@ final class WindowManager {
     /// ほかのアプリが開いた `http`・`https` の URL（F-19）。前のふだんのウィンドウで、外部リンクの振り分け（9.15）が決めた Space の
     /// 新しいタブで開く。振り分けないときは、そのウィンドウの今の Space
     func openExternal(_ urls: [URL], source: String? = nil) async {
-        let controller = windowForExternalLinks()
-        let routing = session.routing
-        // Cookie を待つ間にほかのウィンドウが前に来ても、開くのはこのウィンドウ
-        routing.beforeOpen = { [weak controller] in controller?.model.focus() }
-        defer { routing.beforeOpen = {} }
-        await routing.open(urls, source: source, current: controller.model.activeSpace.id)
+        let first = windowForExternalLinks()
+        let windowID = first.windowID
+        // 判定（最大 1.5 秒）の間にほかのウィンドウが前に来ても、開くのは最初に決めたウィンドウ。
+        // ただしその間に閉じられていたら、開く直前に決め直す（閉じたウィンドウに開かない）
+        var target: MainWindowController?
+        await session.routing.open(urls, source: source, current: first.model.activeSpace.id) { [weak self] in
+            guard let self else { return }
+            let controller = self.normalControllers.first { $0.windowID == windowID } ?? self.windowForExternalLinks()
+            controller.model.focus()
+            target = controller
+        }
+        guard let controller = target ?? normalControllers.first(where: { $0.windowID == windowID }) else { return }
         show(controller)
     }
 

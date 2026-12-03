@@ -8,6 +8,8 @@ enum StateSalvage {
         var state: BrowserState
         /// 落とした項目と、形の傷の数
         var dropped: Int
+        /// 必須の配列（Space・プロファイル・タブの一覧など）をまるごと落とした。数は 1 でも失うものが大きいので、読める控えを優先する
+        var lostWholeArray = false
     }
 
     static func salvage(_ data: Data) -> Result? {
@@ -23,7 +25,7 @@ enum StateSalvage {
         guard let fixed = salvager.state(json),
               let encoded = try? JSONSerialization.data(withJSONObject: fixed),
               let state = try? StateCoding.decoder().decode(BrowserState.self, from: encoded) else { return nil }
-        return Result(state: state.repaired(), dropped: salvager.dropped)
+        return Result(state: state.repaired(), dropped: salvager.dropped, lostWholeArray: salvager.lostArrays > 0)
     }
 
     /// ビットの反転でよく起きる傷を繕う：UTF-8 として正しくない並びは U+FFFD に、制御文字は空白にする
@@ -36,6 +38,8 @@ enum StateSalvage {
 
     private struct Salvager {
         var dropped = 0
+        /// まるごと読めなかった必須の配列の数
+        var lostArrays = 0
         let decoder = StateCoding.decoder()
         let fallbackDate = "2001-01-01T00:00:00Z"
 
@@ -55,6 +59,7 @@ enum StateSalvage {
         mutating func array(_ dict: [String: Any], _ key: String) -> [Any] {
             guard let value = dict[key] as? [Any] else {
                 dropped += 1
+                lostArrays += 1
                 return []
             }
             return value

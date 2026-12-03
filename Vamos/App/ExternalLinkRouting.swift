@@ -12,8 +12,6 @@ final class ExternalLinkRouting {
     var now: () -> Date = Date.init
     /// プライベートのタブ（学ばない・中身を取りに行かない）
     var isPrivateTab: (UUID) -> Bool = { _ in false }
-    /// 開く直前（Cookie を待ったあと）。開く先のウィンドウを今のウィンドウにする（9.16 複数ウィンドウ）
-    var beforeOpen: () -> Void = {}
     /// Cookie を待つ上限（リンクを開くのを遅らせない）
     var cookieTimeout: Duration = .milliseconds(600)
     /// 判定全体の上限。過ぎたら、そこまでの材料で決める（決めかねていれば今の Space）
@@ -245,9 +243,12 @@ final class ExternalLinkRouting {
     /// - Parameters:
     ///   - current: 振り分けないときに開く Space（前面のウィンドウの Space）。nil なら今の Space
     ///   - source: 送り元のアプリのバンドル ID
+    ///   - beforeOpen: 開く直前（判定と Cookie を待ったあと）。開く先のウィンドウを決め直して今のウィンドウにする（9.16 複数ウィンドウ）。
+    ///     呼び出しごとに渡す（同時に来たリンクどうしで、ほかの呼び出しの開く先を使わない）
     /// - Returns: 開いたタブと、その判定
     @discardableResult
-    func open(_ urls: [URL], source: String?, current: UUID? = nil) async -> [(tabID: UUID, decision: SpaceRouter.Decision)] {
+    func open(_ urls: [URL], source: String?, current: UUID? = nil,
+              beforeOpen: () -> Void = {}) async -> [(tabID: UUID, decision: SpaceRouter.Decision)] {
         let urls = Array(urls.prefix(20))
         guard let start = browser else { return [] }
         // 振り分けなければ開く Space。開く途中で今の Space が替わるので、先に決めておく

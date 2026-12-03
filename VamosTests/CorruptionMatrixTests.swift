@@ -190,6 +190,8 @@ extension HeavyDataTests {
             case lost = "すべて失った"
             /// ビットの反転が ID などを別の正しい値に変え、そのまま読めた（中身は残っている）
             case readAsAltered = "変わったまま読めた"
+            /// 新しい版のアプリが書いた：読まず、何も書かない（アプリは知らせて終わる。新しい版で開けば元のまま）
+            case refused = "新しい版なので触れない"
         }
 
         static func decodes(_ data: Data?) -> Bool {
@@ -214,6 +216,16 @@ extension HeavyDataTests {
             var lostTabs: Int
             var originalKept: Bool
             var savesWork: Bool
+        }
+
+        /// 保存場所のファイルの名前と中身（フォルダの中も）
+        static func files(in directory: URL) throws -> [String: Data] {
+            var out: [String: Data] = [:]
+            guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) else { return out }
+            for case let url as URL in enumerator where (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                out[url.path] = try Data(contentsOf: url)
+            }
+            return out
         }
 
         /// state.json とその控えを壊して起動する
@@ -243,7 +255,17 @@ extension HeavyDataTests {
             // 起動して、使い続ける（日をまたぐ）
             clock.now.addTimeInterval(3600)
             let store = utcStore(dir, clock)
+            let before = try Self.files(in: dir)
             let result = store.load()
+            if result.newerVersion != nil {
+                // 読まず・書かない：保存しようとしても、保存場所のファイルは 1 バイトも変わらない
+                var next = result.state
+                next.spaces[0].name = "起動後に変えた"
+                store.saveNow(next)
+                let untouched = try Self.files(in: dir) == before
+                return Row(file: file, corruption: corruption.description, outcome: .refused, lostTabs: 0, originalKept: untouched,
+                           savesWork: untouched && store.isReadOnly)
+            }
             var (outcome, lost) = Self.classify(result.state, latest: b, backup: a)
             if outcome != .preserved, file == "state.json", corruption.isBitFlip, Self.decodes(corrupted) { outcome = .readAsAltered }
             var next = result.state

@@ -188,6 +188,17 @@ final class InstanceLock: @unchecked Sendable {
         self.fd = fd
     }
 
+    /// 鍵を取る。ほかの Vamos が持っていれば `waiting` のあいだ取り直す（起動し直したとき、前の Vamos が終わるのを待つ）
+    static func acquire(directory: URL, waiting: Duration, interval: Duration = .milliseconds(100)) -> InstanceLock? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: waiting)
+        while true {
+            if let lock = InstanceLock(directory: directory) { return lock }
+            guard clock.now < deadline else { return nil }
+            Thread.sleep(forTimeInterval: Double(interval.components.seconds) + Double(interval.components.attoseconds) / 1e18)
+        }
+    }
+
     deinit {
         guard fd >= 0 else { return }
         flock(fd, LOCK_UN)

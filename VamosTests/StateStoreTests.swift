@@ -157,16 +157,20 @@ final class StateStoreTests {
         let newer = try JSONSerialization.data(withJSONObject: json)
         try newer.write(to: store.stateURL)
 
+        let before = try contents()
         let reopened = StateStore(directory: directory)
         let result = reopened.load()
         #expect(result.notice != nil)
+        // 控えへ落ちない・改名しない・書かない（アプリは知らせて終わる。13 章）
+        #expect(result.newerVersion == BrowserState.currentFormatVersion + 1 && result.recovered && reopened.isReadOnly)
         var state = result.state
         state.spaces[0].name = "古いアプリで変えた"
-        reopened.saveNow(state)
+        reopened.scheduleSave(state)
         reopened.saveNow(state)
 
-        #expect(try contents().contains(newer))
-        #expect(StateStore(directory: directory).load().state.spaces[0].name == "古いアプリで変えた")
+        #expect(try Data(contentsOf: reopened.stateURL) == newer)
+        #expect(Set(try contents()) == Set(before))
+        #expect(StateStore.newerVersion(in: directory) == BrowserState.currentFormatVersion + 1)
     }
 
     /// 同じ秒のうちに 2 回読めなかったときも、先に残したファイルを上書きしない（N-14）

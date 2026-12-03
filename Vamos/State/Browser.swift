@@ -261,7 +261,17 @@ final class Browser {
 
     /// ページが `window.close()` した。開いた元のタブがあればそこへ戻る
     func pageRequestedClose(_ id: UUID) {
-        closeTab(id, returnTo: openers[id])
+        closeTabWhereShown(id, returnTo: openers[id])
+    }
+
+    /// ページや WebKit が閉じるタブ：そのタブを表示しているウィンドウで閉じる（9.16）。今触っているウィンドウの選択で
+    /// 次のタブを決めると、表示していたウィンドウが開いた元へ戻らず、何も選ばない表示になる
+    func closeTabWhereShown(_ id: UUID, returnTo: UUID? = nil, remember: Bool = true) {
+        guard let window = window(showing: id) ?? state.focusedWindowID else {
+            closeTab(id, returnTo: returnTo, remember: remember)
+            return
+        }
+        perform(in: window) { closeTab(id, returnTo: returnTo, remember: remember) }
     }
 
     /// 直前に見ていたタブ。なければ隣のタブ。それもなければなし（9.1）
