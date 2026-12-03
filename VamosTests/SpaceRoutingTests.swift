@@ -336,7 +336,7 @@ struct SpaceRouterTests {
         use(router, "https://github.com/secret-org/private-repo", in: f.tech, state: f.state, times: 3, title: "社外秘の計画")
         router.isEnabled = false
         router.calendarEnabled = true
-        router.saveNow()
+        router.flush()
         let json = try String(contentsOf: file, encoding: .utf8)
         // 覚えるのはハッシュと数だけ：URL・ドメイン・題名は残さない
         #expect(!json.contains("github") && !json.contains("secret") && !json.contains("社外秘") && !json.contains("https"))
@@ -367,7 +367,7 @@ struct SpaceRouterTests {
         try future.write(to: file)
         let router = SpaceRouter(file: file)
         router.isEnabled = false
-        router.saveNow()
+        router.flush()
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         let broken = try #require(names.first { $0.hasPrefix("routing.broken-") })
         #expect(try Data(contentsOf: directory.appending(path: broken)) == future)

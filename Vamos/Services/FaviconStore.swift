@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import WebKit
 import os
 
@@ -8,7 +10,7 @@ import os
 final class FaviconStore {
     /// 取り直すまでの間隔
     private static let maxAge: TimeInterval = 7 * 24 * 3600
-    private static let pixelSize = 64
+    nonisolated static let pixelSize = 64
 
     private let directory: URL
     /// ディスクに書くか。プライベートウィンドウ（9.17）ではメモリにだけ置く（ふだんのアイコンは読むだけ）
@@ -68,8 +70,8 @@ final class FaviconStore {
             let candidates = await iconLinks(in: webView)
             let fallback = URL(string: "/favicon.ico", relativeTo: url)?.absoluteURL
             for candidate in candidates + [fallback].compactMap({ $0 }) where candidate.scheme == "https" || candidate.scheme == "http" {
-                if let image = await download(candidate) {
-                    save(image, host: host)
+                if let png = await download(candidate) {
+                    save(png, host: host)
                     return
                 }
             }
@@ -92,8 +94,8 @@ final class FaviconStore {
             inFlight.insert(host)
             Task {
                 defer { inFlight.remove(host) }
-                guard let image = await download(icon) else { return }
-                save(image, host: host)
+                guard let png = await download(icon) else { return }
+                save(png, host: host)
                 try? FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: fileURL(host).path)
             }
         }
@@ -113,24 +115,57 @@ final class FaviconStore {
         return result.filter { $0.count == 3 }.sorted { score($0) < score($1) }.compactMap { URL(string: $0[0]) }
     }
 
-    private func download(_ url: URL) async -> NSImage? {
+    /// 取って、表示の大きさの PNG にする。画像を開くのはメインの外（大きな画像でメインを止めない）
+    private func download(_ url: URL) async -> Data? {
         guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000,
-              let image = NSImage(data: data), image.isValid, image.size.width > 0 else { return nil }
-        return image
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
+        return await Task.detached(priority: .utility) { Self.render(data) }.value
     }
 
-    private func save(_ image: NSImage, host: String) {
-        let size = Self.pixelSize
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
-                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
-        NSGraphicsContext.restoreGraphicsState()
+    /// 開く前に縦横の画素数を確かめる上限（小さなファイルで巨大な画像を広げさせない）
+    nonisolated static let maxSourcePixels = 16_384
+    /// 開くときの大きさの上限（縮小しながら開く）
+    nonisolated static let maxDecodePixels = 512
+
+    /// 画像のデータを `pixelSize` 四方の PNG にする。縦横の画素数を先に見て、大きすぎるものは開かない。
+    /// ビットマップは縮小しながら開く（`maxDecodePixels` まで）。開けないものは SVG のときだけ描いてみる
+    nonisolated static func render(_ data: Data) -> Data? {
+        let size = pixelSize
+        let image: CGImage
+        if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+           CGImageSourceGetCount(source) > 0 {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= maxSourcePixels, height <= maxSourcePixels,
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceShouldCacheImmediately: true,
+                      kCGImageSourceThumbnailMaxPixelSize: maxDecodePixels,
+                  ] as CFDictionary) else { return nil }
+            image = thumbnail
+        } else {
+            // SVG のアイコン（形を描くだけなので、画素数で膨らまない）
+            guard data.prefix(4096).range(of: Data("<svg".utf8)) != nil, let svg = NSImage(data: data), svg.isValid,
+                  let drawn = svg.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            image = drawn
+        }
+        guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+        guard let scaled = context.makeImage() else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, scaled, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
+    private func save(_ png: Data, host: String) {
+        guard let rep = NSBitmapImageRep(data: png) else { return }
         if persistent {
-            guard let png = rep.representation(using: .png, properties: [:]) else { return }
             do {
                 try png.write(to: fileURL(host), options: .atomic)
             } catch {

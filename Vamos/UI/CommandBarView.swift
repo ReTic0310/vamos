@@ -534,9 +534,9 @@ private final class RowView: NSView {
     private static func title(_ row: Suggestion, highlight: String?) -> NSAttributedString {
         let size: CGFloat = 13.5
         let text = NSMutableAttributedString(string: row.title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: NSColor.labelColor])
-        if let highlight, let range = row.title.lowercased().range(of: highlight) {
-            let start = row.title.distance(from: row.title.startIndex, to: range.lowerBound)
-            text.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: NSRange(location: start, length: highlight.count))
+        // 元の題名の上で大文字小文字を無視して探す（小文字にすると長さが変わる文字（İ など）があり、位置がずれて落ちる）
+        if let highlight, !highlight.isEmpty, let range = row.title.range(of: highlight, options: [.caseInsensitive]) {
+            text.addAttribute(.font, value: NSFont.systemFont(ofSize: size, weight: .bold), range: NSRange(range, in: row.title))
         }
         if let detail = row.detail, !detail.isEmpty {
             let separator = row.isSearchLike ? "  " : "  —  "

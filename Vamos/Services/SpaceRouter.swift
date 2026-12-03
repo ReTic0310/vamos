@@ -31,7 +31,11 @@ final class SpaceRouter {
         var uncertain: Bool
     }
 
-    private(set) var model: RoutingModel
+    private(set) var model: RoutingModel {
+        didSet { generation &+= 1 }
+    }
+    /// `model` を変えるたびに増える（裏で縮めたものを、その間に変わっていなければ戻すため）
+    private var generation = 0
     var tuning = RoutingTuning.standard
     private let file: URL?
     private let snapshots: Snapshots?
@@ -251,27 +255,48 @@ final class SpaceRouter {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
-    /// 終了時とスリープ前：同期で書き切る
+    /// ふだんの保存：メインでは今の値を写すだけ。縮める・JSON にする・書く（F_FULLFSYNC）は裏で行う（13 章。メインを止めない）。
+    /// 縮めた結果は、その間に学んでいなければメインの値にも戻す
     func saveNow() {
         pendingSave?.cancel()
         pendingSave = nil
         guard let file else { return }
-        model = model.pruned(now: now(), tuning: tuning)
-        let encoded: Data
-        do {
-            encoded = try JSONEncoder.routing.encode(model)
-        } catch {
-            logger.error("routing.json をエンコードできない：\(String(describing: error), privacy: .public)")
-            return
-        }
-        let snapshots = snapshots, date = now(), logger = logger
-        queue.sync {
-            do {
-                try DurableFile.write(encoded, to: file)
-                if let snapshots, !snapshots.hasSnapshot(hourOf: date) { snapshots.take(encoded, at: date) }
-            } catch {
-                logger.error("routing.json を書けない：\(String(describing: error), privacy: .public)")
+        let snapshot = model, generation = generation, tuning = tuning, date = now()
+        let snapshots = snapshots, logger = logger
+        queue.async { [weak self] in
+            guard let pruned = Self.write(snapshot, to: file, snapshots: snapshots, date: date, tuning: tuning, logger: logger) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == generation else { return }
+                    self.model = pruned
+                }
             }
+        }
+    }
+
+    /// 終了時とスリープ前：同期で書き切る（先に頼んだ裏の保存も待つ）
+    func flush() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        guard let file else { return }
+        model = model.pruned(now: now(), tuning: tuning)
+        let snapshot = model, date = now(), tuning = tuning, snapshots = snapshots, logger = logger
+        queue.sync {
+            _ = Self.write(snapshot, to: file, snapshots: snapshots, date: date, tuning: tuning, logger: logger)
+        }
+    }
+
+    /// 縮めて書く。書けたら縮めたものを返す
+    private nonisolated static func write(_ model: RoutingModel, to file: URL, snapshots: Snapshots?, date: Date, tuning: RoutingTuning, logger: Logger) -> RoutingModel? {
+        let pruned = model.pruned(now: date, tuning: tuning)
+        do {
+            let encoded = try JSONEncoder.routing.encode(pruned)
+            try DurableFile.write(encoded, to: file)
+            if let snapshots, !snapshots.hasSnapshot(hourOf: date) { snapshots.take(encoded, at: date) }
+            return pruned
+        } catch {
+            logger.error("routing.json を書けない：\(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 }
