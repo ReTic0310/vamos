@@ -153,7 +153,8 @@ final class Browser {
         } else if case .tab(let spaceID) = place, let s = state.spaces.firstIndex(where: { $0.id == spaceID }) {
             state.spaces[s].tabs.removeAll { $0.id == id }
             if remember { archive(tab, spaceID: spaceID, closedByUser: true) }
-            if state.spaces[s].selectedTabID == id { state.spaces[s].selectedTabID = nil }
+            // 裏の Space で分割の片方を閉じたら、戻ったときに残った側を出す（今の Space は下で選び直す）
+            if state.spaces[s].selectedTabID == id { state.spaces[s].selectedTabID = state.spaces[s].split?.other(id) }
             if let split = state.spaces[s].split, split.leftTabID == id || split.rightTabID == id {
                 state.spaces[s].split = nil
             }
