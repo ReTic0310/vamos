@@ -81,8 +81,11 @@ final class TabRuntime: NSObject {
     static let maxHeldDownloads = 3
     /// ページの `window.print()` で印刷の画面を出した時刻（続けて出させない）
     private var lastPagePrint: [UUID: Date] = [:]
-    /// 本物の操作なしの window.print() を、そのページ（確定した文書）で 1 度使ったタブ。2 度目からはクリック・キーの直後に限る
+    /// 本物の操作なしの window.print() を 1 度使ったタブ。2 度目からはクリック・キーの直後に限る。
+    /// タブごと（閉じるまで）で、移動・確定では戻さない（ページが自分を読み込み直して、何度でも出せるようにしない）
     private var unpromptedPrintUsed: Set<UUID> = []
+    /// ページが開いた窓（`createWebViewWith` で作ったもの）で、今読み込み済みのもの。開いた元を自動アンロードから守る（9.4）
+    private var livePopups: Set<UUID> = []
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -199,6 +202,12 @@ final class TabRuntime: NSObject {
     }
 
     // MARK: - 取得と生成
+
+    /// タブのスクリプトの置き場（ふだんのタブと、ページが開いた窓で同じもの）
+    private func contentController() -> WKUserContentController {
+        WebViewSettings.userContentController(passkeys: isPrivate ? nil : passkeys, passwords: passwords,
+                                              notifications: isPrivate ? nil : notifications, linkHover: linkHover, translator: translator)
+    }
 
     /// 読み込み済みならその表示。なければ作って、保存した状態か URL から読み込む
     func view(for id: UUID) -> TabView? {
@@ -370,12 +379,13 @@ final class TabRuntime: NSObject {
         views.map { UnloadPolicy.Tab(id: $0.key, lastUsed: $0.value.lastUsed) }
     }
 
-    /// アンロードしないタブ（9.4）。critical のときは、表示中とカメラ・マイクの使用中だけ
+    /// アンロードしないタブ（9.4）。critical のときは、表示中・カメラ・マイクの使用中・送っていない入力・読み込み済みの窓の開いた元だけ
     func protectedTabs(critical: Bool) async -> Set<UUID> {
         var keep = Set<UUID>()
         var askPlayback: [UUID: WKWebView] = [:]
         let now = now()
         let downloading = Set(downloads.running.compactMap { $0.download.webView.map(ObjectIdentifier.init) })
+        let popupOpeners = livePopupOpeners
         for (id, view) in views {
             let webView = view.webView
             let signals = UnloadPolicy.Signals(
@@ -387,6 +397,7 @@ final class TabRuntime: NSObject {
                 downloading: downloading.contains(ObjectIdentifier(webView)),
                 notifies: notifies(id, url: webView.url),
                 unsavedInput: webView.hasUnsavedInput,
+                openerOfLivePopup: popupOpeners.contains(id),
                 idle: now.timeIntervalSince(view.lastUsed)
             )
             switch UnloadPolicy.protection(signals, critical: critical) {
@@ -396,6 +407,12 @@ final class TabRuntime: NSObject {
             }
         }
         return await keep.union(playingOrUnresponsive(askPlayback))
+    }
+
+    /// 読み込み済みのページが開いた窓の、開いた元のタブ（Browser が開いた元として覚えているもの）。
+    /// アンロードすると窓の `window.opener` が切れ、ログインの窓などが結果を返せなくなる（9.4）
+    var livePopupOpeners: Set<UUID> {
+        Set(livePopups.compactMap { views[$0] == nil ? nil : browser.opener(of: $0) })
     }
 
     /// 再生中かを尋ねる間の上限。ページのスクリプトが回り続けると答えが来ないので、ここで打ち切る（自動アーカイブとアンロードを止めない）
@@ -596,6 +613,8 @@ final class TabRuntime: NSObject {
             updateLimitCheck()
             observations[id] = nil
             uncommittedPopups.remove(id)
+            livePopups.remove(id)
+            pendingMainOrigin[id] = nil
             browserNavigation[id] = nil
             frameNavigationOrigins[id] = nil
             nextBrowserNavigation[id] = nil
@@ -798,6 +817,9 @@ final class TabRuntime: NSObject {
     /// 読み込み済みのタブ（テスト用）
     var loadedTabIDs: Set<UUID> { Set(views.keys) }
 
+    /// 一番上の枠で読み込み中の移動先のオリジン（テスト用）
+    func pendingMainOrigin(of id: UUID) -> String? { pendingMainOrigin[id] }
+
     /// 作ったデータストア（テスト用）
     var createdDataStores: [WKWebsiteDataStore] { Array(dataStores.values) }
 
@@ -892,6 +914,9 @@ extension TabRuntime: WKNavigationDelegate {
             browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
             return .cancel
         }
+        // 新しい窓を開く移動（target=_blank など。targetFrame が nil）は、開いた元のページは移らない。
+        // 開いた元の広告ブロック・確定前のオリジン・重みは変えない（窓は自分の移動の判定で、自分の置き場に付ける。9.10）
+        if action.targetFrame == nil { return .allow }
         // 広告ブロック：移る先のサイトに合わせて付け外しする（9.10）
         // iframe は、そのホストのスクリプトの差し込みがまだ入っていなければ足す
         if isMainFrame {
@@ -1181,11 +1206,18 @@ extension TabRuntime: WKNavigationDelegate {
 // MARK: - WKUIDelegate
 
 extension TabRuntime: WKUIDelegate {
-    /// ページが開く窓は、同じ Space の新しいタブにする。渡された設定のまま作り、開いた元との関係を保つ（9.0、N-06）
+    /// ページが開く窓は、同じ Space の新しいタブにする。渡された設定で作り、開いた元との関係（`window.opener`）を保つ（9.0、N-06）。
+    /// ただしスクリプトの置き場（WKUserContentController）は窓のものを新しく作る。渡された設定のままだと開いた元と共有し、
+    /// 広告ブロックの規則と例外が互いに効いてしまう（9.10）
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let opener = tabID(of: webView) else { return nil }
         let id = UUID()
+        configuration.userContentController = contentController()
         let newView = register(VamosWebView(tabID: id, configuration: configuration))
+        livePopups.insert(id)
+        // 最初の中身は開いた元が書けるので、要求先が http(s) でなければ開いた元のサイトに合わせておく（移ったら自分の移動の判定で付け直す）
+        let target = action.request.url
+        applyBlocker(to: newView.webView, url: ["http", "https"].contains(target?.scheme?.lowercased() ?? "") ? target : webView.url)
         let background = Self.opensInNewTab(action) && !action.modifierFlags.contains(.shift)
         // 確定するまでは要求先を URL バーに出さない（確定しない間の中身は開いた元が書ける。要求先を出すと偽の URL になる）。
         // 確定したら didCommit が本当の URL にする
@@ -1301,7 +1333,7 @@ extension TabRuntime: WKUIDelegate {
         let now = now()
         lastPagePrint = lastPagePrint.filter { now.timeIntervalSince($0.value) < Self.pagePrintInterval }
         guard lastPagePrint[id] == nil else { return }
-        // 本物のクリック・キーの直後でない印刷は、ページごとに 1 度だけ（閉じても出し直し続けるページを止める）
+        // 本物のクリック・キーの直後でない印刷は、タブごとに 1 度だけ（閉じても出し直し続けるページを止める。読み込み直しでも戻さない）
         let recentInput = (webView as? VamosWebView)?.lastUserInput.map { now.timeIntervalSince($0) <= Self.pagePrintGestureWindow } ?? false
         if !recentInput {
             guard !unpromptedPrintUsed.contains(id) else { return }

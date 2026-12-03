@@ -115,6 +115,11 @@ final class Browser {
     /// ページが開いたタブか（⌘ クリック・ページが開いた窓。開いた元を覚えているあいだ）
     func isOpenedByPage(_ id: UUID) -> Bool { openers[id] != nil }
 
+    /// ページが開いたタブの、開いた元のタブ（覚えているあいだ。開いた元が閉じていれば nil）
+    func opener(of id: UUID) -> UUID? {
+        openers[id].flatMap { state.tab($0) == nil ? nil : $0 }
+    }
+
     /// そのタブのある Space（「タブ」かピン留め）。お気に入りは Space に属さないので nil
     private func homeSpaceID(of tab: UUID) -> UUID? {
         switch state.place(of: tab) {

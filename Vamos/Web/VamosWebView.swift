@@ -96,7 +96,8 @@ final class VamosWebView: WKWebView {
         }
     }
 
-    /// 利用者が最後にこのページをクリック・キーで操作した時刻。裏へ回ったタブのダウンロードを、利用者が始めたものに限るのに使う（9.11）
+    /// 利用者が最後にこのページをクリック・キーで操作した時刻。打った入力を利用者のものとみなすか（UnsavedInput、9.4）と、
+    /// ページの `window.print()` を利用者の操作によるものとみなすか（TabRuntime.pagePrintRequested）に使う
     private(set) var lastUserInput: Date?
 
     override func mouseDown(with event: NSEvent) {
@@ -170,41 +171,49 @@ enum WebViewSettings {
 
     static func configuration(dataStore: WKWebsiteDataStore, passkeys: PasskeyService? = nil, passwords: PasswordService? = nil, notifications: NotificationService? = nil, linkHover: LinkHoverHandler? = nil, translator: PageTranslator? = nil) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        // パスキー（9.6）：ページの世界に差し替えのスクリプトと受け口を置く
-        if let passkeys {
-            configuration.userContentController.addScriptMessageHandler(passkeys, contentWorld: .page, name: PasskeyService.handlerName)
-            configuration.userContentController.addUserScript(PasskeyScript.userScript)
-        }
-        // パスワード（9.7）：専用の隔離した世界に、すべての枠で入れる。受け口もその世界にだけ置く
-        if let passwords {
-            configuration.userContentController.addScriptMessageHandler(passwords, contentWorld: PasswordScript.world, name: PasswordScript.handlerName)
-            configuration.userContentController.addUserScript(PasswordScript.userScript)
-        }
-        // 通知（9.8）：ページの世界で Notification を差し替え、受け口を置く
-        if let notifications {
-            configuration.userContentController.addScriptMessageHandler(notifications, contentWorld: .page, name: NotificationScript.handlerName)
-            configuration.userContentController.addUserScript(NotificationScript.userScript)
-        }
-        // リンクの行き先（10.2）：隔離した世界にだけ受け口を置く
-        if let linkHover {
-            configuration.userContentController.add(linkHover, contentWorld: .defaultClient, name: LinkHover.handlerName)
-            configuration.userContentController.addUserScript(LinkHover.userScript)
-        }
-        // 翻訳（9.14）：専用の隔離した世界に受け口だけ置く（スクリプトは選んだときに入れる）
-        if let translator {
-            configuration.userContentController.add(translator, contentWorld: TranslationScript.world, name: TranslationScript.handlerName)
-        }
-        // 送っていない入力（9.4）：専用の隔離した世界に、すべての枠で入れる。受け口もその世界にだけ置く
-        configuration.userContentController.add(UnsavedInputHandler.shared, contentWorld: UnsavedInput.world, name: UnsavedInput.handlerName)
-        configuration.userContentController.addUserScript(UnsavedInput.userScript)
+        configuration.userContentController = userContentController(passkeys: passkeys, passwords: passwords, notifications: notifications, linkHover: linkHover, translator: translator)
         configuration.websiteDataStore = dataStore
         configuration.applicationNameForUserAgent = applicationNameForUserAgent
         configuration.preferences.isElementFullscreenEnabled = true
         // N-06：利用者の操作を伴わない窓は WebKit に止めさせる
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.userContentController.addUserScript(scrollbarScript)
-        configuration.userContentController.addUserScript(SwipeNavigator.userScript)
         return configuration
+    }
+
+    /// タブごとのスクリプトの置き場（差し込むスクリプトと、それぞれの世界の受け口）。ふだんのタブも、ページが開いた窓も、これで作る。
+    /// 広告ブロックの規則と例外はこの置き場ごとに付け外しするので、タブどうしで共有しない（9.10）
+    static func userContentController(passkeys: PasskeyService? = nil, passwords: PasswordService? = nil, notifications: NotificationService? = nil, linkHover: LinkHoverHandler? = nil, translator: PageTranslator? = nil) -> WKUserContentController {
+        let controller = WKUserContentController()
+        // パスキー（9.6）：ページの世界に差し替えのスクリプトと受け口を置く
+        if let passkeys {
+            controller.addScriptMessageHandler(passkeys, contentWorld: .page, name: PasskeyService.handlerName)
+            controller.addUserScript(PasskeyScript.userScript)
+        }
+        // パスワード（9.7）：専用の隔離した世界に、すべての枠で入れる。受け口もその世界にだけ置く
+        if let passwords {
+            controller.addScriptMessageHandler(passwords, contentWorld: PasswordScript.world, name: PasswordScript.handlerName)
+            controller.addUserScript(PasswordScript.userScript)
+        }
+        // 通知（9.8）：ページの世界で Notification を差し替え、受け口を置く
+        if let notifications {
+            controller.addScriptMessageHandler(notifications, contentWorld: .page, name: NotificationScript.handlerName)
+            controller.addUserScript(NotificationScript.userScript)
+        }
+        // リンクの行き先（10.2）：隔離した世界にだけ受け口を置く
+        if let linkHover {
+            controller.add(linkHover, contentWorld: .defaultClient, name: LinkHover.handlerName)
+            controller.addUserScript(LinkHover.userScript)
+        }
+        // 翻訳（9.14）：専用の隔離した世界に受け口だけ置く（スクリプトは選んだときに入れる）
+        if let translator {
+            controller.add(translator, contentWorld: TranslationScript.world, name: TranslationScript.handlerName)
+        }
+        // 送っていない入力（9.4）：専用の隔離した世界に、すべての枠で入れる。受け口もその世界にだけ置く
+        controller.add(UnsavedInputHandler.shared, contentWorld: UnsavedInput.world, name: UnsavedInput.handlerName)
+        controller.addUserScript(UnsavedInput.userScript)
+        controller.addUserScript(scrollbarScript)
+        controller.addUserScript(SwipeNavigator.userScript)
+        return controller
     }
 
     // MARK: 細いスクロールバー（10.3）

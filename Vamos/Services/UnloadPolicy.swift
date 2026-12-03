@@ -51,6 +51,9 @@ extension UnloadPolicy {
         var notifies = false
         /// 利用者が入力欄に打ち込み、まだ送っていない（UnsavedInput）。アンロードすると打った文字を失う
         var unsavedInput = false
+        /// 読み込み済みのページが開いた窓の、開いた元（ログインの窓などが `window.opener` で結果を返す先）。
+        /// アンロードすると窓との関係が切れて戻せないので、窓のタブがあるあいだは critical でも守る
+        var openerOfLivePopup = false
         /// 最後に表示した（表示から外れた）ときからの秒数
         var idle: TimeInterval = .infinity
     }
@@ -62,9 +65,10 @@ extension UnloadPolicy {
         case keepIfPlaying
     }
 
-    /// アンロードしないタブ（9.4）。critical のときは、表示中・カメラ・マイクの使用中・送っていない入力のあるものだけを残す
+    /// アンロードしないタブ（9.4）。critical のときは、表示中・カメラ・マイクの使用中・送っていない入力のあるもの・
+    /// 読み込み済みの窓の開いた元だけを残す
     static func protection(_ s: Signals, critical: Bool) -> Protection {
-        if s.displayed || s.capturing || s.unsavedInput { return .keep }
+        if s.displayed || s.capturing || s.unsavedInput || s.openerOfLivePopup { return .keep }
         if critical { return .unload }
         if s.loading || s.fullscreen || s.downloading || s.notifies || s.idle < grace { return .keep }
         return .keepIfPlaying

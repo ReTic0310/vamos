@@ -65,6 +65,11 @@ struct UnloadProtectionTests {
         #expect(UnloadPolicy.protection(S(idle: UnloadPolicy.grace), critical: false) == .keepIfPlaying)
     }
 
+    @Test func 読み込み済みの窓の開いた元はcriticalでも守る() {
+        #expect(UnloadPolicy.protection(S(openerOfLivePopup: true, idle: idle), critical: false) == .keep)
+        #expect(UnloadPolicy.protection(S(openerOfLivePopup: true, idle: idle), critical: true) == .keep)
+    }
+
     @Test func criticalでは表示中とカメラ_マイクだけを守り_再生は調べない() {
         #expect(UnloadPolicy.protection(S(displayed: true), critical: true) == .keep)
         #expect(UnloadPolicy.protection(S(capturing: true), critical: true) == .keep)
