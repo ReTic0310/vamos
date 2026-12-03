@@ -336,8 +336,9 @@ struct RedTeam3Tests {
 
     // MARK: - 裏のタブのダウンロード（L4）
 
-    /// 裏のタブのページが勝手に始めた一番上の枠のダウンロードは断る。利用者が操作して間もないタブ（クリックしてから移った・
-    /// ⌘ クリックで裏に開いた）は始める
+    /// 裏のタブのページが勝手に始めた一番上の枠のダウンロードは断る（すぐには始めない）。元は「利用者が操作して間もないタブは始める」も
+    /// 確かめていたが、7c59096 のレビューで時間の窓をやめ、裏のタブで確認なしに始めるのはブラウザが始めた移動の応答だけにした
+    /// （移動を通さない `allowsDownload` では始めない。ブラウザが始めた移動は RegressionReviewTests・ReviewHeldDownloadTests）
     @Test func 裏のタブが勝手に始めたダウンロードは断る() async throws {
         let browser = Browser(state: .initial())
         let shown = browser.openTab(url: URL(string: "about:blank")!, origin: .user, select: true)
@@ -355,9 +356,10 @@ struct RedTeam3Tests {
         #expect(await runtime.allowsDownload(shown, webView: shownView.webView, isMainFrame: true, from: "https://site.example"))
         #expect(!(await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: true, from: "https://evil.example")),
                 "裏のタブが利用者の操作なしにダウンロードを始めた")
-        // 利用者が操作した（⌘ クリックで裏に開いた・コマンドバーから開いた）
+        // 利用者が操作した直後でも、移動を通さないダウンロードはすぐには始めない（預かる）
         runtime.noteUserActivation(background)
-        #expect(await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: true, from: "https://site.example"))
+        #expect(!(await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: true, from: "https://site.example")))
+        #expect(await runtime.downloadDecision(background, webView: backgroundView.webView, isMainFrame: true, from: "https://site.example") == .hold)
     }
 
     // MARK: - プライベートのダウンロードの隔離の属性（L5）

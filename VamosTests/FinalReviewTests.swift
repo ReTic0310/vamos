@@ -116,9 +116,11 @@ struct FinalReviewDownloadTests {
         // cb61c4d のレビュー（M-a）で、裏のタブで操作なしに同じオリジンの枠から黙って保存できる抜け道になるとわかり、一番上の枠と同じく預かる形にした
         let decision = await runtime.downloadDecision(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example")
         #expect(decision == .hold, "裏のタブの、同じオリジンの枠からのダウンロードを、知らせずに捨てた")
-        // 利用者が操作して間もなければ（クリックしてから別のタブへ移った）、すぐに始める
+        // 操作して間もなくても、裏のタブの枠からのものは預かる。元は「操作して間もなければすぐに始める」を確かめていたが、
+        // 7c59096 のレビューで、操作の直後の時間の窓は抜け道を作り続けるとわかり、裏のタブで確認なしに始めるのはブラウザが始めた
+        // 一番上の枠の移動だけにした（9.11）
         runtime.noteUserActivation(background)
-        #expect(await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example"))
+        #expect(await runtime.downloadDecision(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example") == .hold)
         // 別のオリジンの枠は、尋ねる先がないので裏のタブでは断る
         let crossOrigin = await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: false, from: "https://ads.example")
         #expect(!crossOrigin)

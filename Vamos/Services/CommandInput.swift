@@ -3,8 +3,8 @@ import Foundation
 /// コマンドバーの入力の解釈（9.3「入力の解釈」）
 enum CommandInput {
     /// 空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL。それ以外は検索。
-    /// 開かず検索もしない（nil）もの（`isRefused`）：`javascript:`・`file:` など読み込まないスキーム（URLSchemePolicy）の 1 語の入力と、
-    /// スキームのないローカルのパス（`/Users/…`・`~/…`）。検索にすると、ローカルのパスや書きかけのスクリプトが検索エンジンへ送られる
+    /// 開かず検索もしない（nil）もの（`isRefused`）：`javascript:` など読み込まないスキーム（URLSchemePolicy）の 1 語の入力、
+    /// `file:` で始まる入力、スキームのないローカルのパス（`/Users/…`・`~/…`。空白を含んでも）。検索にすると、ローカルのパスや書きかけのスクリプトが検索エンジンへ送られる
     static func url(for raw: String, engine: SearchEngine) -> URL? {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, !isRefused(input) else { return nil }
@@ -27,12 +27,13 @@ enum CommandInput {
         hasBlockedScheme(raw) || isLocalPath(raw)
     }
 
-    /// 読み込まないスキーム（`file:`・`javascript:`・`data:`・`about:config` など）で始まる入力か。当たるのは 1 語の入力
-    /// （`javascript:alert(1)`・`data:text/html,…`）と、`スキーム://` の形の入力（`file:///Users/a/My File.pdf` のように、
-    /// パスに空白を含んでも URL として書いたもの）だけ。空白を含むほかの入力（`about: python`・`data: 2024 report`・
+    /// 読み込まないスキーム（`file:`・`javascript:`・`data:`・`about:config` など）で始まる入力か。`file:` で始まる入力は
+    /// 空白を含んでも当たる（`file:/Users/a/My File.pdf`）。ほかは 1 語の入力（`javascript:alert(1)`・`data:text/html,…`）と、
+    /// `スキーム://` の形の入力だけ。空白を含むほかの入力（`about: python`・`data: 2024 report`・
     /// `javascript:void(0) とは`）は検索の語として扱い、当たらない。`about:blank`・`mailto:`・`localhost:3000` なども当たらない
     static func hasBlockedScheme(_ raw: String) -> Bool {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if input.lowercased().hasPrefix("file:") { return true }
         guard let colon = input.firstIndex(of: ":") else { return false }
         let scheme = input[..<colon].lowercased()
         guard scheme.range(of: #"^[a-z][a-z0-9+.\-]*$"#, options: .regularExpression) != nil else { return false }
@@ -46,12 +47,20 @@ enum CommandInput {
         return URLSchemePolicy.blockedSchemes.contains(scheme) || scheme.hasPrefix("webkit-") || scheme.hasPrefix("x-apple-")
     }
 
-    /// スキームのないローカルのパス（1 語で、`/` か `~/` で始まるか、`~` だけ）。`/r/apple subreddit` のように空白を含むものは検索の語
+    /// スキームのないローカルのパス。空白で区切った最初の語が `localPathPrefixes`（`/Users/`・`~/` など）で始まるか `~` だけのもの
+    /// （`/Users/a/Library/Application Support/…` のように、macOS のパスはよく空白を含む）と、1 語で `/` で始まるもの。
+    /// `/r/apple subreddit` のように、ほかの `/` で始まり空白を含むものは検索の語
     static func isLocalPath(_ raw: String) -> Bool {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, !input.contains(where: \.isWhitespace) else { return false }
-        return input.hasPrefix("/") || input.hasPrefix("~/") || input == "~"
+        guard !input.isEmpty else { return false }
+        if input.hasPrefix("/"), !input.contains(where: \.isWhitespace) { return true }
+        let first = input.prefix { !$0.isWhitespace }.lowercased()
+        return first == "~" || localPathPrefixes.contains { first.hasPrefix($0) }
     }
+
+    /// ローカルのパスとみなす最初の語の始まり（小文字で比べる。macOS のファイルシステムは大文字と小文字を区別しない）。
+    /// 最初の語が `~` だけのものも当たる（`~user` は当たらない）
+    static let localPathPrefixes = ["/users/", "/volumes/", "/private/", "/system/", "/library/", "/applications/", "/tmp/", "/var/", "/opt/", "~/"]
 }
 
 extension SearchEngine {

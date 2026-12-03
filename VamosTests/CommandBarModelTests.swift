@@ -48,17 +48,19 @@ struct CommandBarModelTests {
         }
     }
 
-    /// スキームのないローカルのパスも、検索の行・URL の行・検索候補の取得を出さない。「語:」で始まる検索と空白を含むものは検索の行を出す
+    /// スキームのないローカルのパスも、検索の行・URL の行・検索候補の取得を出さない。「語:」で始まる検索と空白を含むものは検索の行を出す。
+    /// 7c59096 のレビュー（M2）で、空白を含むローカルのパスと `file:` で始まる入力も出さないようにした（元は「file: too large」を検索の例にしていた）
     @Test func ローカルのパスには検索の行を出さず_語とコロンの検索には出す() {
         func hasSearch(_ input: String) -> Bool {
             CommandBarModel.suggestions(for: input, context()).contains { if case .search = $0.kind { true } else { false } }
         }
-        for input in ["/Users/tao/Documents/a.pdf", "~/Desktop/x", "~"] {
+        for input in ["/Users/tao/Documents/a.pdf", "~/Desktop/x", "~", "/Users/tao/Library/Application Support/Vamos", "~/Documents/確定申告 2025.pdf",
+                      "file: too large", "file:/Users/tao/My File.pdf"] {
             #expect(!hasSearch(input), "\(input)")
             #expect(!CommandBarModel.suggestions(for: input, context()).contains { if case .open = $0.kind { true } else { false } }, "\(input)")
             #expect(CommandBarModel.suggestURL(for: input, engine: .google) == nil, "\(input)")
         }
-        for input in ["about: python", "data: 2024 report", "file: too large", "javascript:void(0) とは", "/r/apple subreddit"] {
+        for input in ["about: python", "data: 2024 report", "javascript:void(0) とは", "/r/apple subreddit"] {
             #expect(hasSearch(input), "\(input)")
             #expect(CommandBarModel.suggestURL(for: input, engine: .google) != nil, "\(input)")
         }

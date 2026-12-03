@@ -139,15 +139,17 @@ struct ReviewHeldDownloadTests {
         s.runtime.discard([s.background], removeSavedState: true)
     }
 
-    /// 操作して間もないときのリンクのクリック・フォームの送信は、利用者が始めた移動（応答が 15 秒より後でも始める）
-    @Test func 操作の直後のリンクとフォームは利用者の移動() async throws {
+    /// 操作して間もないときのリンクのクリック・フォームの送信も、裏のタブでは預かる。元は「利用者が始めた移動として始める」を
+    /// 確かめていたが、WebKit はページのスクリプトの a.click()・form.submit() も .linkActivated・.formSubmitted で報告する
+    /// （7c59096 のレビュー）ため、移動の種類では見分けない。クリックしてから別のタブへ移った場合は、戻ったときに確認が出る
+    @Test func 操作の直後のリンクとフォームも裏のタブでは預かる() async throws {
         let s = try await setUp()
         defer { s.window.close(); try? FileManager.default.removeItem(at: directory) }
         var clock = Date()
         s.runtime.now = { clock }
         let frames = try await FrameCollector.collect(origin: "https://app.example/")
         let webView = s.view.webView
-        for (n, type) in [WKNavigationType.linkActivated, .formSubmitted].enumerated() {
+        for (n, type) in [WKNavigationType.linkActivated, .formSubmitted, .other].enumerated() {
             // ページの中のクリック・キーと同じく、操作して間もない（コマンドバーの印は先の移動で使い切る）
             s.runtime.noteUserActivation(s.background)
             let used = FakeNavigationAction(url: URL(string: "https://app.example/used\(n)")!, target: frames.main, source: frames.main, type: .other)
@@ -159,9 +161,10 @@ struct ReviewHeldDownloadTests {
             s.runtime.navigationStarted(s.background, key: ObjectIdentifier(navigation))
             clock += 60
             #expect(await s.runtime.downloadResponsePolicy(webView, url: URL(string: "https://app.example/export\(n)")!, isMainFrame: true) == .download)
-            #expect(s.runtime.heldDownloadCount(s.background) == 0, "\(type.rawValue)：利用者が始めた移動の応答を預かった")
+            #expect(s.runtime.heldDownloadCount(s.background) == n + 1, "\(type.rawValue)：ページが始めた移動の応答を、確認なしに始めた")
             s.runtime.navigationEnded(s.background, key: ObjectIdentifier(navigation))
         }
+        s.runtime.discard([s.background], removeSavedState: true)
     }
 
     /// 利用者が始めた移動でも、始めてから 10 分を過ぎて来た応答のダウンロードは預かる（サーバーが何時間も引き延ばしても、黙って保存しない）
@@ -182,7 +185,7 @@ struct ReviewHeldDownloadTests {
         }
         // 9 分 59 秒なら始める
         let early = await start("early")
-        clock += TabRuntime.userNavigationTrust - 1
+        clock += TabRuntime.browserNavigationTrust - 1
         #expect(await s.runtime.downloadResponsePolicy(webView, url: URL(string: "https://app.example/early")!, isMainFrame: true) == .download)
         #expect(s.runtime.heldDownloadCount(s.background) == 0)
         s.runtime.navigationEnded(s.background, key: ObjectIdentifier(early))
@@ -239,7 +242,9 @@ struct ReviewHeldDownloadTests {
     }
 
     /// 応答の経路では、応答の URL ではなく、移動を始めた枠のオリジンで比べる。別のオリジンの枠が一番上と同じオリジンの URL へ移っても、
-    /// 裏のタブでは断る（表示中のタブなら、別のオリジンの枠として聞く）。同じオリジンの枠は、操作して間もなければ始める
+    /// 裏のタブでは断る（表示中のタブなら、別のオリジンの枠として聞く）。同じオリジンの枠とオリジンが分からない枠は預かる。
+    /// 元は「覚えていない枠は断る」「同じオリジンの枠は操作して間もなければ始める」を確かめていたが、7c59096 のレビュー（L2）と
+    /// 時間の窓をやめたことに合わせて直した
     @Test func 枠の応答は応答のURLではなく枠のオリジンで比べる() async throws {
         let s = try await setUp()
         defer { s.window.close(); try? FileManager.default.removeItem(at: directory) }
@@ -257,15 +262,16 @@ struct ReviewHeldDownloadTests {
         let intoAds = URL(string: "https://app.example/into-ads.csv")!
         #expect(await s.runtime.webView(webView, decidePolicyFor: FakeNavigationAction(url: intoAds, target: ads.sub, source: own.main, type: .other)) == .allow)
         #expect(await s.runtime.downloadResponsePolicy(webView, url: intoAds, isMainFrame: false) == .cancel)
-        // 覚えていない枠の応答も、別のオリジンとして断る
-        #expect(await s.runtime.downloadResponsePolicy(webView, url: URL(string: "https://app.example/unknown.csv")!, isMainFrame: false) == .cancel)
-        // 同じオリジンの枠：操作して間もなければ始め、そうでなければ預かる
+        // 覚えていない枠の応答は、オリジンが分からないので預かる（L2。黙って捨てない）
+        #expect(await s.runtime.downloadResponsePolicy(webView, url: URL(string: "https://app.example/unknown.csv")!, isMainFrame: false) == .download)
+        #expect(s.runtime.heldDownloadCount(s.background) == 1)
+        // 同じオリジンの枠は預かる。操作して間もなくても同じ
         let ownFile = URL(string: "https://app.example/own.csv#part")!
         #expect(await s.runtime.webView(webView, decidePolicyFor: FakeNavigationAction(url: ownFile, target: own.sub, source: own.sub, type: .other)) == .allow)
         #expect(await s.runtime.downloadResponsePolicy(webView, url: URL(string: "https://app.example/own.csv")!, isMainFrame: false) == .download)
-        #expect(s.runtime.heldDownloadCount(s.background) == 1)
+        #expect(s.runtime.heldDownloadCount(s.background) == 2)
         s.runtime.noteUserActivation(s.background)
-        #expect(await s.runtime.downloadDecision(s.background, webView: webView, isMainFrame: false, from: "https://app.example") == .allow)
+        #expect(await s.runtime.downloadDecision(s.background, webView: webView, isMainFrame: false, from: "https://app.example") == .hold)
         s.runtime.discard([s.background], removeSavedState: true)
     }
 

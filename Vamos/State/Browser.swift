@@ -103,6 +103,9 @@ final class Browser {
         return tab.id
     }
 
+    /// ページが開いたタブか（⌘ クリック・ページが開いた窓。開いた元を覚えているあいだ）
+    func isOpenedByPage(_ id: UUID) -> Bool { openers[id] != nil }
+
     // MARK: - 選択
 
     func selectTab(_ id: UUID) {
