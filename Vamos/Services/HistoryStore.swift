@@ -108,10 +108,14 @@ private final class HistoryDatabase: @unchecked Sendable {
 
     init?(url: URL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            logger.error("履歴を開けない")
+        guard open(url) else { return nil }
+        // 壊れたファイルは開けても読めず、そのままでは履歴がずっと記録されない。脇へ残して作り直す
+        if isCorrupt() {
             sqlite3_close(db)
-            return nil
+            db = nil
+            Self.moveAside(url)
+            logger.error("履歴のファイルが壊れていたので、脇へ残して作り直した")
+            guard open(url) else { return nil }
         }
         exec("PRAGMA journal_mode=WAL")
         exec("PRAGMA synchronous=NORMAL")
@@ -134,6 +138,41 @@ private final class HistoryDatabase: @unchecked Sendable {
     }
 
     deinit { sqlite3_close(db) }
+
+    private func open(_ url: URL) -> Bool {
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            logger.error("履歴を開けない")
+            sqlite3_close(db)
+            db = nil
+            return false
+        }
+        return true
+    }
+
+    /// データベースとして読めない（`sqlite3_open_v2` は中身を読まないので、ここで確かめる）。
+    /// ほかが使用中（BUSY）などは壊れたとみなさない
+    private func isCorrupt() -> Bool {
+        let code = sqlite3_exec(db, "SELECT count(*) FROM sqlite_master", nil, nil, nil) & 0xFF
+        return code == SQLITE_NOTADB || code == SQLITE_CORRUPT
+    }
+
+    /// `history.broken-<時刻>.sqlite` へ移す。-wal と -shm も一緒に
+    private static func moveAside(_ url: URL) {
+        let fm = FileManager.default
+        let stamp = Int(Date().timeIntervalSince1970)
+        let base = url.deletingPathExtension().lastPathComponent
+        var broken = url.deletingLastPathComponent().appending(path: "\(base).broken-\(stamp).sqlite")
+        var n = 2
+        while fm.fileExists(atPath: broken.path) {
+            broken = url.deletingLastPathComponent().appending(path: "\(base).broken-\(stamp)-\(n).sqlite")
+            n += 1
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let from = URL(fileURLWithPath: url.path + suffix)
+            guard fm.fileExists(atPath: from.path) else { continue }
+            try? fm.moveItem(at: from, to: URL(fileURLWithPath: broken.path + suffix))
+        }
+    }
 
     private func exec(_ sql: String) {
         if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK {

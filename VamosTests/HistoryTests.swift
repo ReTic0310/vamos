@@ -48,6 +48,25 @@ struct HistoryTests {
         #expect(HistoryStore(file: file, now: t0).all(profileID: profile).isEmpty)
     }
 
+    /// 壊れた history.sqlite のせいで、履歴がずっと記録されなくなってはいけない。壊れたものは脇へ残して作り直す
+    @Test func 壊れた履歴ファイルは脇へ残して作り直す() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "vamos-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appending(path: "history.sqlite")
+        let garbage = Data(repeating: 0x5A, count: 8192)
+        try garbage.write(to: file)
+        do {
+            let store = HistoryStore(file: file, now: t0)
+            store.record(profileID: profile, url: url("https://after.example/"), title: "直したあと", weight: 1, at: t0)
+            store.flush()
+        }
+        #expect(HistoryStore(file: file, now: t0).all(profileID: profile).map(\.title) == ["直したあと"])
+        let kept = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("history.broken-") }
+        #expect(try kept.map { try Data(contentsOf: $0) } == [garbage])
+    }
+
     @Test func インライン補完はホスト名の先頭に一致する重みの高いサイト() {
         let entries = [
             HistoryEntry(url: url("https://github.com/a"), host: "github.com", title: "", score: 3, lastVisit: t0),
