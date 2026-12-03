@@ -629,19 +629,13 @@ extension Browser {
 
 extension Browser {
     /// 追加だけを行う。既存の Space や項目は変えない。
-    /// Arc の既定のプロファイルは先頭のプロファイルへ、ほかは同じ名前の新しいプロファイルへ（同じ名前は 1 つにまとめる）
+    /// Arc の既定のプロファイルは先頭のプロファイルへ、ほかは表示名（なければフォルダ名）と同じ名前のプロファイルへ（なければ作る）。
+    /// 前に取り込んだ Space（Arc の ID が同じ）は飛ばすので、何度取り込んでも重ならない。お気に入りは同じ URL を足さない
+    /// - Parameter includeToday: ピン留めしていないタブ（今日のタブ）も、その Space のタブとして取り込む
+    /// - Returns: 作った Space
     @discardableResult
-    func importArc(_ result: ArcImport.Result) -> [UUID] {
+    func importArc(_ result: ArcImport.Result, includeToday: Bool = true) -> [UUID] {
         let date = now()
-        var profileIDs: [String: UUID] = [:]
-        func profileID(_ name: String?) -> UUID {
-            guard let name else { return state.profiles[0].id }
-            if let id = profileIDs[name] ?? state.profiles.first(where: { $0.name == name })?.id { return id }
-            let profile = Profile(id: UUID(), name: name, dataStoreID: UUID(), favorites: [])
-            state.profiles.append(profile)
-            profileIDs[name] = profile.id
-            return profile.id
-        }
         func tab(_ url: URL, _ title: String, _ customTitle: String?) -> Tab {
             Tab(id: UUID(), url: url.storable, title: title, customTitle: customTitle, savedURL: url.storable, lastActiveAt: date)
         }
@@ -654,25 +648,59 @@ extension Browser {
             }
         }
         var created: [UUID] = []
-        for space in result.spaces {
-            let new = Space(id: UUID(), name: space.name, color: space.color, profileID: profileID(space.profile),
-                            pinned: nodes(space.pinned), tabs: [], selectedTabID: nil, split: nil)
+        for space in result.spaces where !alreadyImported(space) {
+            // 今日のタブは開いているタブなので、保存した URL は持たない（ページを移ると URL が変わる）。
+            // 取り込んだ時刻を最後に使った時刻にして、取り込んだとたんに自動アーカイブされないようにする
+            let today: [Tab] = includeToday ? space.today.compactMap { item in
+                guard case .tab(let url, let title, let customTitle) = item.kind else { return nil }
+                return Tab(id: UUID(), url: url.storable, title: title, customTitle: customTitle, savedURL: nil, lastActiveAt: date)
+            } : []
+            var new = Space(id: UUID(), name: space.name, color: space.color, profileID: arcProfileID(space.profile, in: result),
+                            pinned: nodes(space.pinned), tabs: today, selectedTabID: nil, split: nil)
+            new.theme = space.theme
+            new.icon = space.icon
+            new.arcID = space.arcID
             state.spaces.append(new)
             created.append(new.id)
         }
-        // お気に入りは、同じ URL がすでにあれば足さない
         for (profile, items) in result.favorites.sorted(by: { ($0.key ?? "") < ($1.key ?? "") }) {
-            let id = profileID(profile)
+            let id = arcProfileID(profile, in: result)
             guard let p = state.profiles.firstIndex(where: { $0.id == id }) else { continue }
             for item in items {
                 guard case .tab(let url, let title, let customTitle) = item.kind,
-                      !state.profiles[p].favorites.contains(where: { $0.savedURL == url }) else { continue }
+                      !state.profiles[p].favorites.contains(where: { $0.savedURL == url.storable || $0.savedURL == url }) else { continue }
                 state.profiles[p].favorites.append(tab(url, title, customTitle))
             }
         }
         if let first = created.first { state.activeSpaceID = first }
         commit()
         return created
+    }
+
+    /// 前に取り込んだ Space か（Arc の Space の ID で見る）
+    func alreadyImported(_ space: ArcImport.ImportedSpace) -> Bool {
+        guard let arcID = space.arcID else { return false }
+        return state.spaces.contains { $0.arcID == arcID }
+    }
+
+    /// Arc のプロファイル（nil は既定）に当たる Vamos のプロファイル。なければ作る（取り込みの中から呼ぶ）
+    @discardableResult
+    func arcProfileID(_ profile: String?, in result: ArcImport.Result) -> UUID {
+        guard let profile else { return state.profiles[0].id }
+        let name = result.displayName(profile)
+        if let id = state.profiles.first(where: { $0.name == name })?.id { return id }
+        let new = Profile(id: UUID(), name: name, dataStoreID: UUID(), favorites: [])
+        state.profiles.append(new)
+        return new.id
+    }
+
+    /// 取り込んだあと、Arc のプロファイルのフォルダ名（`Default`・`Profile 3`）→ Vamos のプロファイル。履歴を混ぜる先
+    func arcProfileDirectories(_ result: ArcImport.Result) -> [String: UUID] {
+        var map: [String: UUID] = ["Default": state.profiles[0].id]
+        for profile in result.customProfiles {
+            if let id = state.profiles.first(where: { $0.name == result.displayName(profile) })?.id { map[profile] = id }
+        }
+        return map
     }
 }
 

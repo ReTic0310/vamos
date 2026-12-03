@@ -558,6 +558,16 @@
         }
       }
     },
+    "1. Arc の設定 → パスワード（chrome://password-manager/settings）で「パスワードをエクスポート」を選び、CSV を保存します。\n2. Vamos の設定 → パスワードで「CSV を読み込む…」を選びます。\n3. 読み込んだら、CSV は削除してください（パスワードがそのまま書かれています）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. In Arc's settings → Passwords (chrome://password-manager/settings), choose “Export passwords” and save the CSV.\n2. In Vamos's settings → Passwords, choose “Import CSV…”.\n3. After importing, delete the CSV (it contains your passwords in plain text)."
+          }
+        }
+      }
+    },
     "100% に戻す" : {
       "localizations" : {
         "en" : {
@@ -678,22 +688,22 @@
         }
       }
     },
-    "Arc の Space・ピン留め・お気に入り・プロファイルを、今の内容に足します。Arc の StorableSidebar.json を選んでください" : {
+    "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します。Arc のフォルダを選んでください" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adds your Arc Spaces, pinned tabs, favorites, and profiles to what you have now. Choose Arc's StorableSidebar.json"
+            "value" : "Adds your Arc Spaces, pinned tabs, Today tabs, favorites, profiles, and history to what you have now. Choose the Arc folder"
           }
         }
       }
     },
-    "Arc の StorableSidebar.json を選んでください" : {
+    "Arc のフォルダ（Arc）を選んでください。プロファイルの名前と履歴も読めます" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose Arc's StorableSidebar.json"
+            "value" : "Choose the Arc folder. Profile names and history can be read from it too"
           }
         }
       }
@@ -798,12 +808,12 @@
         }
       }
     },
-    "Space %lld 個、ピン留め %lld 件、お気に入り %lld 件" : {
+    "Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）、お気に入り %lld 件" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%#@spaces@, %#@pinned@, %#@favorites@"
+            "value" : "%#@spaces@, %#@pinned@ (%#@folders@), %#@favorites@"
           },
           "substitutions" : {
             "spaces" : {
@@ -834,20 +844,40 @@
                   "one" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld pinned tab"
+                      "value" : "%lld pinned item"
                     }
                   },
                   "other" : {
                     "stringUnit" : {
                       "state" : "translated",
-                      "value" : "%lld pinned tabs"
+                      "value" : "%lld pinned items"
+                    }
+                  }
+                }
+              }
+            },
+            "folders" : {
+              "argNum" : 3,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld folder"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld folders"
                     }
                   }
                 }
               }
             },
             "favorites" : {
-              "argNum" : 3,
+              "argNum" : 4,
               "formatSpecifier" : "lld",
               "variations" : {
                 "plural" : {
@@ -871,7 +901,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Space %1$lld 個、ピン留め %2$lld 件、お気に入り %3$lld 件"
+            "value" : "Space %1$lld 個、ピン留め %2$lld 件（フォルダ %3$lld 個）、お気に入り %4$lld 件"
           }
         }
       }
@@ -896,12 +926,12 @@
         }
       }
     },
-    "Space の一覧が見つかりません。Arc の StorableSidebar.json を選んでください。" : {
+    "Space の一覧が見つかりません。Arc のフォルダか、その中の StorableSidebar.json を選んでください。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Spaces were found. Choose Arc's StorableSidebar.json."
+            "value" : "No Spaces were found. Choose the Arc folder or the StorableSidebar.json inside it."
           }
         }
       }
@@ -952,6 +982,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete Space “%@”?"
+          }
+        }
+      }
+    },
+    "StorableSidebar.json を読めません。Arc のフォルダを選んでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't read StorableSidebar.json. Choose the Arc folder."
           }
         }
       }
@@ -1319,12 +1359,12 @@
         }
       }
     },
-    "いまの Space と項目は残したまま、後ろに追加します。ピン留めしていないタブは取り込みません。" : {
+    "いまの Space と項目は残したまま、後ろに追加します。ログインの状態は移せないので、各サイトにログインし直してください。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your current Spaces and items stay as they are; the imported ones are added after them. Unpinned tabs aren't imported."
+            "value" : "Your current Spaces and items stay; these are added after them. Sign-ins can't be moved, so sign in to each site again."
           }
         }
       }
@@ -2397,6 +2437,26 @@
         }
       }
     },
+    "パスワードの設定を開く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Password Settings"
+          }
+        }
+      }
+    },
+    "パスワードも移すには" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To move your passwords too"
+          }
+        }
+      }
+    },
     "パスワードをコピー" : {
       "localizations" : {
         "en" : {
@@ -2463,12 +2523,12 @@
         }
       }
     },
-    "パスワードアプリで書き出した CSV を選んでください" : {
+    "パスワードアプリや Arc・Chrome で書き出した CSV を選んでください" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose a CSV exported from the Passwords app"
+            "value" : "Choose a CSV exported from the Passwords app, Arc, or Chrome"
           }
         }
       }
@@ -2533,12 +2593,12 @@
         }
       }
     },
-    "ファイルを JSON として読めません。" : {
+    "ファイルだけを選んだため、プロファイルの名前と履歴は読めません。Arc のフォルダを選ぶと読めます。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The file can't be read as JSON."
+            "value" : "Only a file was chosen, so profile names and history can't be read. Choose the Arc folder to include them."
           }
         }
       }
@@ -2973,6 +3033,16 @@
         }
       }
     },
+    "今日のタブも取り込む（%lld 件）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also import Today tabs (%lld)"
+          }
+        }
+      }
+    },
     "会議のリンクに予定を使う" : {
       "localizations" : {
         "en" : {
@@ -3169,6 +3239,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You won't be able to sign in with this passkey anymore. Remove it from the site's account settings too."
+          }
+        }
+      }
+    },
+    "前に取り込んだ Space %lld 個は飛ばします。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@spaces@ imported before will be skipped."
+          },
+          "substitutions" : {
+            "spaces" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld Space"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld Spaces"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -3529,6 +3631,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "History"
+          }
+        }
+      }
+    },
+    "履歴 %lld 件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%#@history@"
+          },
+          "substitutions" : {
+            "history" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld history item"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%lld history items"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

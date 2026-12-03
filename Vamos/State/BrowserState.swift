@@ -77,6 +77,8 @@ struct Space: Codable, Equatable, Identifiable, Sendable {
     var theme: SpaceTheme?
     /// 切り替え欄と区切り線に出すアイコン。`emoji:😀` か `symbol:star.fill`。なければ丸い印
     var icon: String?
+    /// Arc から取り込んだ Space の、Arc での ID（同じ Space を 2 回取り込まないため。9.12）
+    var arcID: String?
 }
 
 /// Space の配色（9.2）。`Space.color` が 1 色目で、ここには 2・3 色目と、外観・粒子・濃さを持つ

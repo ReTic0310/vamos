@@ -292,7 +292,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 | F-03 | Space とプロファイル | Space の作成・名前と色の変更・削除・切り替えができる。Space はプロファイルを 1 つ使い、プロファイルごとにログイン状態が分かれる（9.2） | v0.1 |
 | F-04 | コマンドバー | URL 入力・検索・検索候補・サイト内検索・タブの切り替え・操作の実行を 1 つの入力欄で行う。構成と見た目は Roa のコマンドバーに合わせる（9.3） | v0.1 |
 | F-05 | 状態の保存と復元 | Space・項目・選択を常に保存し、異常終了後も直前の状態で起動する。タブの「読み込み済み」と「アンロード」の 2 状態と、その復元の手順を含む（9.4、13 章） | v0.1 |
-| F-06 | Arc からの取り込み | Arc の `StorableSidebar.json` から、Space・プロファイル・お気に入り・ピン留め・フォルダを取り込む（9.12） | v0.1 |
+| F-06 | Arc からの取り込み | Arc のフォルダから、Space（配色・アイコンを含む）・プロファイル（Arc で付けた名前）・お気に入り・ピン留め・フォルダ・今日のタブ・履歴を取り込む。パスワードは CSV を経由する（9.12） | v0.1 |
 | F-07 | パスキー | アプリ内の認証器で、パスキーの作成と認証を行う（9.6） | v0.1 |
 | F-08 | パスワードの保存と自動入力 | Vamos の保管庫（プロファイルごと。パスワードはキーチェーン）に、ログインの送信から保存する。ログインの欄の下にそのサイトの候補を出し、選んで本人確認を通したものを入れる。設定で一覧・表示・削除と、Apple のパスワードアプリが書き出した CSV の読み込みができる。予備として ⌘⇧P で Apple パスワードのパネルを出す（9.7） | v0.1 |
 | F-09 | Chrome で開く | 今のページを Google Chrome で開く | v0.1 |
@@ -712,25 +712,32 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 
 ### 9.12 Arc からの取り込み（F-06）
 
-- コマンドバーの「Arc から取り込む」か、設定ウィンドウの「インポート…」で、ファイルの選択画面を出し、`~/Library/Application Support/Arc/StorableSidebar.json` を選ぶ。
-- 選んだあと、取り込む Space とプロファイルと項目の数を示し、確認してから取り込む。
-- 取り込みは追加だけを行う。既存の Space や項目は変えない。同じファイルを 2 回取り込むと、同じ Space が 2 つできる。
+- コマンドバーの「Arc から取り込む」か、設定ウィンドウの「インポート…」で選択画面を出し、Arc のフォルダ（`~/Library/Application Support/Arc`）を選ぶ。フォルダを選ぶと、中の `StorableSidebar.json`・`User Data/Local State`・各プロファイルの `User Data/<フォルダ>/History` を読める（サンドボックスでは、選んだフォルダの中だけを読める）。`StorableSidebar.json` だけを選んでもよい。そのときプロファイルの名前と履歴は読めないので、確認の画面でそう伝える。
+- 選んだあと、確認の画面に、取り込む Space・ピン留め（フォルダの数を含む）・お気に入り・プロファイル・履歴の件数と、飛ばす Space の数を示す。「今日のタブも取り込む（n 件）」の印（既定は入）を添える。確認してから取り込む。
+- 取り込みは追加だけを行う。既存の Space や項目は変えない。
+- **重ねて取り込んだとき**：前に取り込んだ Space（Arc の Space の `id` を `Space.arcID` として持つ）は飛ばす。お気に入りは同じ URL を足さない。プロファイルは同じ名前のものを使う。履歴は同じ URL を 1 件にまとめる（下）。そのため、同じ Arc を何度取り込んでも重ならない。Arc で後から足した Space だけが増える。取り込んだ Space の中身を Arc の側に合わせて直すことはしない（利用者が Vamos で変えたものを上書きしないため）。
+- 取り込みの前に `StorableSidebar.json` の控えを Vamos の保存場所へ写す。Arc の保存場所には書かない。
 - 同じ形式を読む実装が `roa-repo/roa/lib/arc-import.js` にある。形式の参考にしてよい。
 
 | Arc のデータ | Vamos での扱い |
 | --- | --- |
-| `sidebar.containers` のうち `spaces` と `items` を持つもの | 取り込み元とする |
-| Space の `title` | Space の名前 |
-| Space の `profile`（`default` か `custom._0.directoryBasename`） | `default` は Vamos の先頭のプロファイル。それ以外は、その名前の新しいプロファイル。同じ名前は 1 つにまとめる |
-| Space のテーマの最初の色（`customInfo.windowTheme.background.single._0.style.color._0` の `blendedSingleColor._0.color` か `blendedGradient._0.baseColors[0]`。`red`・`green`・`blue` は 0〜1） | Space の色。取れなければ灰色 |
-| `containerIDs` の `pinned` 以下の項目 | ピン留め。子は `childrenIds` の順にたどる。`data.tab` はタブ（`savedURL`。項目の `title` があれば `customTitle`、なければ `savedTitle` を `title`）、`data.list` はフォルダ、それ以外は中身だけを展開する |
-| `containerIDs` の `unpinned` 以下 | 取り込まない |
-| `topAppsContainerIDs`（プロファイルと項目 ID の組） | そのプロファイルのお気に入り |
+| `sidebar.containers` のうち `spaces` と `items` を持つもの | 取り込み元とする。複数あるときは、名前のある Space の数、次に項目の数が最も多いものを選ぶ（実際の Arc では、名前のない Space と数個の項目だけの入れ物が本物より前に入っていることがある） |
+| Space の `title` | Space の名前。空なら「Space」 |
+| Space の `id` | `Space.arcID`（重ねて取り込まないため） |
+| Space の `profile`（`default` か `custom._0.directoryBasename`） | `default` は Vamos の先頭のプロファイル。それ以外は、`Local State` の `profile.info_cache.<フォルダ>.name`（Arc で付けた名前）のプロファイル。なければ作る。`Local State` を読めないときはフォルダ名（`Profile 3` など）を名前にする |
+| `customInfo.windowTheme.background.single._0` | Space の配色（9.5）。`style.color._0.blendedSingleColor._0.color` は 1 色、`blendedGradient._0.baseColors` は最大 3 色のグラデーション（1 色目を Space の色、残りを `theme.extra`）。`modifiers.intensityFactor` を濃さ、`modifiers.noiseFactor` を粒子とする（0〜1 に収める）。`contentOverBackgroundAppearance` の `light`・`dark` を外観とし、ないときは自動。色は `extendedSRGB` の `red`・`green`・`blue` を 0〜1 に収めて使う。取れなければ灰色で配色なし |
+| `customInfo.iconType` | Space のアイコン。`{ "icon": "<名前>" }` は SF Symbols の名前としてそのまま、なければ `.fill` を付けた名前、Arc 独自の名前（`planet` など）は近い記号へ置き換える（`ArcImport.iconAliases`）。どれもなければアイコンなし。ASCII でない文字を持つもの（絵文字）は、その最初の 1 文字を絵文字のアイコンにする |
+| `containerIDs` の `pinned` 以下の項目 | ピン留め。子は `childrenIds` の順にたどる。`data.tab` はタブ（`savedURL`。項目の `title` があれば `customTitle`、なければ `savedTitle` を `title`）、`data.list` はフォルダ、それ以外（分割など）は中身だけを展開する。フォルダは閉じた状態で取り込む（下） |
+| `containerIDs` の `unpinned` 以下 | 今日のタブ。確認の画面で印を外さなければ、その Space のタブ（保存した URL を持たない開いたタブ）にする。フォルダは外してタブだけを並べる。最後に使った時刻を取り込んだ時刻にし、取り込んだとたんに自動アーカイブされないようにする |
+| `topAppsContainerIDs`（プロファイルと項目 ID の組） | そのプロファイルのお気に入り。タブだけ |
+| `User Data/<フォルダ>/History`（Chromium の SQLite） | そのプロファイルの閲覧履歴（9.3）。対象は `Default` と、Space かお気に入りが参照するプロファイル。ファイル（と `-journal`・`-wal`）を一時フォルダへ写して読み、読み終えたら写しを消す（Arc が動いていても読める。元のファイルは開かない）。`urls` 表から `hidden = 0` で http・https のものを、最終訪問が 1 年以内（9.3 の保持期間）のものに限り、新しい順に 10 万件まで読む。`last_visit_time` は 1601-01-01 からのマイクロ秒。重みは `typed_count` を「コマンドバーから」、残りの `visit_count` を「リンクから」として 9.3 の重みで足し、100 で止める。Vamos に同じ URL があれば 1 件にまとめ、新しい方の時刻と題名、減衰させた重みの大きい方を残す |
+| `Login Data`（保存したパスワード） | 読まない。Arc のキーチェーンの鍵で暗号化されており、読むには利用者に別のアプリのキーチェーンの許可を求めることになるため。取り込みのあとに手順を示す：Arc の設定 → パスワード（`chrome://password-manager/settings`）で「パスワードをエクスポート」→ Vamos の設定 → パスワードの「CSV を読み込む…」（9.7。Chrome の列 `name,url,username,password,note` を読む）→ CSV を消す |
 
-- 配列は「キー、値」が交互に並ぶ形式である。
-- 入れ子は 30 段で打ち切る。
-- ログイン状態は移せない。取り込み後に各サイトへログインし直す。
-- Arc の提供終了（2026-12-22）後も読めるよう、このファイルの控えを先に取っておく。
+- 配列は「キー、値」が交互に並ぶ形式である（`spaces` も ID と中身が交互に並ぶ）。
+- 入れ子は 30 段で打ち切る。循環していても止まる。
+- 移せないもの：ログイン状態（Cookie。取り込み後に各サイトへログインし直す）、パスワード（上の手順で CSV を経由する）、フォルダの開閉（Arc は項目ごとの開閉を `StorableSidebar.json` に持たず、`StorableWindows.json` の `expandedItems` も空のため。すべて閉じて取り込む）、Arc のアーカイブ、Boosts・Easels・Notes、参照されていないプロファイルの履歴。
+- Arc の提供終了（2026-12-22）後も読めるよう、Arc のフォルダの控えを先に取っておく。
+- 実際の Arc の写しで数を確かめる手順：`StorableSidebar.json`・`User Data/Local State`・`User Data/Default/History` を `~/Library/Containers/com.reticlab.vamos/Data/tmp/arc-audit/`（`Local State` と `Default/History` の名前のまま）へ写し、`TEST_RUNNER_VAMOS_ARC_AUDIT=1` で `ArcAuditTests` を動かす。数だけを同じ場所の `counts.txt` に書く（名前・URL・題名は出さない）。終わったら写しを消す。
 
 ### 9.13 分割（F-20）
 
@@ -1105,7 +1112,7 @@ SwiftData を使わない理由：同種の OSS の 1 つは、タブの木を S
 | 操作のファズ | 決まった種から作った操作の列（開く・閉じる・移動・フォルダの入れ子・分割・Space とプロファイルの作成と削除・アーカイブ・取り込み・再起動）とウィンドウの開閉・切り替え・写しのクリックを当て、操作のたびに、修復で変わらないこと、タブが 1 か所にだけあること、表示中のタブごとに本物の Web 表示を持つウィンドウがちょうど 1 つあること、保存して読み直すと一致すること、明示の削除のほかに中身が消えないことを確かめる。既定は短く、`TEST_RUNNER_VAMOS_FUZZ_SEQUENCES` で多く回せる |
 | 極端な大きさ | 1 万のタブ、2,000 のフォルダ（2,000 段の入れ子を含む）、100 の Space、64 KB の URL と題名、絵文字・右から左の文字・NUL を含む名前 |
 | サイトごとの拡大率 | 本物の WKWebView で、覚えた値が同じサイトの新しいタブ・開き直し・確定に当たること、開いている同じサイトのタブにすぐ当たること、プロファイルで分かれること、⌘0 と設定で戻ること、http でないページは覚えないこと、保存しない拡大率、保存と読み戻し、壊れた値で state.json を失わないこと |
-| Arc の取り込み | 見本のファイルから、期待する Space・プロファイル・項目になること |
+| Arc の取り込み | 見本のファイルから、期待する Space・プロファイル・項目になること。本物でない入れ物が先にあっても本物を選ぶ、`Local State` の表示名、単色とグラデーションの配色（濃さ・粒子・外観、範囲の外の値）、アイコン（SF Symbols・`.fill`・別名・絵文字・ないもの）、今日のタブ（取り込まない選択を含む）、重ねて取り込んでも Space・お気に入り・プロファイルが増えないこと。合成した Chromium の History から、新しい順・1 年・隠れたものと http でないものを除く・重なりを除く・上限・重み・時刻の変換、元のファイルを変えないこと、壊れたファイル。履歴を混ぜても重ならず何度でも同じこと。Arc・Chrome の書き出したパスワードの CSV（引用符・改行・Android の行）。利用者の実際の Arc の写しでの数の確認は、`TEST_RUNNER_VAMOS_ARC_AUDIT=1` のときだけ動かす（9.12） |
 | ドメインの表示 | 登録可能なドメインの切り出し、Punycode の扱い |
 | フィルタの変換 | 扱う構文ごとの入出力 |
 | 複数ウィンドウ | ウィンドウごとの選択・Space・サイドバー・URL バー、新しいウィンドウは同じ Space で何も選ばない、ほかのウィンドウで閉じたら空になる（隣へ移らない）、本物の Web 表示が選んだ・クリックした・相手が離れたときに移ること、1 つの TabView が 2 つのウィンドウに載らないこと（実際のウィンドウを画面に出さずに組み立てる）、閉じたウィンドウの部品が残らないこと、最後のウィンドウを閉じて開き直す、終了時のウィンドウの保存と復元、版 1 からの移行と拾い読み、ページが開いたタブと外部リンクの開く先 |
