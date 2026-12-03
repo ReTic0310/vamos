@@ -213,13 +213,21 @@ struct GeneralSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Panel {
-                SettingRow(title: "既定のブラウザ", note: "ほかのアプリで開いたリンクを、今の Space の新しいタブで開きます") {
+                SettingRow(title: "既定のブラウザ", note: "ほかのアプリで開いたリンクを、新しいタブで開きます") {
                     if model.isDefaultBrowser {
                         Label("使用中", systemImage: "checkmark.circle.fill")
                             .font(.system(size: 12.5))
                             .foregroundStyle(SettingsStyle.fg2)
                     } else {
                         Button("既定にする") { model.makeDefaultBrowser() }
+                    }
+                }
+                if model.hasRouting {
+                    SettingRow(title: "リンクを合う Space で開く", note: "ほかのアプリで開いたリンクを、そのサイトをよく使う Space（ログインしているプロファイル）で開きます。はっきりしないときは今の Space で開きます。記録はこの Mac の中だけに置き、サイトのドメインと回数だけを覚えます") {
+                        SmallToggle(isOn: $model.routingEnabled)
+                    }
+                    SettingRow(title: "学習した内容", note: "どの Space でどのサイトを使うかの記録を消します") {
+                        Button("消す…") { model.clearRouting() }
                     }
                 }
             }

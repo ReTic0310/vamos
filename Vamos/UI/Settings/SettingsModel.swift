@@ -23,8 +23,11 @@ final class SettingsModel {
     @ObservationIgnored private let runtime: TabRuntime
     @ObservationIgnored private let history: HistoryStore?
     @ObservationIgnored let dataDirectory: URL
+    @ObservationIgnored private let router: SpaceRouter?
 
-    init(browser: Browser, runtime: TabRuntime, history: HistoryStore?, dataDirectory: URL) {
+    init(browser: Browser, runtime: TabRuntime, history: HistoryStore?, dataDirectory: URL, router: SpaceRouter? = nil) {
+        self.router = router
+        self.routingEnabled = router?.isEnabled ?? false
         self.browser = browser
         self.runtime = runtime
         self.history = history
@@ -142,6 +145,26 @@ final class SettingsModel {
         alert.buttons.first?.hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         browser.deleteProfile(id)
+    }
+
+    // MARK: 外部リンクの振り分け（9.15）
+
+    var hasRouting: Bool { router != nil }
+
+    var routingEnabled: Bool {
+        didSet { router?.isEnabled = routingEnabled }
+    }
+
+    /// 学習した内容を消す
+    func clearRouting() {
+        let alert = NSAlert()
+        alert.messageText = "外部リンクの振り分けで学習した内容を消しますか？"
+        alert.informativeText = "サイトごとに、どの Space でよく使うかの記録を消します。ピン留めや保存したパスワードからの判断は残ります。"
+        alert.addButton(withTitle: "消す")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        router?.clear()
     }
 
     /// 選んだプロファイルの Cookie などを消す
