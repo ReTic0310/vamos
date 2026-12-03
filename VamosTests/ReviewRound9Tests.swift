@@ -146,7 +146,7 @@ struct ReviewRound9Tests {
         let service = TestKeychain.service("VamosTests Round9 Passwords ")
         let store = PasswordStore(file: nil, service: service)
         let profileID = UUID()
-        if saved { _ = store.save(profileID: profileID, origin: PasswordOrigin("https://example.com")!, username: "tao", password: "stored-secret") }
+        if saved { _ = store.save(profileID: profileID, origin: PasswordOrigin("https://example.com")!, username: "tao@example.com", password: "stored-secret") }
         let passwords = PasswordService(store: store)
         let tabID = UUID()
         var decisions = 0
@@ -276,8 +276,52 @@ struct ReviewRound9Tests {
             #expect(real.wholeMatch(of: TestKeychain.leftoverPattern) == nil, "\(real)")
         }
         let id = UUID().uuidString
-        for test in ["Vamos Passwords Test \(id)", "Vamos Passwords Test \(id) Keys", "VamosTests HeldReview \(id) Keys", "VamosReviewTests-\(id) Keys"] {
+        for test in ["Vamos Passwords Test \(id)", "Vamos Passwords Test \(id) Keys", "VamosTests HeldReview \(id) Keys", "VamosReviewTests-\(id) Keys", "VamosTests Round9 Passwords \(id)", "Vamos Passkeys Test \(id)", "VamosTests-\(id)"] {
             #expect(test.wholeMatch(of: TestKeychain.leftoverPattern) != nil, "\(test)")
         }
+    }
+
+    static let sendAsHTML = FormResubmitTests.loginLikeHTML + """
+        <script>window.sendAs = (user, pw) => { const f = document.querySelector('form'); f.onsubmit = () => false;
+          document.getElementById('user').value = user; document.getElementById('pw').value = pw; f.requestSubmit(); };</script>
+        """
+
+    /// 中（最後の見直し）：保存済みのパスワードを打ち間違えて「更新しますか？」が出ている間に、正しい（保存済みと同じ）パスワードで
+    /// 送り直すと、その送信を覚えず、更新を選ぶと打ち間違えた方で上書きした
+    @Test func 更新の確認の間に保存済みと同じに直したら上書きしない() async throws {
+        let t = try await passwordTab(Self.sendAsHTML, saved: true)
+        defer { t.cleanup() }
+        let webView = t.view.webView
+        (webView as? VamosWebView)?.noteUserInput()
+        _ = try await webView.callAsyncJavaScript("sendAs('tao@example.com', 'typo-pass')", contentWorld: .page)
+        let shownPrompt = await waitUntil(timeout: .seconds(10)) { t.view.prompts.count == 1 }
+        let kind = try? await webView.callAsyncJavaScript("return typeof sendAs", contentWorld: .page)
+        #expect(shownPrompt, "判定 \(t.decisions())、確認 \(t.view.prompts.count)＋\(t.view.queuedPromptCount)、sendAs \(String(describing: kind))")
+        _ = try await webView.callAsyncJavaScript("sendAs('tao@example.com', 'stored-secret')", contentWorld: .page)
+        #expect(await waitUntil(timeout: .seconds(10)) { t.decisions() >= 1 })
+        try? await Task.sleep(for: .milliseconds(300))
+        try await #require(t.view.prompts.first).press(1)
+        try? await Task.sleep(for: .milliseconds(300))
+        let entry = try #require(t.store.entries(profileID: t.profileID, origin: PasswordOrigin("https://example.com")!).first)
+        #expect(t.store.isSame(entry.id, password: "stored-secret") == true, "打ち間違えた方で上書きした")
+    }
+
+    /// 中（最後の見直し）：「A を保存しますか？」が出ている間に、ページが別のユーザー名（保存済みの tao）で送ると、
+    /// 「保存」を押したときに tao のパスワードを上書きできた。直し：別のユーザー名の送信では入れ替えない。示したことだけをする
+    @Test func 確認の間の別のユーザー名の送信で保存済みを上書きさせない() async throws {
+        let t = try await passwordTab(Self.sendAsHTML, saved: true)
+        defer { t.cleanup() }
+        let webView = t.view.webView
+        (webView as? VamosWebView)?.noteUserInput()
+        _ = try await webView.callAsyncJavaScript("sendAs('alice@example.com', 'alice-pass')", contentWorld: .page)
+        #expect(await waitUntil(timeout: .seconds(10)) { t.view.prompts.count == 1 })
+        _ = try await webView.callAsyncJavaScript("sendAs('tao@example.com', 'attacker-pass')", contentWorld: .page)
+        try? await Task.sleep(for: .milliseconds(500))
+        try await #require(t.view.prompts.first).press(2)
+        try? await Task.sleep(for: .milliseconds(300))
+        let entries = t.store.entries(profileID: t.profileID, origin: PasswordOrigin("https://example.com")!)
+        let tao = try #require(entries.first { $0.username == "tao@example.com" })
+        #expect(t.store.isSame(tao.id, password: "stored-secret") == true, "別のユーザー名の送信で、保存済みのパスワードを上書きした")
+        #expect(entries.contains { $0.username == "alice@example.com" }, "確認で示した alice を保存しなかった")
     }
 }

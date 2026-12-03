@@ -1131,6 +1131,8 @@ extension TabRuntime: WKNavigationDelegate {
         }
         // フォームの送り直し（POST の結果の再読み込み、POST の結果へ戻る・進む）は黙って送らない。表示中なら尋ね、裏のタブでは止める（9.4）
         if Self.isFormResubmission(action) {
+            // 枠だけの戻る・進む（決済の枠など）は一番上の枠の判定を通らないので、ここで印を使う
+            if !isMainFrame { traversal = (webView as? VamosWebView)?.consumeBrowserTraversal(within: Self.formResubmissionTraversalWindow) ?? false }
             guard await confirmFormResubmission(id, webView: webView, target: url, byBrowser: traversal) else { return .cancel }
         }
         // 新しい窓を開く移動（target=_blank など。targetFrame が nil）は、開いた元のページは移らない。

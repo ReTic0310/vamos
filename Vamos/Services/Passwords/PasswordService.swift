@@ -341,13 +341,17 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             sameAsStored: { [store] entry, given in store.isSame(entry.id, password: given) })
     }
 
-    /// 利用者が保存・更新を選んだ：いちばん新しい送信の中身で、そのときの判定どおりに保存・更新する
-    /// （打ち間違えたパスワードの確認を出している間に、正しいパスワードで送り直したら、正しい方を残す）
-    private func keep(_ s: Submission) {
-        switch decide(s) {
-        case .save: store.save(profileID: s.profileID, origin: s.origin, username: s.username, password: s.password, now: now())
-        case .update(let id): store.update(id, password: s.password)
-        case .none: break
+    /// 利用者が保存・更新を選んだ：いちばん新しい送信の中身（同じユーザー名のもの）で、確認で示したのと同じことだけをする
+    /// （打ち間違えたパスワードの確認を出している間に、正しいパスワードで送り直したら、正しい方を残す。保存済みと同じに
+    /// 直したら何もしない。ページが送り直しで、確認と別の項目の更新や新しい保存にすり替えることはできない）
+    private func keep(_ s: Submission, promised: PasswordSaveDecision) {
+        switch (promised, decide(s)) {
+        case (.save, .save):
+            store.save(profileID: s.profileID, origin: s.origin, username: s.username, password: s.password, now: now())
+        case (.update(let shown), .update(let id)) where shown == id:
+            store.update(id, password: s.password)
+        default:
+            logger.notice("確認のあとの送信で判定が変わったので、保存も更新もしない")
         }
     }
 
@@ -362,17 +366,20 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
                                     username: username, password: password, profileID: context.profileID)
         let decision = decide(submission)
         onDecision?(decision)
+        // 1 つのタブで尋ねるのは 1 度に 1 つ。尋ねている間の送信は尋ねず、同じサイト・プロファイル・ユーザー名なら中身だけを新しくする
+        // （保存済みと同じパスワードに直した送信も覚える。答えたときに keep が判定し直す）
+        let key = ObjectIdentifier(webView)
+        if let pending = pendingSavePrompts[key] {
+            if pending.origin == origin, pending.profileID == submission.profileID, pending.username == submission.username {
+                pendingSavePrompts[key] = submission
+            }
+            logger.notice("保存の確認を出しているので、続く送信は尋ねない")
+            return
+        }
         guard decision != .none, let tabID = context.tabID, let view = promptHost?(tabID) else { return }
         // 操作のないページが送信を作って、保存・更新（保存してあるパスワードの置き換え）を尋ねさせない
         guard let input = (webView as? VamosWebView)?.lastUserInput, Date().timeIntervalSince(input) <= Self.saveGestureWindow else {
             logger.notice("利用者の操作なしの送信なので、パスワードの保存を尋ねない")
-            return
-        }
-        // 1 つのタブで尋ねるのは 1 度に 1 つ。尋ねている間の送信は、中身だけを新しいものにする（同じサイト・同じプロファイルのとき）
-        let key = ObjectIdentifier(webView)
-        if let pending = pendingSavePrompts[key] {
-            if pending.origin == origin, pending.profileID == submission.profileID { pendingSavePrompts[key] = submission }
-            logger.notice("保存の確認を出しているので、続く送信は尋ねない")
             return
         }
         pendingSavePrompts[key] = submission
@@ -391,7 +398,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             ))
             switch answer.button {
             case 0: store.addNeverSave(profileID: submission.profileID, origin: origin)
-            case 2: keep(pendingSavePrompts[key] ?? submission)
+            case 2: keep(pendingSavePrompts[key] ?? submission, promised: decision)
             default: break
             }
         case .update:
@@ -402,7 +409,7 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
                 cancelIndex: 0,
                 keepsAcrossNavigation: true
             ))
-            if answer.button == 1 { keep(pendingSavePrompts[key] ?? submission) }
+            if answer.button == 1 { keep(pendingSavePrompts[key] ?? submission, promised: decision) }
         }
     }
 }

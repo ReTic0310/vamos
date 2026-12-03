@@ -35,7 +35,7 @@ enum TestKeychain {
     }
 
     /// テストが作る項目の名前（接頭辞＋UUID、鍵なら末尾に「 Keys」）。本物の名前（Vamos Passwords など）には合わない
-    nonisolated(unsafe) static let leftoverPattern = #/^(Vamos Passwords (Test|RedTeam|Routing) |VamosTests [A-Za-z0-9]+ |VamosFinalReview-|VamosReviewTests-)[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}( Keys)?$/#
+    nonisolated(unsafe) static let leftoverPattern = #/^(Vamos Passwords (Test|RedTeam|Routing) |Vamos Passkeys Test |VamosTests( [A-Za-z0-9]+)+ |VamosTests-|VamosFinalReview-|VamosReviewTests-)[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}( Keys)?$/#
 
     /// 前の回のテストが残した項目を消す。名前は `leftoverPattern` に合うものだけ、本物の名前は KeychainWipeGuard が断る
     static func sweepLeftovers() {
@@ -46,7 +46,12 @@ enum TestKeychain {
         ]
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
-        let services = Set(items.compactMap { $0[kSecAttrService as String] as? String })
+        // 1 時間より前に作った項目のある名前だけ（同じ時に別の xcodebuild のテストが動いていても、その項目は消さない）
+        let cutoff = Date().addingTimeInterval(-3600)
+        let services = Set(items.compactMap { item -> String? in
+            guard let created = item[kSecAttrCreationDate as String] as? Date, created < cutoff else { return nil }
+            return item[kSecAttrService as String] as? String
+        })
         for service in services where service.wholeMatch(of: leftoverPattern) != nil {
             // この回のテストが使っている名前（並んで動くテストが今作ったもの）は消さない。消す直前に確かめる
             let base = service.hasSuffix(" Keys") ? String(service.dropLast(" Keys".count)) : service
