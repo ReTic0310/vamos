@@ -101,6 +101,25 @@ struct PasskeyCeremonyTests {
                       createdAt: Date(), publicKey: key.publicKey.x963Representation, storage: .keychain)
     }
 
+    /// 読めない passkeys.json を、次の登録で空の一覧に上書きしない（改名して残す）
+    @MainActor @Test func 読めない記録は上書きせず改名して残す() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "VamosPasskeys-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "passkeys.json")
+        let original = Data("[{\"未来の形式\": true}]".utf8)
+        try original.write(to: file)
+
+        let store = PasskeyStore(file: file)
+        #expect(store.records.isEmpty)
+        store.add(record(Data([9])))
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let broken = try #require(names.first { $0.hasPrefix("passkeys.broken-") })
+        #expect(try Data(contentsOf: directory.appending(path: broken)) == original)
+        #expect(PasskeyStore(file: file).records.count == 1)
+    }
+
     @Test func 依頼を読む_壊れた依頼は読まない() {
         let request = createRequest(rpID: "example.com")
         #expect(request.kind == .create)

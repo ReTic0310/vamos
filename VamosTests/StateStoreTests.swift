@@ -59,6 +59,30 @@ struct StateStoreTests {
         #expect(result.notice != nil)
     }
 
+    /// 控えから読んだあとの書き込みが、壊れた state.json を日ごとの控えへ写して、読める控えを潰さない
+    @Test func 控えから読んだあとも日ごとの控えを壊さず_壊れたファイルを残す() throws {
+        let state = sampleState()
+        let store = StateStore(directory: directory)
+        store.saveNow(state)
+        store.saveNow(state) // 2 回目で state.daily.json ができる
+        // 日ごとの控えを前日のものにして、次の書き込みが「その日の最初」になるようにする
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -2 * 86_400)], ofItemAtPath: store.dailyURL.path)
+        try? FileManager.default.removeItem(at: store.prevURL) // 控えの片方（前回分）はない状態にする
+        try Data("{壊れた".utf8).write(to: store.stateURL)
+
+        let reopened = StateStore(directory: directory)
+        let result = reopened.load()
+        #expect(result.state == state)
+        var next = result.state
+        next.spaces[0].name = "あと"
+        reopened.saveNow(next)
+
+        let daily = try StateCoding.decoder().decode(BrowserState.self, from: Data(contentsOf: store.dailyURL))
+        #expect(daily == state)
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(names.contains { $0.hasPrefix("state.broken-") })
+    }
+
     @Test func どれも読めなければ空で始め_元のファイルを改名して残す() throws {
         let store = StateStore(directory: directory)
         try Data("{壊れた".utf8).write(to: store.stateURL)

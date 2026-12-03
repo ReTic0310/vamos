@@ -39,9 +39,16 @@ final class PasskeyStore {
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?) {
         self.file = file
-        if let file, let data = try? Data(contentsOf: file),
-           let decoded = try? JSONDecoder().decode([PasskeyRecord].self, from: data) {
-            records = decoded
+        guard let file, let data = try? Data(contentsOf: file) else { return }
+        do {
+            records = try JSONDecoder().decode([PasskeyRecord].self, from: data)
+        } catch {
+            // 読めない記録を、次の保存で空の一覧に上書きしない（鍵は残るのに記録が消え、サイトに入れなくなる）。
+            // 改名して残し、空の一覧で続ける
+            let stamp = Int(Date().timeIntervalSince1970)
+            let broken = file.deletingLastPathComponent().appending(path: "passkeys.broken-\(stamp).json")
+            try? FileManager.default.moveItem(at: file, to: broken)
+            logger.error("passkeys.json を読めず、\(broken.lastPathComponent, privacy: .public) として残した")
         }
     }
 

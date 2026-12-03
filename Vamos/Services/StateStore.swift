@@ -64,6 +64,12 @@ final class StateStore {
         for backup in [prevURL, dailyURL] {
             if let state = read(backup) {
                 logger.error("state.json を読めず、控え \(backup.lastPathComponent, privacy: .public) から読んだ")
+                // 読めなかった state.json は改名して残す。残したままだと、次の書き込みが日ごとの控えへ写して、
+                // 読める控えを壊れたもので上書きしてしまう（N-14）
+                if fm.fileExists(atPath: stateURL.path) {
+                    let broken = directory.appending(path: "state.broken-\(Self.stamp(now())).json")
+                    try? fm.moveItem(at: stateURL, to: broken)
+                }
                 return LoadResult(state: state.repaired(), notice: "前回の状態を読めなかったため、控えから復元しました。")
             }
         }
