@@ -372,7 +372,8 @@ final class ThreatHuntWebTests {
         }
         // 調整：元は確認も出さないことを期待していたが、直した形は、操作なしのダウンロードを捨てずに預かり、表示中のタブにすぐ確認を出す
         // （9.11。1 タブ 3 件まで預かり、残りは断る）。最初のものは危ない種類で、確認にそのことも書く
-        #expect(r.shownView.prompts.count == 1)
+        let diagnosis = "預かり \(r.runtime.heldDownloadCount(r.shown))、一覧 \(r.runtime.downloads.items.map { "\($0.filename):\($0.status)" })、表示中 \(r.browser.isDisplayed(r.shown))"
+        #expect(r.shownView.prompts.count == 1, "\(diagnosis)")
         #expect(r.runtime.heldDownloadCount(r.shown) <= TabRuntime.maxHeldDownloads)
         let message = r.shownView.prompts.first?.spec.message ?? ""
         #expect(message.contains("invoice.pdf.command") && message.contains("コマンド"), "\(message)")
@@ -517,11 +518,19 @@ final class ThreatHuntWebTests {
         let r = try makeRuntime()
         await show("<p>top</p>", at: "https://popup.example/", in: r.shownView)
         let before = r.browser.state.spaces.flatMap(\.tabs).count
+        let beforeIDs = Set(r.browser.state.spaces.flatMap(\.tabs).map(\.id))
         // callAsyncJavaScript は利用者の操作として動く（本物のクリックの代わり）
+        // window.open は 1 回ずつアプリの答えを待つ。全体のテストでほかのテストがメインを 1 秒より長く使うと、続く window.open は
+        // 1 秒あとに判定され、決まりのとおり（操作の見えない窓は 1 秒に 1 枚）もう 1 枚開く。かかった秒数の分だけ許す
+        let started = Date()
         _ = try? await runJS(r.shownView.webView, "for (let i = 0; i < 10; i++) window.open('about:blank#' + i); return true")
+        let burst = Date().timeIntervalSince(started)
         _ = await waitUntil(timeout: .seconds(3)) { r.browser.state.spaces.flatMap(\.tabs).count > before + 1 }
         let opened = r.browser.state.spaces.flatMap(\.tabs).count - before
-        #expect(opened <= 1, "1 回の操作で \(opened) 枚の窓（タブ）を開いた")
+        let added = r.browser.state.spaces.flatMap(\.tabs).filter { !beforeIDs.contains($0.id) }
+        let detail = added.map { "\($0.url.absoluteString) opener=\(String(describing: r.browser.opener(of: $0.id)))" }.joined(separator: " | ")
+        let input = String(describing: r.shownView.webView.lastUserInput.map { Date().timeIntervalSince($0) })
+        #expect(opened <= 1 + Int(burst), "1 回の操作で \(opened) 枚の窓（タブ）を開いた（\(String(format: "%.1f", burst)) 秒で）：\(detail)、最後の入力から \(input) 秒")
     }
 }
 

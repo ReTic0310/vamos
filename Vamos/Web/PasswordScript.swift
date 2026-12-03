@@ -44,6 +44,19 @@ enum PasswordScript {
       const isPassword = (el) => isInput(el) && el.type === 'password';
       const isText = (el) => isInput(el) && (el.type === 'text' || el.type === 'email' || el.type === 'tel');
       const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+      // 利用者に見えている（大きさがあり、透明でなく、画面の外へ出していない）
+      const shown = (el) => {
+        if (!visible(el)) return false;
+        const r = el.getBoundingClientRect();
+        // 位置は文書の座標で見る（スクロールして見えなくなっただけの欄は見えているものとする）
+        const left = r.left + scrollX, top = r.top + scrollY;
+        if (r.width < 4 || r.height < 4 || left + r.width <= 0 || top + r.height <= 0) return false;
+        if (left >= document.documentElement.scrollWidth || top >= document.documentElement.scrollHeight) return false;
+        for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+          if (parseFloat(getComputedStyle(node).opacity) < 0.1) return false;
+        }
+        return true;
+      };
       const tokens = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
       const scopeOf = (el) => el.form || el.getRootNode();
       const inputsOf = (scope) => scope.elements ? Array.from(scope.elements).filter(isInput) : Array.from(scope.querySelectorAll('input'));
@@ -234,6 +247,8 @@ enum PasswordScript {
           let user = null, pw = null;
           if (isPassword(el)) { pw = el; user = usernameFor(el); }
           else { user = el; pw = passwordFor(el); }
+          // 選んだ欄でないパスワード欄は、見えているときだけ入れる（隠した欄・画面の外の欄・透明な欄にパスワードを入れさせない）
+          if (pw && pw !== el && !shown(pw)) pw = null;
           if (user && username) setValue(user, username);
           if (pw && password) setValue(pw, password);
           closeMenu();

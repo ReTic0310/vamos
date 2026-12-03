@@ -113,6 +113,12 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
     private weak var menuView: PasswordMenuView?
     /// ID だけを先に送る画面で送った ID（次の画面のパスワードと組にする）。Web 表示ごと
     private var recentUsername: [ObjectIdentifier: (site: String, username: String, at: Date)] = [:]
+    /// 保存・更新の確認を出しているタブの Web 表示。1 つのタブで 1 度に 1 つ（ページが送信を繰り返して確認を積ませない）
+    private var pendingSavePrompts: Set<ObjectIdentifier> = []
+    /// 保存・更新を尋ねるのは、ページの中の本物の操作（クリック・キー）からこの秒数のうちの送信だけ（9.12）
+    static let saveGestureWindow: TimeInterval = 120
+    /// 候補を新しく開いてよい、本物の操作からの秒数
+    static let menuGestureWindow: TimeInterval = 2
     private let logger = Logger(subsystem: "Vamos", category: "Passwords")
 
     init(store: PasswordStore) {
@@ -190,7 +196,11 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
                           profileID: context.profileID, tabID: context.tabID, rect: rect)
         lastField = field
         let entries = suggestions(for: field)
-        guard context.displayed, !entries.isEmpty else {
+        // 新しく開くのは、本物のクリック・キー（Tab）のすぐあとのフォーカスだけ。ページの `el.focus()` は本物のフォーカスとして
+        // 届くので、操作なしに開かせない（開いている同じ欄の位置の知らせ直しは通す）
+        let reopening = menu.map { $0.field.webView === webView && $0.field.id == id } ?? false
+        let recentInput = (webView as? VamosWebView)?.lastUserInput.map { Date().timeIntervalSince($0) <= Self.menuGestureWindow } ?? false
+        guard context.displayed, !entries.isEmpty, reopening || recentInput else {
             if menu?.field.webView === webView { hideMenu(notifyPage: false) }
             return false
         }
@@ -328,6 +338,17 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
             sameAsStored: { [store] entry, given in store.isSame(entry.id, password: given) })
         onDecision?(decision)
         guard decision != .none, let tabID = context.tabID, let view = promptHost?(tabID) else { return }
+        // 操作のないページが送信を作って、保存・更新（保存してあるパスワードの置き換え）を尋ねさせない
+        guard let input = (webView as? VamosWebView)?.lastUserInput, Date().timeIntervalSince(input) <= Self.saveGestureWindow else {
+            logger.notice("利用者の操作なしの送信なので、パスワードの保存を尋ねない")
+            return
+        }
+        let key = ObjectIdentifier(webView)
+        guard pendingSavePrompts.insert(key).inserted else {
+            logger.notice("保存の確認を出しているので、続く送信は尋ねない")
+            return
+        }
+        defer { pendingSavePrompts.remove(key) }
         let account = username.isEmpty ? String(localized: "（ユーザー名なし）") : username
         switch decision {
         case .none:

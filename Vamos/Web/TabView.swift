@@ -81,8 +81,10 @@ final class TabView: NSView {
         menu.translatesAutoresizingMaskIntoConstraints = true
         // 位置はページが知らせた値なので、タブの表示の外（サイドバーや URL バーの上）には出さない
         let y = min(max(fitsBelow ? below : above, 8), max(8, bounds.height - height - 8))
-        menu.frame = NSRect(x: x, y: y, width: width, height: height)
-        if menu.superview !== self { addSubview(menu, positioned: .above, relativeTo: webView) }
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        let moved = menu.frame != frame
+        menu.frame = frame
+        if menu.superview !== self { addSubview(menu, positioned: .above, relativeTo: webView) } else if moved { menu.restartInputDelay() }
         menu.needsDisplay = true
         passwordMenu = menu
     }
@@ -177,6 +179,9 @@ final class TabView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: - 確認
+
+    /// 待っている確認の数（出しているものは含まない。テスト用）
+    var queuedPromptCount: Int { queue.count }
 
     /// 確認を出して答えを待つ。1 つのタブで同時に出す確認は 1 つまでとし、残りは順に出す
     func ask(_ spec: PromptView.Spec) async -> PromptView.Answer {

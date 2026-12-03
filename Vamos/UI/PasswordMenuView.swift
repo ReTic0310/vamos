@@ -119,6 +119,11 @@ final class PasswordMenuView: CardView {
         shownAt = window == nil ? nil : .now
     }
 
+    /// 出し直した・動かした：押せるまでの待ちを始め直す（ページが欄を動かして、利用者の押す先に候補を持ってこさせない）
+    func restartInputDelay() {
+        shownAt = window == nil ? nil : .now
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let shownAt, ContinuousClock.now - shownAt >= Self.inputDelay else { return }
         let point = convert(event.locationInWindow, from: nil)

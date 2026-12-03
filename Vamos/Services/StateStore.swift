@@ -318,6 +318,8 @@ final class StateStore {
         latest = nil
         pending?.cancel()
         pending = nil
+        // 締め切りも外す（残すと、以後の scheduleSave がどれも「もっと早い予約がある」とみなして何も予約しない）
+        pendingDeadline = nil
         let stateURL = stateURL, mirrorURL = mirrorURL, prevURL = prevURL, dailyURL = dailyURL
         let directory = directory, snapshots = snapshots, logger = logger
         let date = now()

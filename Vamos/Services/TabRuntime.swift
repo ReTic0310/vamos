@@ -80,6 +80,10 @@ final class TabRuntime: NSObject {
     private var pendingHolds: [UUID: [(url: URL, repeated: Bool)]] = [:]
     /// 外のアプリを開く確認を出しているタブ（1 タブ 1 件まで。重ねて来た依頼は黙って捨てる。N-07）
     private var pendingExternal: Set<UUID> = []
+    /// フォームの送り直しを尋ねているタブ（1 つのタブで 1 度に 1 つ）
+    private var pendingResubmission: Set<UUID> = []
+    /// 埋め込まれた部分からのダウンロードを、今の確認で利用者が許したタブ（次の操作の数の判定で 1 度だけ使う）
+    private var confirmedFrameDownloads: Set<UUID> = []
     /// 1 つのタブで預かるダウンロードの数の上限。超えた分は断る（裏のタブが大量に始めても、確認を積み上げない）
     static let maxHeldDownloads = 3
     /// ページの `window.print()` で印刷の画面を出した時刻（続けて出させない）
@@ -96,6 +100,9 @@ final class TabRuntime: NSObject {
     /// POST の結果の、戻る・進むの項目（タブごと）。WebKit の `interactionState` は各項目の POST の本文（パスワードを含む）を
     /// そのまま持つので、これが戻る・進むの一覧に残っているあいだは、タブの状態をディスクに書かない（9.4）
     private var postItems: [UUID: [WKBackForwardListItem]] = [:]
+    /// 中の枠（iframe）で POST を送ったタブ。WebKit の状態は枠ごとの POST の本文も持ち（テストで確かめた）、どの項目に入ったかは
+    /// アプリから分からないので、WebView を閉じるまでタブの状態を書かない（9.4）
+    private var subframePost: Set<UUID> = []
     /// POST のためにタブの状態を書かずにアンロードしたタブ。選び直したら、今の URL を GET で開き直す（フォームを送り直さない）
     private var restoreByURL: Set<UUID> = []
     /// 保存した状態（tabs/<ID>.state）から戻して、まだ一番上の枠の移動を判定していないタブ。前の版が書いた状態は POST の本文を
@@ -533,7 +540,10 @@ final class TabRuntime: NSObject {
             if Task.isCancelled { return }
             // 待つあいだに閉じた・開いた・許可を取り消したものは飛ばす
             guard notificationPreloadCandidates().contains(id) else { continue }
+            // 利用者が開いたのではない読み込みなので「ブラウザが始めた移動」の印を付けない（裏で始まるダウンロードは預かる。9.11）
+            let created = views[id] == nil
             preload(id)
+            if created { browserNavigation[id] = nil }
         }
     }
 
@@ -724,6 +734,8 @@ final class TabRuntime: NSObject {
             lastRecorded[id] = nil
             pendingPost.remove(id)
             postItems[id] = nil
+            subframePost.remove(id)
+            confirmedFrameDownloads.remove(id)
             restoredFromState.remove(id)
             view.dismissPrompts()
             view.removeFromSuperview()
@@ -808,6 +820,7 @@ final class TabRuntime: NSObject {
 
     /// 戻る・進むの一覧（今の項目を含む）に、POST の結果の項目があるか。一覧から外れた項目は忘れる
     private func hasPostItem(_ id: UUID, in webView: WKWebView) -> Bool {
+        if subframePost.contains(id) { return true }
         guard let items = postItems[id], !items.isEmpty else { return false }
         let list = webView.backForwardList
         let present = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
@@ -854,6 +867,9 @@ final class TabRuntime: NSObject {
     func noteUserActivation(_ id: UUID) {
         markBrowserNavigation(id)
     }
+
+    /// 次の一番上の枠の移動に「ブラウザが始めた移動」の印があるか（テスト用）
+    func hasBrowserNavigationMark(_ id: UUID) -> Bool { browserNavigation[id] != nil }
 
     /// 次の一番上の枠の移動をブラウザが始める（9.11）。印は次の一番上の枠の移動の判定の最初に使い切る
     private func markBrowserNavigation(_ id: UUID) {
@@ -1111,7 +1127,7 @@ extension TabRuntime: WKNavigationDelegate {
         }
         // フォームの送り直し（POST の結果の再読み込み、POST の結果へ戻る・進む）は黙って送らない。表示中なら尋ね、裏のタブでは止める（9.4）
         if Self.isFormResubmission(action) {
-            guard await confirmFormResubmission(id, webView: webView) else { return .cancel }
+            guard await confirmFormResubmission(id, webView: webView, target: url) else { return .cancel }
         }
         // 新しい窓を開く移動（target=_blank など。targetFrame が nil）は、開いた元のページは移らない。
         // 開いた元の広告ブロック・確定前のオリジン・重みは変えない（窓は自分の移動の判定で、自分の置き場に付ける。9.10）
@@ -1133,6 +1149,8 @@ extension TabRuntime: WKNavigationDelegate {
         // POST を送る一番上の枠の移動。確定したら、その項目を POST の結果として覚える（タブの状態に本文を書かないため）
         if isMainFrame {
             if action.request.httpMethod?.uppercased() == "POST" { pendingPost.insert(id) } else { pendingPost.remove(id) }
+        } else if action.request.httpMethod?.uppercased() == "POST" {
+            subframePost.insert(id)
         }
         // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
         if isMainFrame {
@@ -1160,14 +1178,30 @@ extension TabRuntime: WKNavigationDelegate {
         return action.navigationType == .backForward || action.navigationType == .reload
     }
 
-    /// 表示中のタブで、フォームを送り直すかを尋ねる。裏のタブでは尋ねずに止める。答えを待つあいだにタブを閉じたら止める
-    private func confirmFormResubmission(_ id: UUID, webView: WKWebView) async -> Bool {
+    /// ブラウザが始めた戻る・進む・再読み込みから、フォームの送り直しの判定までの長さ
+    static let formResubmissionTraversalWindow: TimeInterval = 10
+
+    /// 表示中のタブで、フォームを送り直すかを尋ねる。裏のタブでは尋ねずに止める。答えを待つあいだにタブを閉じたら止める。
+    /// 尋ねるのは、利用者が始めた戻る・進む・再読み込み（ブラウザの操作か、ページの中の本物のクリック・キー）のときだけ。
+    /// ページのスクリプトの `history.back()`・`location.reload()` は尋ねずに止める（別のサイトへ移ったあとに戻らせて、
+    /// 前のサイトへの POST を送らせない。繰り返して確認を積ませない）。1 つのタブで尋ねるのは 1 度に 1 つ。
+    /// 示すオリジンは、今のページではなく POST の送り先
+    private func confirmFormResubmission(_ id: UUID, webView: WKWebView, target: URL?) async -> Bool {
         guard isDisplayed(id), let view = tabView(of: webView) else {
             logger.notice("裏のタブのフォームの送り直しを止めた")
             return false
         }
+        let vamos = webView as? VamosWebView
+        guard vamos?.consumeBrowserTraversal(within: Self.formResubmissionTraversalWindow) == true
+                || vamos?.consumeUserAction(.formResubmission) == true else {
+            logger.notice("ページが始めたフォームの送り直しを止めた")
+            return false
+        }
+        guard !pendingResubmission.contains(id) else { return false }
+        pendingResubmission.insert(id)
+        defer { pendingResubmission.remove(id) }
         let answer = await view.ask(.init(
-            origin: Self.originKey(webView.url) ?? webView.url?.host() ?? "",
+            origin: Self.originKey(target) ?? target?.host() ?? "",
             message: String(localized: "フォームをもう一度送信しますか？"),
             buttons: [String(localized: "キャンセル"), String(localized: "再送信")],
             cancelIndex: 0
@@ -1191,8 +1225,11 @@ extension TabRuntime: WKNavigationDelegate {
     /// 同じ操作の 2 件目からと、操作のないものは預かり、すぐにタブに確認を出す（Chrome の「複数のファイルのダウンロード」。
     /// ページが読み込んだだけで、間を空けて何件でも保存させない）。`repeated` は同じ操作の 2 件目以降か（確認の文を変える）
     func gateByUserAction(_ decision: DownloadDecision, id: UUID, webView: WKWebView, byBrowserNavigation: Bool) -> (DownloadDecision, repeated: Bool) {
+        // 確認で許した印は、この判定で必ず使い切る（残すと、あとの別のダウンロードが操作なしに通る）
+        let confirmed = confirmedFrameDownloads.remove(id) != nil
         guard decision == .allow, isDisplayed(id), !byBrowserNavigation else { return (decision, false) }
         guard let view = webView as? VamosWebView else { return (.deny, false) }
+        if confirmed { return (.allow, false) }
         if view.consumeUserAction(.download) { return (.allow, false) }
         let repeated = view.recentUserAction() != nil
         logger.notice("表示中のタブのダウンロードを、利用者の操作 1 回につき 1 件を超えたので預かった")
@@ -1270,6 +1307,8 @@ extension TabRuntime: WKNavigationDelegate {
         ))
         guard answer.button == 1 else { return false }
         allowedDownloadSites.insert(site)
+        // 今聞いて利用者が許したので、このダウンロードは操作の数で預からない（2 度目の確認を出さない）
+        confirmedFrameDownloads.insert(id)
         return true
     }
 
@@ -1518,13 +1557,15 @@ extension TabRuntime: WKUIDelegate {
                 logger.notice("1 回の操作で 2 枚目の窓を開こうとしたので断った")
                 return false
             }
+            // 操作で開いた窓も時刻を残す（その操作が 5 秒を過ぎた直後に、操作の見えない窓として続けて開かせない）
+            view.lastPopup = now
             return true
         }
-        if let last = view.lastUnattributedPopup, now.timeIntervalSince(last) < Self.unattributedPopupInterval {
+        if let last = view.lastPopup, now.timeIntervalSince(last) < Self.unattributedPopupInterval {
             logger.notice("続けて窓を開こうとしたので断った")
             return false
         }
-        view.lastUnattributedPopup = now
+        view.lastPopup = now
         return true
     }
 

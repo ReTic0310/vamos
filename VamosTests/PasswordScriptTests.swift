@@ -227,7 +227,8 @@ final class PasswordServiceTests {
         configuration.setURLSchemeHandler(pages, forURLScheme: "vamostest")
         configuration.userContentController.addScriptMessageHandler(passwords, contentWorld: PasswordScript.world, name: PasswordScript.handlerName)
         configuration.userContentController.addUserScript(PasswordScript.userScript)
-        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let webView = VamosWebView(tabID: UUID(), configuration: configuration)
+        webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         let waiter = LoadWaiter()
         webView.navigationDelegate = waiter
         webView.load(URLRequest(url: URL(string: "vamostest://a.example/")!))
@@ -235,7 +236,8 @@ final class PasswordServiceTests {
 
         // 読み込んだだけでは何も入れない
         #expect(try await webView.callAsyncJavaScript("return document.getElementById('pw').value", contentWorld: .page) as? String == "")
-        // 一番上の枠：同じオリジンの候補だけが出て、選ぶと入る
+        // 一番上の枠：同じオリジンの候補だけが出て、選ぶと入る（候補は本物のクリックのすぐあとのフォーカスで出る）
+        webView.noteUserInput()
         _ = try await webView.callAsyncJavaScript("document.getElementById('pw').focus()", contentWorld: .page)
         #expect(await wait { passwords.menu != nil })
         let main = try #require(passwords.lastField)

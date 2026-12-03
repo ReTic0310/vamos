@@ -20,6 +20,13 @@ struct PasskeyRequest: Equatable {
     /// 認証：`allowCredentials`
     var allow: [Data] = []
 
+    /// サイトが渡すアカウントの名前を、確認や一覧に出せる形にする。改行・制御文字・書式の文字（向きを変える文字など）を除き、
+    /// 64 文字までにする（ページが確認の文に行を足して、ブラウザの言葉のように見せない）
+    static func displayName(_ raw: String?) -> String {
+        let kept = (raw ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }
+        return String(String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespaces).prefix(64))
+    }
+
     init?(_ body: Any?) {
         guard let body = body as? [String: Any], let kind = (body["type"] as? String).flatMap(Kind.init(rawValue:)),
               let options = body["publicKey"] as? [String: Any],
@@ -35,8 +42,8 @@ struct PasskeyRequest: Equatable {
             rpID = rp?["id"] as? String
             let user = options["user"] as? [String: Any]
             userID = (user?["id"] as? String).flatMap(Base64URL.decode)
-            userName = String((user?["name"] as? String ?? "").prefix(256))
-            userDisplayName = String((user?["displayName"] as? String ?? "").prefix(256))
+            userName = Self.displayName(user?["name"] as? String)
+            userDisplayName = Self.displayName(user?["displayName"] as? String)
             algorithms = (options["pubKeyCredParams"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["alg"] as? Int }
             exclude = ids("excludeCredentials")
         case .get:

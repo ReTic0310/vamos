@@ -226,14 +226,14 @@ sequenceDiagram
 
 | 保存先 | 書く者 | 書く時機 | スレッド・キュー | 書き方と守り | プライベート |
 | --- | --- | --- | --- | --- | --- |
-| `state.json` | StateStore（`Browser.persist` から） | 変更から 0.5 秒後にまとめて（Services/StateStore.swift:212-221）、終了・スリープは同期（:224-229） | エンコードも書き込みも直列キュー `Vamos.StateStore`（:30、232-237）。同期のときはメインがそのキューを `sync` で待つ（:236） | 一時ファイル → `F_FULLFSYNC` → `rename` → ディレクトリの fsync（Services/DurableFile.swift:10-46）。書く前に読み戻せるか確かめ、だめなら `state.unreadable.json` に置いて元は残す（Services/StateStore.swift:264-271） | 書かない（App/PrivateSession.swift:28） |
+| `state.json` | StateStore（`Browser.persist` から、変更の種類つき） | 構造の変更は 0.5 秒、題名と URL だけの変更は 15 秒まとめて（`StateStore.scheduleSave(_:change:)`。待っている間に構造の変更が来たら 0.5 秒に縮める）、終了・スリープは同期（:224-229） | エンコードも書き込みも直列キュー `Vamos.StateStore`（:30、232-237）。同期のときはメインがそのキューを `sync` で待つ（:236） | 一時ファイル → `F_FULLFSYNC` → `rename` → ディレクトリの fsync（Services/DurableFile.swift:10-46）。書く前に読み戻せるか確かめ、だめなら `state.unreadable.json` に置いて元は残す（Services/StateStore.swift:264-271） | 書かない（App/PrivateSession.swift:28） |
 | `state.mirror.json` | 同上 | 毎回 `state.json` のあと | 同上 | 同上（:279） | 書かない |
 | `state.prev.json` | StateStore.load | 起動時に読めた直後の写し | メイン | DurableFile（:92） | — |
 | `state.daily.json` | writeJob | その日の最初の書き込みの前 | `Vamos.StateStore` | DurableFile（:257-263） | — |
 | `backups/state-<日時>_s<n>.json` | writeJob → Snapshots | その時間の最初の書き込み | `Vamos.StateStore` | 24 時間は 1 時間ごと、7 日は 1 日ごと、計 64 MB まで（Services/DurableFile.swift:90-189）。履歴を消したとき・プロファイルを消したときは、`StateStore.replaceBackups` が今の状態を書いてから、prev・daily・世代の控えを今の状態の写し 1 つずつに置き換え、`state.v<N>.json`・`state.unreadable.json`・`state.*broken-*` を消す（`queue.sync`） | — |
 | `state.v<N>.json` | StateMigration | 版の移行の前に 1 回 | 読む側（メイン） | DurableFile（Services/StateStore.swift:163-169） | — |
 | `state.broken-*`、`*.broken-*` | DurableFile.moveAside | 読めなかったとき | 呼んだ側 | 改名、だめなら写す（Services/DurableFile.swift:57-74） | — |
-| `tabs/<ID>.state`（`interactionState`） | TabRuntime | アンロード時（`discard` の `removeSavedState: false`）、終了・スリープ（Services/TabRuntime.swift:613-624、669-680） | メイン | `Data.write(.atomic)`（fsync なし）（:676）。戻したら消す（:232）。閉じたら消す（:620-621）。起動時に持ち主のないものを消す（:683-691） | 書かない（:618-619、674） |
+| `tabs/<ID>.state`（`interactionState`） | TabRuntime | アンロード時（`discard` の `removeSavedState: false`）、終了・スリープ（Services/TabRuntime.swift:613-624、669-680） | メイン | `Data.write(.atomic)`（fsync なし）。戻る・進むの一覧に POST の結果の項目があるタブと、8 MB を超える状態は書かず、前の記録も消して、次は今の URL を GET で開く（`restoreByURL`。POST の本文＝パスワードをディスクに残さない）。戻したら消す（:232）。閉じたら消す（:620-621）。起動時に持ち主のないものを消す（:683-691） | 書かない（:618-619、674） |
 | `history.sqlite`（＋ -wal・-shm） | HistoryStore → HistoryDatabase（開く・確かめる・作り直すのもキューの上。読み込みが届くまでの記録はメインで溜めて、届いてから流す） | ページの確定・題名の変更のたび、Arc の履歴の取り込み | 直列キュー `Vamos.History`（Services/HistoryStore.swift:160-161）。メインのメモリ上の写しが先に変わる（:77-89） | WAL、`synchronous=NORMAL`、`secure_delete=ON`（:200-203）。消したあと `wal_checkpoint(TRUNCATE)`（:541）。1 年で消す（:44）。壊れていたら脇へ残して作り直す（:166-195） | 記録しない（プライベートの TabRuntime に `onCommit` を付けない。App/PrivateSession.swift:19-30） |
 | `passwords.json` | PasswordStore | 保存・更新・削除・取り込みの最後はすぐ。使った日時（`markUsed`）は 5 秒まとめて書き、終了・スリープで `flush`（AppSession.saveEverything） | メイン（`@MainActor`。DurableFile の `F_FULLFSYNC` もメイン） | DurableFile。読めないファイルは改名して残し、控えから戻す（:91-117） | 使った日時を書かない（Services/Passwords/PasswordService.swift:267） |
 | `backups/passwords-*.json` | PasswordStore | 中身が変わった書き込みのたび（使った日時だけの書き込みでは取らない）。削除・プロファイルの削除のあとは、ほかの世代から消した記録を除いて書き直す（`Snapshots.rewriteAll`、読めない控えは消す） | メイン | Snapshots | — |
@@ -244,6 +244,7 @@ sequenceDiagram
 | Secure Enclave の鍵（パスキー） | PasskeyStore.makeKey | 作成時 | メイン | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`、`.privateKeyUsage`・`.userPresence`（:196-201）。Secure Enclave のない Mac だけキーチェーン「Vamos Passkeys」（:205-216、237-245） | — |
 | `routing.json` | SpaceRouter | 変更のあと裏で（`scheduleSave`）、終了・スリープは同期（Services/SpaceRouter.swift:286-294） | 直列キュー `Vamos.SpaceRouter.save`（:43）。同期のときはメインが `sync` で待つ（:291） | DurableFile。1 時間に 1 回 `backups/routing-*.json`（:297-307）。読めなければ改名して控えから戻す（:56-70） | 学ばない（App/WindowManager.swift:40-42） |
 | `icons/<ホスト>.png` | FaviconStore | 読み込みの完了時（7 日に 1 回まで）、ピン留め・お気に入りの先取り | メイン（画像の変換だけ `Task.detached`） | `Data.write(.atomic)`。プロファイルで分けない。履歴を消したとき・プロファイルを消したとき（`AppSession.forgetTraces`）に、どこにも使われないホストのものを消す。起動時に 60 日より古く、サイドバー・アーカイブに出ていないものを裏で消す（`FaviconStore.pruneUnused`） | 書かない（`persistent: false`） |
+| 履歴の検索の索引 | HistorySearch（CommandBarModel が候補・補完に使う） | 履歴を読み込んだときに裏で作る。消したとき（`replaceAll`）は残りからメインでその場で作り直す。記録・1 件の削除は差分（`upsert`・`remove`）として重ね、差分が 2000 件を超えたら作り直す | 読み込み時は `Task.detached`、使うのはメイン | メモリだけ。結果は全件を探すときと同じ（できるまでは全件を探す） | 使わない（プライベートは履歴がない） |
 | 縮小画像 | TabThumbnails | タブを離れるとき・一覧を出す直前 | メイン | メモリだけ 12 枚 | 自分の TabRuntime の中だけ |
 | 広告ブロック `Blocker/state.json`・`raw/`・`current/`・WKContentRuleListStore | BlockerUpdater、ContentBlocker | 1 日 1 回の取り直し・初回のコンパイル | メイン（変換は `Task.detached`。Services/Blocker/BlockerUpdater.swift:197） | `.atomic`（:122、243）。新しい一式は `next/` に作ってから `current/` と入れ替える（:231-239）。コンパイル済みの規則は WebKit の `WKContentRuleListStore.default()`（Services/Blocker/ContentBlocker.swift:65） | 共有（読むだけ） |
 | サイトの権限 `permissions` | Browser.setPermission | 確認の答え | メイン → StateStore | `state.json` の一部（State/Browser.swift:808-813） | プライベートの Browser の中だけ（保存しない） |
@@ -258,7 +259,7 @@ sequenceDiagram
 flowchart LR
   U[利用者の操作・ページの知らせ] --> B[Browser のメソッド]
   B -->|commit| P[persist]
-  P --> SS[StateStore.scheduleSave<br>0.5 秒まとめる]
+  P --> SS[StateStore.scheduleSave<br>構造 0.5 秒・題名と URL 15 秒]
   SS -->|Vamos.StateStore キュー| W[encode → 読み戻し確認 → state.json → mirror → 控え]
   B -->|onEvent| AS[AppSession.handle]
   AS --> TR[TabRuntime: preload / load / discard / removeDataStore]

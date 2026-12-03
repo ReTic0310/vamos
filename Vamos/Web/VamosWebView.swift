@@ -131,12 +131,49 @@ final class VamosWebView: WKWebView {
     enum UserActionUse: Hashable {
         case download
         case popup
+        case formResubmission
+    }
+
+    /// 利用者（ツールバー・メニュー・スワイプ・タブの立て直し）が始めた戻る・進む・再読み込みの時刻。
+    /// ページの `history.back()`・`location.reload()` はここを通らない。フォームの送り直しを尋ねるかの判定に使う（9.4）
+    private var lastBrowserTraversal: Date?
+
+    @discardableResult override func goBack() -> WKNavigation? {
+        lastBrowserTraversal = Date()
+        return super.goBack()
+    }
+
+    @discardableResult override func goForward() -> WKNavigation? {
+        lastBrowserTraversal = Date()
+        return super.goForward()
+    }
+
+    @discardableResult override func go(to item: WKBackForwardListItem) -> WKNavigation? {
+        lastBrowserTraversal = Date()
+        return super.go(to: item)
+    }
+
+    @discardableResult override func reload() -> WKNavigation? {
+        lastBrowserTraversal = Date()
+        return super.reload()
+    }
+
+    @discardableResult override func reloadFromOrigin() -> WKNavigation? {
+        lastBrowserTraversal = Date()
+        return super.reloadFromOrigin()
+    }
+
+    /// ブラウザが始めた戻る・進む・再読み込みを、`window` 秒のうちなら 1 度だけ使う
+    func consumeBrowserTraversal(within window: TimeInterval, now: Date = Date()) -> Bool {
+        guard let time = lastBrowserTraversal, now.timeIntervalSince(time) <= window else { return false }
+        lastBrowserTraversal = nil
+        return true
     }
 
     /// 用途ごとに、最後に使った操作の時刻（WebView と一緒に消える）
     private var usedUserActions: [UserActionUse: Date] = [:]
-    /// 本物の操作が見えないまま WebKit が通した窓を、最後に開いた時刻（TabRuntime の窓の判定）
-    var lastUnattributedPopup: Date?
+    /// このページが最後に窓を開いた時刻（TabRuntime の窓の判定。操作の見えない窓は、この 1 秒後まで開かせない）
+    var lastPopup: Date?
 
     /// 本物の操作から `userActionWindow` 秒のうちなら、その操作の時刻
     func recentUserAction(now: Date = Date()) -> Date? {

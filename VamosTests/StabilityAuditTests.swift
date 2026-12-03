@@ -266,11 +266,21 @@ final class StabilityAuditTests {
             privateSession = s
             webView = w
             tabView = s.runtime.view(for: id)
-            c.window?.close()
+            // 閉じる処理が自動解放に預けた参照は、アプリでは RunLoop の 1 周ごとに手放す。全体のテストでは並ぶテストの仕事が
+            // メインに続き、RunLoop が回らないまま預けた参照が残るので、ここで手放す（アプリの動きと同じにする）
+            autoreleasepool { c.window?.close() }
         }()
         #expect(await released { privateSession })
         #expect(await released { controller })
-        #expect(await released { window })
+        let windowReleased = await released { window }
+        let state = window.map { w in
+            "visible=\(w.isVisible) inApp=\(NSApp.windows.contains { $0 === w }) rc=\(CFGetRetainCount(w)) "
+                + "delegate=\(String(describing: w.delegate)) content=\(String(describing: w.contentView.map { type(of: $0) })) "
+                + "controller=\(String(describing: w.windowController)) sheets=\(w.sheets.count) parent=\(String(describing: w.parent))"
+        } ?? ""
+        // 遅れて手放すのか、手放さないのかを分ける
+        let later = windowReleased ? true : await waitUntil(timeout: .seconds(60)) { window == nil }
+        #expect(windowReleased, "閉じた窓が残っている：\(state)、さらに 60 秒待って\(later ? "手放した" : "まだ残る")")
         #expect(await released { webView })
         #expect(await released { tabView })
     }

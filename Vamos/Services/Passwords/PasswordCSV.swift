@@ -140,13 +140,19 @@ enum PasswordCSV {
     static func records(_ text: String, unterminated: inout Bool) -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
-        var field = ""
+        var field = String.UnicodeScalarView()
         var quoted = false
-        var iterator = Array(text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text).makeIterator()
-        var pending: Character? = nil
-        func next() -> Character? {
+        // 文字（書記素）ではなく Unicode のスカラーで分ける。欄が結合文字（U+0301 など）で始まると、文字では前のカンマ・引用符と
+        // 1 文字にまとまり、区切りと分からなくなる
+        var iterator = (text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text).unicodeScalars.makeIterator()
+        var pending: Unicode.Scalar? = nil
+        func next() -> Unicode.Scalar? {
             if let c = pending { pending = nil; return c }
             return iterator.next()
+        }
+        func endField() {
+            row.append(String(field))
+            field = String.UnicodeScalarView()
         }
         while let c = next() {
             if quoted {
@@ -165,20 +171,19 @@ enum PasswordCSV {
             case "\"" where field.isEmpty:
                 quoted = true
             case ",":
-                row.append(field)
-                field = ""
-            case "\n", "\r\n", "\r":
-                row.append(field)
+                endField()
+            case "\r", "\n":
+                if c == "\r", let following = next(), following != "\n" { pending = following }
+                endField()
                 rows.append(row)
                 row = []
-                field = ""
             default:
                 field.append(c)
             }
         }
         unterminated = quoted
         if !field.isEmpty || !row.isEmpty {
-            row.append(field)
+            endField()
             rows.append(row)
         }
         return rows

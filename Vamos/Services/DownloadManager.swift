@@ -176,6 +176,9 @@ final class DownloadManager: NSObject {
     nonisolated static let dangerousExtensions: Set<String> = [
         "command", "terminal", "tool", "fileloc", "webloc", "inetloc", "scpt", "applescript", "scptd", "workflow",
         "jar", "action", "definition", "prefpane", "osax", "mpkg", "pkg", "app",
+        // 開くと設定（証明書・VPN・プロキシ）を入れる・ショートカットを取り込む・システムやアプリに読み込まれる部品
+        "mobileconfig", "shortcut", "wflow", "saver", "qlgenerator", "mdimporter", "plugin", "bundle", "kext",
+        "systemextension", "appex", "xpc", "service", "mailbundle", "dylib",
     ]
 
     /// 危ない種類のファイル名か（保存する名前で見る。大文字と小文字は区別しない）

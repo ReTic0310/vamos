@@ -12,6 +12,8 @@ import WebKit
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)))
 struct FormResubmitTests {
     static let password = "hunter2-secret"
+    /// ID とパスワードの欄だけのログインの画面
+    static let loginLikeHTML = "<form><input id=user type=email name=email><input id=pw type=password name=password></form>"
 
     /// 送られた要求を覚える、小さな銀行のサイト
     @MainActor final class FormServer: NSObject, WKURLSchemeHandler {
@@ -40,6 +42,7 @@ struct FormResubmitTests {
             case "/login":
                 html = "<title>Login</title><form id=f method=post action='/transfer'><input name=user value=alice>"
                     + "<input type=password name=pass id=pass><input name=amount value=5000></form>"
+            case "/frame": html = "<title>Frame</title><iframe src='/login'></iframe>"
             case "/transfer": html = "<title>Sent</title><p>transfer done</p><a id=next href='/other'>next</a>"
             default: html = "<title>Other</title>"
             }
