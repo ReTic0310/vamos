@@ -182,7 +182,8 @@ enum PasswordScript {
       };
       const targetOf = (e) => (e.composedPath ? e.composedPath()[0] : e.target);
 
-      // 候補の一覧は本物の操作（利用者のクリック・Tab、ブラウザの autofocus）のときだけ出す。ページのスクリプトが送る
+      // 候補の一覧は本物の操作（利用者のクリック・Tab）のときだけ出す（アプリ側でも、本物のクリック・キーから 2 秒のうちかを確かめる。
+      // autofocus やページの el.focus() だけでは出さず、欄をクリックすれば出す）。ページのスクリプトが送る
       // 合成した focusin・click（isTrusted が false）では出さない（透明な欄に一覧を出させ、ほかのクリックを当てさせない。9.7）
       document.addEventListener('focusin', (e) => { if (e.isTrusted) activate(targetOf(e)); }, true);
       document.addEventListener('click', (e) => {

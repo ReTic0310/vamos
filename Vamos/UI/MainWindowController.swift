@@ -1095,6 +1095,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hideTask?.cancel()
         urlBarHideTask?.cancel()
         onClose?(self)
+        // 閉じた窓は使い直さない。窓そのものを AppKit がしばらく持っていても、中身（サイドバーのタブの題名・アイコン、
+        // プライベートの閲覧の跡）は今すぐ手放す
+        let closing = notification.object as? NSWindow
+        DispatchQueue.main.async { [weak closing] in closing?.contentView = nil }
     }
 
     func windowDidResignKey(_ notification: Notification) {

@@ -372,6 +372,8 @@ final class ThreatHuntWebTests {
         }
         // 調整：元は確認も出さないことを期待していたが、直した形は、操作なしのダウンロードを捨てずに預かり、表示中のタブにすぐ確認を出す
         // （9.11。1 タブ 3 件まで預かり、残りは断る）。最初のものは危ない種類で、確認にそのことも書く
+        // 預かったものは WebKit が WKDownload にして保存先を聞いてきてから確認を出す（全体のテストではこれが遅れる）
+        _ = await waitUntil(timeout: .seconds(30)) { !r.shownView.prompts.isEmpty }
         let diagnosis = "預かり \(r.runtime.heldDownloadCount(r.shown))、一覧 \(r.runtime.downloads.items.map { "\($0.filename):\($0.status)" })、表示中 \(r.browser.isDisplayed(r.shown))"
         #expect(r.shownView.prompts.count == 1, "\(diagnosis)")
         #expect(r.runtime.heldDownloadCount(r.shown) <= TabRuntime.maxHeldDownloads)
