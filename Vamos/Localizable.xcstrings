@@ -2899,6 +2899,16 @@
         }
       }
     },
+    "フォームをもう一度送信しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resend the form?"
+          }
+        }
+      }
+    },
     "フルスクリーンにする" : {
       "localizations" : {
         "en" : {
@@ -3475,6 +3485,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reload (⌘R)"
+          }
+        }
+      }
+    },
+    "再送信" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resend"
           }
         }
       }

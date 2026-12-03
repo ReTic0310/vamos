@@ -70,7 +70,7 @@ final class AppSession {
         }
         // Arc の取り込みの写しは 30 日で消す（9.12）。新しい版の保存場所には手を付けない
         if loaded.newerVersion == nil { ImportCopies.removeExpired(in: store.directory) }
-        browser.persist = { [weak store] in store?.scheduleSave($0) }
+        browser.persist = { [weak store] in store?.scheduleSave($0, change: $1) }
         browser.onEvent = { [weak self] in self?.handle($0) }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
         browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)

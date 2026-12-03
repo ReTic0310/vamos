@@ -2,7 +2,8 @@ import Foundation
 import os
 
 /// state.json の読み書き（13 章）。
-/// - 変更があると 0.5 秒後にまとめて 1 回書く。エンコードと書き込みは専用の直列キュー（メインを止めない）
+/// - 変更があると 0.5 秒後にまとめて 1 回書く。ページの題名・URL だけの変更は 15 秒待ってまとめる（題名を 1 秒ごとに変えるページで、
+///   state.json と写しを毎秒書き直さない）。終了とスリープの前は同期で書き切る。エンコードと書き込みは専用の直列キュー（メインを止めない）
 /// - 一時ファイルに書いてディスクへ届けてから置き換える。書く前に、読み戻せることを確かめる
 /// - 同じ中身を `state.mirror.json` にも書く。片方だけ壊れても最新を失わない
 /// - 控え：`state.prev.json`（起動時に正常に読めた直後の写し）、`state.daily.json`（その日の最初の書き込みの前の写し）、
@@ -23,12 +24,17 @@ final class StateStore {
     }
 
     nonisolated static let debounce: Duration = .milliseconds(500)
+    /// 題名・URL だけの変更（`StateChange.content`）を待つ長さ
+    nonisolated static let contentDebounce: Duration = .seconds(15)
     /// 一部を読めなかった state.json を、控えより優先して使う上限（落とした項目の数）
     nonisolated static let salvageLimit = 3
 
     let directory: URL
     private let queue = DispatchQueue(label: "Vamos.StateStore")
     private var pending: Task<Void, Never>?
+    /// 予約した書き込みの時刻
+    private var pendingDeadline: ContinuousClock.Instant?
+    private let contentDebounce: Duration
     private var latest: BrowserState?
     private let logger = Logger(subsystem: "Vamos", category: "StateStore")
     private let calendar: Calendar
@@ -36,10 +42,11 @@ final class StateStore {
     /// 書かない（新しい版の Vamos が書いた状態を開いた）
     private(set) var isReadOnly = false
 
-    init(directory: URL, calendar: Calendar = .current, now: @escaping () -> Date = Date.init) {
+    init(directory: URL, calendar: Calendar = .current, now: @escaping () -> Date = Date.init, contentDebounce: Duration = StateStore.contentDebounce) {
         self.directory = directory
         self.calendar = calendar
         self.now = now
+        self.contentDebounce = contentDebounce
     }
 
     /// UI テストとして起動した（`-VamosUITest`）。状態は一時フォルダ、サイトのデータはディスクに残さない。
@@ -213,23 +220,32 @@ final class StateStore {
 
     // MARK: - 書き込み
 
-    /// 0.5 秒後にまとめて書く
-    func scheduleSave(_ state: BrowserState) {
+    /// まとめて書く。構造の変更は 0.5 秒後、題名・URL だけの変更は 15 秒後。先に予約した書き込みの方が早ければ、それに任せる
+    /// （書くのはそのときの最新の状態）。題名の変更のあとに構造の変更が来たら、0.5 秒後へ早める
+    func scheduleSave(_ state: BrowserState, change: StateChange = .structure) {
         latest = state
-        guard pending == nil else { return }
+        let deadline = ContinuousClock.now + (change == .structure ? Self.debounce : contentDebounce)
+        if let pendingDeadline, pendingDeadline <= deadline { return }
+        pending?.cancel()
+        pendingDeadline = deadline
         pending = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounce)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard let self, !Task.isCancelled else { return }
             self.pending = nil
+            self.pendingDeadline = nil
             self.flush(sync: false)
         }
     }
+
+    /// 書き込みを予約しているか（テスト用）
+    var hasPendingSave: Bool { pending != nil }
 
     /// 終了時とスリープ前：同期で書き切る
     func saveNow(_ state: BrowserState) {
         latest = state
         pending?.cancel()
         pending = nil
+        pendingDeadline = nil
         flush(sync: true)
     }
 

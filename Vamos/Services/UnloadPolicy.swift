@@ -109,8 +109,8 @@ final class PlaybackQuery {
 
 /// ページのプロセスが落ちたときにどうするか（9.4）
 enum CrashPolicy {
-    /// この秒数のうちに再び落ちたら、自動では読み込み直さない
-    static let window: TimeInterval = 10
+    /// この秒数のうちに 2 回落ちたら、自動では読み込み直さない（重いページが数十秒おきに落とされ続けても、読み込みを繰り返さない）
+    static let window: TimeInterval = 5 * 60
 
     enum Response: Equatable, Sendable {
         /// 裏のタブ：アンロードにする
@@ -121,10 +121,14 @@ enum CrashPolicy {
         case showError
     }
 
-    /// - Parameter lastCrash: 前に自動で読み込み直した時刻。`.reload` のときは呼ぶ側が `now` を記録する
-    static func response(displayed: Bool, lastCrash: Date?, now: Date) -> Response {
+    /// - Parameter recentCrashes: このタブの前の落ちた時刻（`record` で覚えたもの）
+    static func response(displayed: Bool, recentCrashes: [Date], now: Date) -> Response {
         guard displayed else { return .discard }
-        if let lastCrash, now.timeIntervalSince(lastCrash) < window { return .showError }
-        return .reload
+        return recentCrashes.contains { now.timeIntervalSince($0) < window } ? .showError : .reload
+    }
+
+    /// 落ちた時刻を足し、窓を過ぎたものを捨てる
+    static func record(_ crashes: [Date], now: Date) -> [Date] {
+        crashes.filter { now.timeIntervalSince($0) < window } + [now]
     }
 }

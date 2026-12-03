@@ -33,6 +33,9 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
 
     /// ページが宣言した言語（`<html lang>`）。日本語以外なら URL バーに翻訳のボタンを出す
     private var declared: [UUID: String] = [:]
+    /// 一番上の枠でページが変わるたびに増える番号（読み終わりの問い合わせの答えが、次のページに移ったあとや、
+    /// タブを閉じたあとに届いても、古いページの言語を覚えない）
+    private var pageSerial: [UUID: Int] = [:]
 
     /// 翻訳を勧める（日本語以外と宣言したページ。訳している間は「原文に戻す」として出す）
     func suggests(_ tabID: UUID) -> Bool {
@@ -43,8 +46,9 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
 
     /// 読み込みが終わったら、宣言した言語を読む（隔離した世界で読むだけ。判定そのものは訳すときに NLLanguageRecognizer で行う）
     func pageFinished(_ tabID: UUID, webView: WKWebView) {
-        webView.evaluateJavaScript("document.documentElement.lang || ''", in: nil, in: .defaultClient) { [weak self] result in
-            guard let self else { return }
+        let serial = pageSerial[tabID, default: 0]
+        webView.evaluateJavaScript("document.documentElement.lang || ''", in: nil, in: .defaultClient) { [weak self, weak webView] result in
+            guard let self, let webView, self.webViewForTab?(tabID) === webView, self.pageSerial[tabID, default: 0] == serial else { return }
             let lang = (try? result.get()) as? String ?? ""
             if self.declared[tabID] != lang {
                 self.declared[tabID] = lang
@@ -185,6 +189,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
 
     /// 一番上の枠で別のページになった（隔離した世界の状態も消えている）
     func pageChanged(_ tabID: UUID) {
+        pageSerial[tabID, default: 0] &+= 1
         let hadHint = declared.removeValue(forKey: tabID) != nil
         guard jobs.removeValue(forKey: tabID) != nil || hadHint else { return }
         onChange?(tabID)
@@ -193,6 +198,7 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
     func tabClosed(_ tabID: UUID) {
         jobs[tabID] = nil
         declared[tabID] = nil
+        pageSerial[tabID] = nil
     }
 
     nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

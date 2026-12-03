@@ -89,23 +89,27 @@ struct UnloadProtectionTests {
 struct CrashPolicyTests {
     @Test func 裏のタブはアンロードにし_読み込み直さない() {
         let t = Date(timeIntervalSince1970: 1_800_000_000)
-        #expect(CrashPolicy.response(displayed: false, lastCrash: nil, now: t) == .discard)
-        #expect(CrashPolicy.response(displayed: false, lastCrash: t, now: t + 1) == .discard)
+        #expect(CrashPolicy.response(displayed: false, recentCrashes: [], now: t) == .discard)
+        #expect(CrashPolicy.response(displayed: false, recentCrashes: [t], now: t + 1) == .discard)
     }
 
-    /// 自動で読み込み直すのは 10 秒に 1 回まで。落ち続けても読み込みを繰り返さない
-    @Test func 表示中は1回だけ読み込み直し_10秒以内に再び落ちたらエラーを出す() {
+    /// 自動で読み込み直すのは 5 分に 1 回まで。5 分のうちに 2 回落ちたらエラーを出して止め、落ち続けても読み込みを繰り返さない
+    @Test func 表示中は1回だけ読み込み直し_5分以内に再び落ちたらエラーを出す() {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-        var last: Date?
+        var crashes: [Date] = []
         func crash(at t: Date) -> CrashPolicy.Response {
-            let r = CrashPolicy.response(displayed: true, lastCrash: last, now: t)
-            if r == .reload { last = t }
+            let r = CrashPolicy.response(displayed: true, recentCrashes: crashes, now: t)
+            crashes = CrashPolicy.record(crashes, now: t)
             return r
         }
         #expect(crash(at: t0) == .reload)
         #expect(crash(at: t0 + 5) == .showError)
-        #expect(crash(at: t0 + 9.9) == .showError)
-        #expect(crash(at: t0 + 10) == .reload)
         #expect(crash(at: t0 + 11) == .showError)
+        #expect(crash(at: t0 + 299) == .showError)
+        // 窓の中に前の落ちた時刻がなくなれば、また 1 回だけ読み込み直す
+        #expect(crash(at: t0 + 299 + 300) == .reload)
+        #expect(crash(at: t0 + 299 + 300 + 60) == .showError)
+        // 記録は窓の中のものだけを残す（増え続けない）
+        #expect(crashes.count == 2)
     }
 }

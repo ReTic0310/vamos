@@ -22,6 +22,8 @@ final class SpaceSwitcher: NSView {
     var onLibrary: (() -> Void)?
     /// 右クリックで出す、その Space のメニュー（区切り線の右クリックと同じ。Arc と同じ）
     var menuProvider: ((UUID) -> NSMenu?)?
+    /// スクロールの位置の見張り（窓を閉じたら外す）
+    private var boundsObserver: NSObjectProtocol?
 
     init(browser: WindowBrowser) {
         self.browser = browser
@@ -39,7 +41,8 @@ final class SpaceSwitcher: NSView {
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+        boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateFade() }
         }
         addButton.restingAlpha = 0.85
@@ -74,6 +77,10 @@ final class SpaceSwitcher: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    isolated deinit {
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+    }
 
     override var mouseDownCanMoveWindow: Bool { true }
 

@@ -305,6 +305,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             webContainer.show(splitView(left: left, right: right, split: split))
         } else {
             webContainer.show(selected.flatMap { contents[$0] })
+            // 分割を出していないあいだは板を持たない。板は載せていたタブの表示を強く持つので、残すと閉じた・アンロードした
+            // タブの WebView が生き続け、ページのタイマーや音が止まらない（9.13）
+            splitContent = nil
         }
         // 写しのあいだは、URL バーを写したときのまま止める
         urlBar.show(selected.flatMap { snapshots[$0]?.url } ?? browser.selectedTab?.url)
@@ -339,8 +342,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         updateNavigation()
     }
 
-    /// 分割の表示は 1 つを使い回す（並べ替えのたびに作り直さない）
+    /// 分割の表示は、分割を出しているあいだだけ 1 つを使い回す（並べ替えのたびに作り直さない）。分割を出さなくなったら手放す
     private var splitContent: SplitContentView?
+    /// 分割の板を持っているか（テスト用）
+    var holdsSplitContent: Bool { splitContent != nil }
     private var responderObservation: NSKeyValueObservation?
 
     /// 知らせ（ドメインの札など）を、分割のときは対象の側の板の上に出す
@@ -668,7 +673,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func showCommandBar(_ mode: CommandBarView.Mode) {
         commandBar?.close()
-        let bar = CommandBarView(browser: browser, favicons: favicons, history: history.all(profileID: browser.activeSpace.profileID), mode: mode)
+        let bar = CommandBarView(browser: browser, favicons: favicons, search: history.search(profileID: browser.activeSpace.profileID), mode: mode)
         bar.onOpen = { [weak runtime] id in runtime?.markTyped(id) }
         bar.fetchesSuggestions = !isPrivate
         bar.sidebarInset = browser.state.settings.sidebarPinned ? sidebarWidth.constant : 0

@@ -1,5 +1,14 @@
 import Foundation
 
+/// 状態の変更の種類（保存をどれだけ待ってまとめるか。13 章）
+enum StateChange: Sendable {
+    /// タブ・Space・選択・設定など。すぐに（0.5 秒後に）保存する
+    case structure
+    /// ページの題名と URL だけ。ページは題名を何度も変える（未読数・時計）ので、長く待ってまとめる。
+    /// 終了とスリープの前には同期で書き切る
+    case content
+}
+
 /// アプリの唯一の状態（6.1、6.3）。
 /// 状態を変えるのはこのクラスのメソッドだけとし、UI は `state` を読むだけにする。
 /// WebKit には依存しない。WebView の生成や破棄は `onEvent` で外（TabRuntime）へ頼む。
@@ -31,8 +40,8 @@ final class Browser {
     /// 状態が変わるたびに増える（ウィンドウから見た状態の作り直しに使う）
     private(set) var revision = 0
     var onEvent: ((Event) -> Void)?
-    /// 状態が変わるたびに保存を頼む先（StateStore.scheduleSave）
-    var persist: ((BrowserState) -> Void)?
+    /// 状態が変わるたびに保存を頼む先（StateStore.scheduleSave）。変更の種類で、待つ長さを変える
+    var persist: ((BrowserState, StateChange) -> Void)?
     /// テストで時刻を固定するため
     var now: () -> Date = Date.init
 
@@ -48,6 +57,24 @@ final class Browser {
     var transientZoom: [UUID: [String: Double]] = [:]
     /// どれかのウィンドウ（と今の見え方）で、選んでいるか分割に入っているタブ。ここから外れたタブに時刻を残す（自動アーカイブ。9.5）
     private var heldTabIDs: Set<UUID> = []
+    /// タブが状態から消えた（閉じた・アーカイブへ移した・Space やお気に入りを消した）ときに知らせる先。
+    /// タブ ID ごとの記録を持つサービス（通知など）が、閉じたタブの分を捨てる
+    private var tabsRemovedHandlers: [([UUID]) -> Void] = []
+
+    func onTabsRemoved(_ handler: @escaping ([UUID]) -> Void) {
+        tabsRemovedHandlers.append(handler)
+    }
+
+    /// 閉じた・消したタブの、保存しない記録（開いた元、本物を載せるウィンドウ）を捨て、消えたタブを知らせる。
+    /// 状態を変えたあとに呼ぶ（お気に入りとピン留めを閉じただけなら、タブは残るので知らせない）
+    private func forget(_ ids: some Collection<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids { openers[id] = nil }
+        display.tabsRemoved(ids)
+        let removed = ids.filter { state.tab($0) == nil }
+        guard !removed.isEmpty else { return }
+        for handler in tabsRemovedHandlers { handler(removed) }
+    }
 
     init(state: BrowserState) {
         self.state = state.repaired().withWindow()
@@ -234,7 +261,7 @@ final class Browser {
                 state.spaces[s].split = nil
             }
         }
-        openers[id] = nil
+        forget([id])
         if !place.isSaved { visited.removeAll { $0 == id } }
         onEvent?(.discard([id], removeSavedState: true))
 
@@ -264,7 +291,7 @@ final class Browser {
         if let split = state.spaces[s].split, ids.contains(split.leftTabID) || ids.contains(split.rightTabID) {
             state.spaces[s].split = nil
         }
-        for id in ids { openers[id] = nil }
+        forget(ids)
         visited.removeAll { ids.contains($0) }
         onEvent?(.discard(Array(ids), removeSavedState: true))
         if wasSelected {
@@ -314,13 +341,13 @@ final class Browser {
         let url = url.storable
         guard state.tab(id)?.url != url else { return }
         state.updateTab(id) { $0.url = url }
-        commit()
+        commit(.content)
     }
 
     func pageTitleChanged(_ id: UUID, title: String) {
         guard !title.isEmpty, state.tab(id)?.title != title else { return }
         state.updateTab(id) { $0.title = title }
-        commit()
+        commit(.content)
     }
 
     /// ⌘L で今のタブに URL を開く
@@ -338,11 +365,11 @@ final class Browser {
         state.spaces.firstIndex { $0.id == state.activeSpaceID } ?? 0
     }
 
-    func commit() {
+    func commit(_ change: StateChange = .structure) {
         pruneSplits()
         reconcileWindows()
         stampReleasedTabs()
-        persist?(state)
+        persist?(state, change)
         onEvent?(.changed)
     }
 }
@@ -366,7 +393,7 @@ extension Browser {
         visited = visitedByWindow.removeValue(forKey: id) ?? []
         // 閉じたウィンドウの見え方が、ここで今の値から外れることがある
         stampReleasedTabs()
-        persist?(state)
+        persist?(state, .structure)
     }
 
     /// 新しいウィンドウを開いて、今のウィンドウにする。最後に使った Space を表示し、ほかのウィンドウのタブは選ばない。
@@ -406,7 +433,7 @@ extension Browser {
     func setWindowFrame(_ id: UUID, _ frame: String) {
         guard let w = state.windows.firstIndex(where: { $0.id == id }), state.windows[w].frame != frame else { return }
         state.windows[w].frame = frame
-        persist?(state)
+        persist?(state, .structure)
     }
 
     /// そのウィンドウで操作する。済んだら元の今のウィンドウへ戻す
@@ -545,6 +572,7 @@ extension Browser {
         let space = state.spaces.remove(at: s)
         let ids = space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
         visited.removeAll { ids.contains($0) }
+        forget(ids)
         onEvent?(.discard(ids, removeSavedState: true))
         if state.activeSpaceID == id {
             state.activeSpaceID = state.spaces[min(s, state.spaces.count - 1)].id
@@ -683,7 +711,7 @@ extension Browser {
             moved += stale.map(\.id)
         }
         guard !moved.isEmpty else { return [] }
-        for id in moved { openers[id] = nil }
+        forget(moved)
         visited.removeAll { moved.contains($0) }
         onEvent?(.discard(moved, removeSavedState: true))
         commit()
@@ -800,6 +828,7 @@ extension Browser {
         // そのプロファイルで閉じたタブ（7.4）
         removeArchived(profileID: id)
         state.pendingStoreRemovals.append(profile.dataStoreID)
+        forget(profile.favorites.map(\.id))
         onEvent?(.discard(profile.favorites.map(\.id), removeSavedState: true))
         onEvent?(.removeDataStore(profile.dataStoreID))
         onEvent?(.profileRemoved(id))
@@ -1062,6 +1091,7 @@ extension Browser {
         let orderBefore = state.sidebarOrder(spaceID: state.activeSpaceID)
         removeTab(id)
         visited.removeAll { $0 == id }
+        forget([id])
         onEvent?(.discard([id], removeSavedState: true))
         state = state.repaired()
         if wasSelected, let next = nextSelection(afterClosing: id, orderBefore: orderBefore) {

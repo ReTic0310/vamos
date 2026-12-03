@@ -31,7 +31,7 @@ final class RoutingContentFetcher {
     /// そのリンクの中身。分からなければ nil
     func content(for url: URL, at date: Date) async -> RoutingFeatures.Content? {
         if let code = RoutingFeatures.meetingCode(url) {
-            guard calendarEnabled(), let event = calendar.match(code: code, near: date) else { return nil }
+            guard calendarEnabled(), let event = await calendar.match(code: code, near: date) else { return nil }
             return RoutingFeatures.Content(title: event.title, event: event)
         }
         guard let endpoint = Self.oEmbedEndpoint(for: url) else { return nil }
@@ -95,10 +95,14 @@ final class RoutingContentFetcher {
     }
 }
 
-/// カレンダーの予定から、会議のリンクの予定を探す（読むだけ）。許可がなければ何もしない（ここから許可を求めるのは `requestAccess` だけ）
+/// カレンダーの予定から、会議のリンクの予定を探す（読むだけ）。許可がなければ何もしない（ここから許可を求めるのは `requestAccess` だけ）。
+/// 予定を探すのは裏のキューで行い、`timeout` を過ぎたら待たずに「なし」とする（カレンダーの同期が遅くても、リンクを開くメインを止めない）
 @MainActor
 final class CalendarLookup {
     private var store: EKEventStore?
+    private let query = EventQuery()
+    /// 予定を探すのを待つ上限
+    static let timeout: Duration = .milliseconds(800)
 
     nonisolated static var isAuthorized: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
 
@@ -111,8 +115,37 @@ final class CalendarLookup {
     }
 
     /// 会議のコードを、リンク・場所・メモに含む予定のうち、`date` にいちばん近いもの（前 12 時間から後 24 時間）
-    func match(code: String, near date: Date) -> RoutingFeatures.CalendarMatch? {
+    func match(code: String, near date: Date, timeout: Duration = CalendarLookup.timeout) async -> RoutingFeatures.CalendarMatch? {
         guard Self.isAuthorized else { return nil }
+        return await query.match(code: code, near: date, timeout: timeout)
+    }
+}
+
+/// EventKit の問い合わせを、専用の直列キューだけで行う（EKEventStore はそのキューの中だけで触る）
+private final class EventQuery: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "Vamos.CalendarLookup", qos: .userInitiated)
+    /// `queue` の中だけで使う
+    private var store: EKEventStore?
+
+    func match(code: String, near date: Date, timeout: Duration) async -> RoutingFeatures.CalendarMatch? {
+        let answer = OSAllocatedUnfairLock<CheckedContinuation<RoutingFeatures.CalendarMatch?, Never>?>(initialState: nil)
+        @Sendable func finish(_ value: RoutingFeatures.CalendarMatch?) {
+            answer.withLock { continuation in
+                continuation?.resume(returning: value)
+                continuation = nil
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            answer.withLock { $0 = continuation }
+            queue.async { finish(self.search(code: code, near: date)) }
+            Task {
+                try? await Task.sleep(for: timeout)
+                finish(nil)
+            }
+        }
+    }
+
+    private func search(code: String, near date: Date) -> RoutingFeatures.CalendarMatch? {
         let store = self.store ?? EKEventStore()
         self.store = store
         let predicate = store.predicateForEvents(withStart: date.addingTimeInterval(-12 * 3600), end: date.addingTimeInterval(24 * 3600), calendars: nil)
