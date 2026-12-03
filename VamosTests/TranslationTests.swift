@@ -31,7 +31,7 @@ struct TranslationTests {
             <h1> Hello world </h1><p>Good <b>morning</b></p><code>let x</code><pre>keep</pre>
             <p translate="no">Brand</p><textarea>typed</textarea><p>123 456</p><script>var a = 'script text';</script>
             """, baseURL: URL(string: "https://example.com/"))
-        await waiter.wait()
+        try await waiter.wait()
         let world = TranslationScript.world
         func run(_ body: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
             try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: world)
@@ -63,10 +63,12 @@ struct TranslationTests {
         #expect(again.count == 4)
     }
 
-    /// 端末に英語→日本語が入っていれば、実際に訳せる（入っていなければ飛ばす）
-    @Test func 端末内で訳す() async throws {
+    /// 端末に英語→日本語が入っていれば、実際に訳せる（入っていなければ「飛ばした」と報告する。通ったことにはしない）
+    @Test(.enabled("英語→日本語の言語データが端末にあるときだけ") {
+        await LanguageAvailability().status(from: Locale.Language(identifier: "en"), to: PageTranslator.target) == .installed
+    })
+    func 端末内で訳す() async throws {
         let en = Locale.Language(identifier: "en")
-        guard await LanguageAvailability().status(from: en, to: PageTranslator.target) == .installed else { return }
         let session = TranslationSession(installedSource: en, target: PageTranslator.target)
         let response = try await session.translate("Good morning")
         #expect(!response.targetText.isEmpty && response.targetText != "Good morning")

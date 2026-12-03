@@ -73,6 +73,10 @@ final class TabRuntime: NSObject {
         }
     }
 
+    /// ほかのアプリへの受け渡し（N-07）。渡す先のアプリを探す・開く（テストで差し替える）
+    var appForExternalURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
     /// - Parameters:
     ///   - directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     ///   - passwordService: パスワードを置くキーチェーンのサービス名（テストでは別の名前にする）
@@ -501,6 +505,9 @@ extension TabRuntime: WKNavigationDelegate {
             if isMainFrame { return .cancel }
         case "file":
             return .cancel
+        case "javascript":
+            // ほかのアプリへは渡さない（ページの中のスクリプトは WebKit が移動とせずに扱う）
+            return .cancel
         default:
             await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
             return .cancel
@@ -630,7 +637,7 @@ extension TabRuntime: WKNavigationDelegate {
     /// http・https・about・blob 以外のスキームは、要求元と渡す先のアプリを示して確認する。裏のタブからは断る（N-07）
     private func confirmExternal(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView, tabID id: UUID) async {
         guard isDisplayed(id), let view = tabView(of: webView),
-              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+              let app = appForExternalURL(url) else { return }
         let appName = FileManager.default.displayName(atPath: app.path)
         let answer = await view.ask(.init(
             origin: originText(frame, in: webView),
@@ -638,7 +645,7 @@ extension TabRuntime: WKNavigationDelegate {
             buttons: ["キャンセル", "開く"],
             cancelIndex: 0
         ))
-        if answer.button == 1 { NSWorkspace.shared.open(url) }
+        if answer.button == 1 { openExternalURL(url) }
     }
 }
 

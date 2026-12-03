@@ -31,7 +31,7 @@ final class PromptView: CardView {
 
     static let inputDelay: Duration = .milliseconds(500)
 
-    private let spec: Spec
+    let spec: Spec
     private var fields: [NSTextField] = []
     private var buttons: [NSButton] = []
     private var completion: ((Answer) -> Void)?

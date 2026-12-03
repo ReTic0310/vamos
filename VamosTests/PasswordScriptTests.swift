@@ -27,7 +27,7 @@ final class PasswordScriptTests {
         return true
     }
 
-    private func page(_ html: String, stub: Stub) async -> WKWebView {
+    private func page(_ html: String, stub: Stub) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(stub, contentWorld: PasswordScript.world, name: PasswordScript.handlerName)
         configuration.userContentController.addUserScript(PasswordScript.userScript)
@@ -35,7 +35,7 @@ final class PasswordScriptTests {
         let waiter = LoadWaiter()
         webView.navigationDelegate = waiter
         webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/login"))
-        await waiter.wait()
+        try await waiter.wait()
         return webView
     }
 
@@ -62,7 +62,7 @@ final class PasswordScriptTests {
 
     @Test func ログインの欄とIDだけの欄を見つける() async throws {
         let stub = Stub()
-        let webView = await page(Self.loginHTML, stub: stub)
+        let webView = try await page(Self.loginHTML, stub: stub)
         // 検索の欄は対象外。最後の欄の知らせが届けば、その前の欄の分も届いている（順番どおりに届く）
         for id in ["q", "pw", "user", "id"] { try await focus(webView, id) }
         #expect(await wait { stub.of("focus").count >= 3 })
@@ -77,7 +77,7 @@ final class PasswordScriptTests {
 
     @Test func 送信は一度だけ送る() async throws {
         let stub = Stub()
-        let webView = await page(Self.loginHTML, stub: stub)
+        let webView = try await page(Self.loginHTML, stub: stub)
         try await js(webView, """
             document.getElementById('login').addEventListener('submit', (e) => e.preventDefault());
             document.getElementById('user').value = 'tao@example.com';
@@ -105,7 +105,7 @@ final class PasswordScriptTests {
 
     @Test func IDだけの画面の送信はIDを送る() async throws {
         let stub = Stub()
-        let webView = await page(Self.loginHTML, stub: stub)
+        let webView = try await page(Self.loginHTML, stub: stub)
         try await js(webView, """
             document.getElementById('step').addEventListener('submit', (e) => e.preventDefault());
             document.getElementById('id').value = 'tao';
@@ -118,7 +118,7 @@ final class PasswordScriptTests {
 
     @Test func 入れると値が入り_ページのイベントが届く() async throws {
         let stub = Stub()
-        let webView = await page(Self.loginHTML, stub: stub)
+        let webView = try await page(Self.loginHTML, stub: stub)
         try await js(webView, """
             window.__events = [];
             for (const id of ['user', 'pw']) {
@@ -146,7 +146,7 @@ final class PasswordScriptTests {
 
     @Test func ページの世界からは関数も受け口も見えない() async throws {
         let stub = Stub()
-        let webView = await page(Self.loginHTML, stub: stub)
+        let webView = try await page(Self.loginHTML, stub: stub)
         #expect(try await js(webView, "return typeof window.__vamosPasswords") as? String == "undefined")
         let handler = try await js(webView, "return typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vamosPassword)") as? String
         #expect(handler == "undefined")
@@ -213,7 +213,7 @@ final class PasswordServiceTests {
         let waiter = LoadWaiter()
         webView.navigationDelegate = waiter
         webView.load(URLRequest(url: URL(string: "vamostest://a.example/")!))
-        await waiter.wait()
+        try await waiter.wait()
 
         // 読み込んだだけでは何も入れない
         #expect(try await webView.callAsyncJavaScript("return document.getElementById('pw').value", contentWorld: .page) as? String == "")
@@ -265,7 +265,7 @@ final class PasswordServiceTests {
         let waiter = LoadWaiter()
         webView.navigationDelegate = waiter
         webView.loadHTMLString(PasswordScriptTests.loginHTML, baseURL: URL(string: "https://example.com/login"))
-        await waiter.wait()
+        try await waiter.wait()
         func submit(_ password: String) async throws {
             try await webView.callAsyncJavaScript("""
                 document.getElementById('user').value = 'tao';

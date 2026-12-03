@@ -22,14 +22,21 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     private var delivered: [String: Delivered] = [:]
     /// macOS で切られている案内は、起動ごとに 1 回だけ（通知のたびに出さない）
     private var explainedThisLaunch = false
-    private let center: UNUserNotificationCenter?
+    private let center: NotificationPosting?
     private let logger = Logger(subsystem: "Vamos", category: "Notifications")
+    /// 1 つのタブが 10 秒に出せる通知は 5 件まで（N-03 (6)）
+    static let rateLimit = 5
+    static let rateWindow: TimeInterval = 10
+    private var recentShows: [UUID: [Date]] = [:]
+    /// 今の時刻（テストで進める）
+    var now: () -> Date = { Date() }
 
-    init(browser: Browser, center: UNUserNotificationCenter? = StateStore.isUITest ? nil : .current()) {
+    /// - Parameter center: macOS の通知センター。`nil` なら出さない（UI テスト）。単体テストでは偽物を渡す
+    init(browser: Browser, center: NotificationPosting? = StateStore.isUITest ? nil : SystemNotificationCenter(.current())) {
         self.browser = browser
         self.center = center
         super.init()
-        center?.delegate = self
+        (center as? SystemNotificationCenter)?.center.delegate = self
     }
 
     // MARK: ページからの依頼
@@ -48,7 +55,7 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func handle(_ body: [String: Any], isMainFrame: Bool, tabID: UUID?, origin: String?, host: String) async -> Any {
+    func handle(_ body: [String: Any], isMainFrame: Bool, tabID: UUID?, origin: String?, host: String) async -> Any {
         guard isMainFrame, let tabID, let origin, let profileID = browser.state.profileID(ofTab: tabID) else {
             return body["type"] as? String == "show" ? false : "denied"
         }
@@ -59,13 +66,14 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
             return await request(tabID: tabID, profileID: profileID, origin: origin)
         case "show":
             guard browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow,
-                  let id = body["id"] as? String, let title = body["title"] as? String else { return false }
+                  let id = body["id"] as? String, let title = body["title"] as? String,
+                  admit(tabID: tabID) else { return false }
             return await show(tabID: tabID, pageID: id, origin: origin, host: host, title: title,
                               body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "", silent: body["silent"] as? Bool ?? false)
         case "close":
             if let id = body["id"] as? String {
                 let keys = delivered.filter { $0.value == Delivered(tabID: tabID, pageID: id) }.map(\.key)
-                center?.removeDeliveredNotifications(withIdentifiers: keys)
+                center?.remove(keys)
                 keys.forEach { delivered[$0] = nil }
             }
             return true
@@ -81,6 +89,16 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         case .deny: "denied"
         case .ask: "default"
         }
+    }
+
+    /// 10 秒に 5 件までなら数えて通す（多すぎる分は出さず、ページには失敗を返す）
+    private func admit(tabID: UUID) -> Bool {
+        let now = now()
+        var recent = recentShows[tabID, default: []].filter { now.timeIntervalSince($0) < Self.rateWindow }
+        defer { recentShows[tabID] = recent }
+        guard recent.count < Self.rateLimit else { return false }
+        recent.append(now)
+        return true
     }
 
     /// 保存した決定があればそれを返す。なければ表示中のタブで聞く（裏のタブからは聞かずに default を返す）
@@ -124,19 +142,7 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private func authorizeSystem() async -> Bool {
-        guard let center else { return false }
-        let settings = await center.notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional: return true
-        case .denied: return false
-        default:
-            do {
-                return try await center.requestAuthorization(options: [.alert, .sound])
-            } catch {
-                logger.error("macOS の通知の許可を得られない：\(String(describing: error), privacy: .public)")
-                return false
-            }
-        }
+        await center?.authorize() ?? false
     }
 
     private func show(tabID: UUID, pageID: String, origin: String, host: String, title: String, body: String, tag: String, silent: Bool) async -> Bool {
@@ -160,7 +166,7 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         content.userInfo = ["tabID": tabID.uuidString, "pageID": pageID]
         delivered[identifier] = Delivered(tabID: tabID, pageID: pageID)
         do {
-            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+            try await center.post(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
             return true
         } catch {
             delivered[identifier] = nil
@@ -175,9 +181,15 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     static func originText(_ origin: WKSecurityOrigin) -> String? {
-        let scheme = origin.protocol.lowercased()
-        guard scheme == "https" || scheme == "http", !origin.host.isEmpty else { return nil }
-        return "\(scheme)://\(origin.host)\(origin.port == 0 ? "" : ":\(origin.port)")"
+        originText(scheme: origin.protocol, host: origin.host, port: origin.port)
+    }
+
+    /// 一番上の枠の https（または localhost）だけ（N-03 (2)）。http のサイトからは受け付けない
+    nonisolated static func originText(scheme: String, host: String, port: Int) -> String? {
+        let scheme = scheme.lowercased()
+        let isLocal = host == "localhost" || host.hasSuffix(".localhost")
+        guard scheme == "https" || (scheme == "http" && isLocal), !host.isEmpty else { return nil }
+        return "\(scheme)://\(host)\(port == 0 ? "" : ":\(port)")"
     }
 
     // MARK: 押されたとき
@@ -207,5 +219,45 @@ extension NotificationService: UNUserNotificationCenterDelegate {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let tab = (info["tabID"] as? String).flatMap(UUID.init(uuidString:)), let pageID = info["pageID"] as? String else { return }
         await MainActor.run { self.activate(tabID: tab, pageID: pageID) }
+    }
+}
+
+/// macOS の通知センターへの窓口（単体テストでは偽物に差し替え、利用者の通知センターに触れない）
+@MainActor
+protocol NotificationPosting: AnyObject {
+    /// macOS の許可があるか。まだ決めていなければ求める
+    func authorize() async -> Bool
+    func post(_ request: UNNotificationRequest) async throws
+    func remove(_ identifiers: [String])
+}
+
+@MainActor
+final class SystemNotificationCenter: NotificationPosting {
+    let center: UNUserNotificationCenter
+    private let logger = Logger(subsystem: "Vamos", category: "Notifications")
+
+    init(_ center: UNUserNotificationCenter) { self.center = center }
+
+    func authorize() async -> Bool {
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional: return true
+        case .denied: return false
+        default:
+            do {
+                return try await center.requestAuthorization(options: [.alert, .sound])
+            } catch {
+                logger.error("macOS の通知の許可を得られない：\(String(describing: error), privacy: .public)")
+                return false
+            }
+        }
+    }
+
+    func post(_ request: UNNotificationRequest) async throws {
+        try await center.add(request)
+    }
+
+    func remove(_ identifiers: [String]) {
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 }
