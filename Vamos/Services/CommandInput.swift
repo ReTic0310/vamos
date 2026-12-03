@@ -3,11 +3,11 @@ import Foundation
 /// コマンドバーの入力の解釈（9.3「入力の解釈」）
 enum CommandInput {
     /// 空白を含まず、スキームがあるか、ドットを含むか、`localhost` で始まるものは URL。それ以外は検索。
-    /// `javascript:`・`file:` など読み込まないスキーム（URLSchemePolicy）で始まるものは、開かず検索もしない（nil）。
-    /// 検索にすると、ローカルのパスや書きかけのスクリプトが検索エンジンへ送られる
+    /// 開かず検索もしない（nil）もの（`isRefused`）：`javascript:`・`file:` など読み込まないスキーム（URLSchemePolicy）の 1 語の入力と、
+    /// スキームのないローカルのパス（`/Users/…`・`~/…`）。検索にすると、ローカルのパスや書きかけのスクリプトが検索エンジンへ送られる
     static func url(for raw: String, engine: SearchEngine) -> URL? {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, !hasBlockedScheme(input) else { return nil }
+        guard !input.isEmpty, !isRefused(input) else { return nil }
         if !input.contains(where: \.isWhitespace) {
             let lower = input.lowercased()
             if lower.range(of: #"^[a-z][a-z0-9+.\-]*://"#, options: .regularExpression) != nil
@@ -22,19 +22,35 @@ enum CommandInput {
         return engine.searchURL(for: input)
     }
 
-    /// 読み込まないスキーム（`file:`・`javascript:`・`data:`・`about:config` など）で始まる入力か。空白を含んでも見る
-    /// （`file:///Users/a/My File.pdf`）。`about:blank`・`mailto:`・`localhost:3000` などは当たらない
+    /// 開かず、検索エンジンへも送らない入力か（検索の行・検索候補の取得も出さない）。読み込まないスキームか、ローカルのパス
+    static func isRefused(_ raw: String) -> Bool {
+        hasBlockedScheme(raw) || isLocalPath(raw)
+    }
+
+    /// 読み込まないスキーム（`file:`・`javascript:`・`data:`・`about:config` など）で始まる入力か。当たるのは 1 語の入力
+    /// （`javascript:alert(1)`・`data:text/html,…`）と、`スキーム://` の形の入力（`file:///Users/a/My File.pdf` のように、
+    /// パスに空白を含んでも URL として書いたもの）だけ。空白を含むほかの入力（`about: python`・`data: 2024 report`・
+    /// `javascript:void(0) とは`）は検索の語として扱い、当たらない。`about:blank`・`mailto:`・`localhost:3000` なども当たらない
     static func hasBlockedScheme(_ raw: String) -> Bool {
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let colon = input.firstIndex(of: ":") else { return false }
         let scheme = input[..<colon].lowercased()
         guard scheme.range(of: #"^[a-z][a-z0-9+.\-]*$"#, options: .regularExpression) != nil else { return false }
+        let rest = input[input.index(after: colon)...]
+        if input.contains(where: \.isWhitespace), !rest.hasPrefix("//") { return false }
         if scheme == "about" {
             // about:blank・about:srcdoc は開く。それ以外の about: は読み込まない
-            let page = input[input.index(after: colon)...].prefix { $0 != "?" && $0 != "#" }.lowercased()
+            let page = rest.prefix { $0 != "?" && $0 != "#" }.lowercased()
             return !URLSchemePolicy.internalPages.contains(page)
         }
         return URLSchemePolicy.blockedSchemes.contains(scheme) || scheme.hasPrefix("webkit-") || scheme.hasPrefix("x-apple-")
+    }
+
+    /// スキームのないローカルのパス（1 語で、`/` か `~/` で始まるか、`~` だけ）。`/r/apple subreddit` のように空白を含むものは検索の語
+    static func isLocalPath(_ raw: String) -> Bool {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty, !input.contains(where: \.isWhitespace) else { return false }
+        return input.hasPrefix("/") || input.hasPrefix("~/") || input == "~"
     }
 }
 

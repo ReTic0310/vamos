@@ -48,6 +48,22 @@ struct CommandBarModelTests {
         }
     }
 
+    /// スキームのないローカルのパスも、検索の行・URL の行・検索候補の取得を出さない。「語:」で始まる検索と空白を含むものは検索の行を出す
+    @Test func ローカルのパスには検索の行を出さず_語とコロンの検索には出す() {
+        func hasSearch(_ input: String) -> Bool {
+            CommandBarModel.suggestions(for: input, context()).contains { if case .search = $0.kind { true } else { false } }
+        }
+        for input in ["/Users/tao/Documents/a.pdf", "~/Desktop/x", "~"] {
+            #expect(!hasSearch(input), "\(input)")
+            #expect(!CommandBarModel.suggestions(for: input, context()).contains { if case .open = $0.kind { true } else { false } }, "\(input)")
+            #expect(CommandBarModel.suggestURL(for: input, engine: .google) == nil, "\(input)")
+        }
+        for input in ["about: python", "data: 2024 report", "file: too large", "javascript:void(0) とは", "/r/apple subreddit"] {
+            #expect(hasSearch(input), "\(input)")
+            #expect(CommandBarModel.suggestURL(for: input, engine: .google) != nil, "\(input)")
+        }
+    }
+
     @Test func 上限は5行で_同じURLは先のものだけ() {
         let tabs = (0..<6).map { tab("Doc \($0)", "https://doc.com/\($0)") }
         let pinned = [tab("Doc 0 pinned", "https://doc.com/0", saved: true)]

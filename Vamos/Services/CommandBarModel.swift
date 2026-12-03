@@ -175,8 +175,8 @@ enum CommandBarModel {
         } else if let url = CommandInput.url(for: input, engine: engine), !isSearch(url, engine: engine) {
             rows.append(Suggestion(kind: .open(url), title: input, detail: nil, url: url))
         }
-        // 2. 入力そのものの検索（`file:`・`javascript:` など読み込まないスキームの入力は、検索エンジンへ送らない）
-        if !CommandInput.hasBlockedScheme(input) {
+        // 2. 入力そのものの検索（`file:`・`javascript:` など読み込まないスキームの入力と、ローカルのパスは、検索エンジンへ送らない）
+        if !CommandInput.isRefused(input) {
             rows.append(Suggestion(kind: .search(input), title: input, detail: String(localized: "\(engine.name) で検索"), url: nil))
         }
         // 3. サイト内検索
@@ -278,8 +278,8 @@ enum CommandBarModel {
 
     /// 検索候補の取得先（9.3）
     static func suggestURL(for input: String, engine: SearchEngine) -> URL? {
-        // 読み込まないスキームの入力（ローカルのパスなど）は、候補を取りに送らない
-        guard !CommandInput.hasBlockedScheme(input) else { return nil }
+        // 読み込まないスキームの入力とローカルのパスは、候補を取りに送らない
+        guard !CommandInput.isRefused(input) else { return nil }
         let q = CommandInput.encode(input)
         return engine == .duckDuckGo
             ? URL(string: "https://duckduckgo.com/ac/?type=list&q=\(q)")

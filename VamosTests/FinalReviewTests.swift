@@ -112,8 +112,13 @@ struct FinalReviewDownloadTests {
         #expect(backgroundView.webView.url?.host() == "bank.example")
         #expect(!browser.isDisplayed(background))
 
-        let allowed = await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example")
-        #expect(allowed, "裏のタブの、同じオリジンの枠からのダウンロードを、知らせずに捨てた")
+        // 捨てずに預かる（タブを表示したときに確認を出す）。元は「すぐに始める（allowsDownload が true）」を確かめていたが、
+        // cb61c4d のレビュー（M-a）で、裏のタブで操作なしに同じオリジンの枠から黙って保存できる抜け道になるとわかり、一番上の枠と同じく預かる形にした
+        let decision = await runtime.downloadDecision(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example")
+        #expect(decision == .hold, "裏のタブの、同じオリジンの枠からのダウンロードを、知らせずに捨てた")
+        // 利用者が操作して間もなければ（クリックしてから別のタブへ移った）、すぐに始める
+        runtime.noteUserActivation(background)
+        #expect(await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: false, from: "https://bank.example"))
         // 別のオリジンの枠は、尋ねる先がないので裏のタブでは断る
         let crossOrigin = await runtime.allowsDownload(background, webView: backgroundView.webView, isMainFrame: false, from: "https://ads.example")
         #expect(!crossOrigin)
