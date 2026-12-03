@@ -43,8 +43,15 @@ final class PasswordStore {
     private let file: URL?
     /// キーチェーンのサービス名。テストでは毎回別の名前にして、利用者の項目に触れない
     let service: String
-    private(set) var entries: [PasswordEntry] = []
-    private(set) var neverSave: [PasswordNeverSave] = []
+    /// ファイルに書く記録。持ち主のプロファイルは書き換えない（`adoptOrphans` は読むときだけ付け替える）
+    private var storedEntries: [PasswordEntry] = []
+    private var storedNeverSave: [PasswordNeverSave] = []
+    /// 持ち主のプロファイルがない記録を見せるプロファイルと、起動したときになかった持ち主（`adoptOrphans`）。
+    /// 起動のあとで作ったプロファイルの記録は付け替えない
+    private var adoption: (profile: UUID, orphans: Set<UUID>)?
+    /// 見える記録（持ち主のない記録は、先頭のプロファイルのものとして見せる）
+    var entries: [PasswordEntry] { storedEntries.map(adopted) }
+    var neverSave: [PasswordNeverSave] { storedNeverSave.map(adopted) }
     private let logger = Logger(subsystem: "Vamos", category: "Passwords")
     /// 変わった（設定の一覧を描き直す）
     var onChange: (() -> Void)?
@@ -77,8 +84,8 @@ final class PasswordStore {
         guard let file else { return }
         if DurableFile.exists(file) {
             if let contents = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode(Contents.self, from: $0) }) {
-                entries = contents.entries
-                neverSave = contents.neverSave
+                storedEntries = contents.entries
+                storedNeverSave = contents.neverSave
                 return
             }
             // 読めない記録を、次の保存で空の一覧に上書きしない（キーチェーンのパスワードが宙に浮く）。改名して残す。
@@ -93,8 +100,8 @@ final class PasswordStore {
         // 世代の控えのうち、読める一番新しいものから戻す
         for snapshot in snapshots?.list() ?? [] {
             guard let contents = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode(Contents.self, from: $0) }) else { continue }
-            entries = contents.entries
-            neverSave = contents.neverSave
+            storedEntries = contents.entries
+            storedNeverSave = contents.neverSave
             notice = String(localized: "パスワードの記録を読めなかったため、控えから戻しました。")
             logger.error("パスワードの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
             if !isReadOnly { persist() }
@@ -113,7 +120,12 @@ final class PasswordStore {
     }
 
     func entry(_ id: UUID) -> PasswordEntry? {
-        entries.first { $0.id == id }
+        storedEntries.first { $0.id == id }.map(adopted)
+    }
+
+    /// ファイルに書いたままの記録（キーチェーンの手がかりには、付け替える前の持ち主を書く）
+    private func storedEntry(_ id: UUID) -> PasswordEntry? {
+        storedEntries.first { $0.id == id }
     }
 
     // MARK: 保存・更新・削除
@@ -133,21 +145,21 @@ final class PasswordStore {
             logger.error("パスワードをキーチェーンに置けない：\(String(describing: error), privacy: .public)")
             return nil
         }
-        entries.append(entry)
+        storedEntries.append(entry)
         persist()
         return entry
     }
 
     @discardableResult
     func update(_ id: UUID, password: String) -> Bool {
-        guard let entry = entry(id), !password.isEmpty else { return false }
+        guard let entry = storedEntry(id), !password.isEmpty else { return false }
         do {
             try storeSecret(password, entry: entry)
         } catch {
             logger.error("パスワードを更新できない：\(String(describing: error), privacy: .public)")
             return false
         }
-        if let index = entries.firstIndex(where: { $0.id == id }) { entries[index].fingerprint = sealer.fingerprint(password) }
+        if let index = storedEntries.firstIndex(where: { $0.id == id }) { storedEntries[index].fingerprint = sealer.fingerprint(password) }
         persist()
         return true
     }
@@ -170,11 +182,11 @@ final class PasswordStore {
         }
         // 暗号化する前の形式：読めたら、その場で暗号文に置き換える
         guard let plain = String(data: data, encoding: .utf8) else { return nil }
-        if let entry = entry(id) { try? storeSecret(plain, entry: entry) }
-        if let index = entries.firstIndex(where: { $0.id == id }) {
+        if let entry = storedEntry(id) { try? storeSecret(plain, entry: entry) }
+        if let index = storedEntries.firstIndex(where: { $0.id == id }) {
             let fingerprint = sealer.fingerprint(plain)
-            if entries[index].fingerprint != fingerprint {
-                entries[index].fingerprint = fingerprint
+            if storedEntries[index].fingerprint != fingerprint {
+                storedEntries[index].fingerprint = fingerprint
                 persist()
             }
         }
@@ -188,23 +200,24 @@ final class PasswordStore {
     }
 
     func markUsed(_ id: UUID, at date: Date = Date()) {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        entries[index].lastUsedAt = date
+        guard let index = storedEntries.firstIndex(where: { $0.id == id }) else { return }
+        storedEntries[index].lastUsedAt = date
         persist()
     }
 
     func delete(_ id: UUID) {
         guard entry(id) != nil else { return }
         SecItemDelete(keychainQuery(id) as CFDictionary)
-        entries.removeAll { $0.id == id }
+        storedEntries.removeAll { $0.id == id }
         persist()
     }
 
-    /// プロファイルを消したとき。パスワードと「保存しない」の一覧も消す
+    /// プロファイルを消したとき。パスワードと「保存しない」の一覧も消す。
+    /// 持ち主のない記録（読むときだけ付け替えたもの）は消さない（元の状態を戻せば、まだ元のプロファイルで使う）
     func deleteAll(profileID: UUID) {
-        for entry in entries(profileID: profileID) { SecItemDelete(keychainQuery(entry.id) as CFDictionary) }
-        entries.removeAll { $0.profileID == profileID }
-        neverSave.removeAll { $0.profileID == profileID }
+        for entry in storedEntries where entry.profileID == profileID { SecItemDelete(keychainQuery(entry.id) as CFDictionary) }
+        storedEntries.removeAll { $0.profileID == profileID }
+        storedNeverSave.removeAll { $0.profileID == profileID }
         persist()
     }
 
@@ -217,12 +230,12 @@ final class PasswordStore {
     func addNeverSave(profileID: UUID, origin: PasswordOrigin) {
         let item = PasswordNeverSave(profileID: profileID, origin: origin.description)
         guard !neverSave.contains(item) else { return }
-        neverSave.append(item)
+        storedNeverSave.append(item)
         persist()
     }
 
     func removeNeverSave(_ item: PasswordNeverSave) {
-        neverSave.removeAll { $0 == item }
+        storedNeverSave.removeAll { adopted($0) == item }
         persist()
     }
 
@@ -263,7 +276,7 @@ final class PasswordStore {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(Contents(entries: entries, neverSave: neverSave))
+            let data = try encoder.encode(Contents(entries: storedEntries, neverSave: storedNeverSave))
             try DurableFile.write(data, to: file)
             snapshots?.take(data, at: Date())
         } catch {
@@ -330,7 +343,7 @@ final class PasswordStore {
     /// - Returns: 戻した数
     @discardableResult
     func recoverFromKeychain(fallbackProfileID: UUID, now: Date = Date()) -> Int {
-        let known = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let known = Dictionary(storedEntries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var recovered = 0
         orphanedAccounts = []
         for item in keychainItems() {
@@ -342,10 +355,10 @@ final class PasswordStore {
                 continue
             }
             if let data = item.hint, let hint = try? JSONDecoder().decode(KeychainHint.self, from: data) {
-                entries.append(PasswordEntry(id: id, profileID: hint.profileID, origin: hint.origin, username: hint.username, createdAt: hint.createdAt, lastUsedAt: nil))
+                storedEntries.append(PasswordEntry(id: id, profileID: hint.profileID, origin: hint.origin, username: hint.username, createdAt: hint.createdAt, lastUsedAt: nil))
             } else {
                 orphanedAccounts.append(id)
-                entries.append(PasswordEntry(id: id, profileID: fallbackProfileID, origin: Self.unknownOrigin, username: "", createdAt: now, lastUsedAt: nil))
+                storedEntries.append(PasswordEntry(id: id, profileID: fallbackProfileID, origin: Self.unknownOrigin, username: "", createdAt: now, lastUsedAt: nil))
             }
             recovered += 1
         }
@@ -360,25 +373,31 @@ final class PasswordStore {
     /// 保存する印（言語によらず同じ値。画面には displayHost で出す）
     nonisolated static let unknownOrigin = "不明なサイト"
 
-    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルへ移す。消さない
+    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルで見えるようにする。
+    /// 読むときだけ付け替え、ファイルの持ち主は書き換えない（元の状態を戻せば、元のプロファイルの記録に戻る）
     func adoptOrphans(profiles: [UUID]) {
-        guard let first = profiles.first else { return }
-        let valid = Set(profiles)
-        var changed = false
-        for i in entries.indices where !valid.contains(entries[i].profileID) {
-            entries[i].profileID = first
-            changed = true
-        }
-        for i in neverSave.indices where !valid.contains(neverSave[i].profileID) {
-            neverSave[i].profileID = first
-            changed = true
-        }
-        if changed { persist() }
+        guard let first = profiles.first else { adoption = nil; return }
+        let owners = Set(storedEntries.map(\.profileID)).union(storedNeverSave.map(\.profileID))
+        let orphans = owners.subtracting(profiles)
+        adoption = orphans.isEmpty ? nil : (first, orphans)
+        onChange?()
     }
 
-    /// テスト用：そのサービス名の項目をすべて消す。利用者の本物の項目（`keychainService`）には使えない
+    private func adopted(_ entry: PasswordEntry) -> PasswordEntry {
+        guard let adoption, adoption.orphans.contains(entry.profileID) else { return entry }
+        var entry = entry
+        entry.profileID = adoption.profile
+        return entry
+    }
+
+    private func adopted(_ item: PasswordNeverSave) -> PasswordNeverSave {
+        guard let adoption, adoption.orphans.contains(item.profileID) else { return item }
+        return PasswordNeverSave(profileID: adoption.profile, origin: item.origin)
+    }
+
+    /// テスト用：そのサービス名の項目をすべて消す。利用者の本物の項目には、Release・Debug のどちらの名前にも使えない
     nonisolated static func removeAllKeychainItems(service: String) {
-        guard service != keychainService else { return }
+        guard KeychainWipeGuard.allowsWipe(service: service) else { return }
         PasswordSealer.removeKeys(service: service)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

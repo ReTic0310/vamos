@@ -30,7 +30,21 @@ struct PasskeyRecord: Codable, Equatable, Identifiable, Sendable {
 @MainActor
 final class PasskeyStore {
     private let file: URL?
-    private(set) var records: [PasskeyRecord] = []
+    /// ファイルに書く記録。持ち主のプロファイルは書き換えない（`adoptOrphans` は読むときだけ付け替える）
+    private var stored: [PasskeyRecord] = []
+    /// 持ち主のプロファイルがない記録を見せるプロファイルと、起動したときになかった持ち主（`adoptOrphans`）。
+    /// 起動のあとで作ったプロファイルの記録は付け替えない
+    private var adoption: (profile: UUID, orphans: Set<UUID>)?
+    /// 見える記録（持ち主のない記録は、先頭のプロファイルのものとして見せる）
+    var records: [PasskeyRecord] {
+        guard let adoption else { return stored }
+        return stored.map { record in
+            guard adoption.orphans.contains(record.profileID) else { return record }
+            var record = record
+            record.profileID = adoption.profile
+            return record
+        }
+    }
     private let logger = Logger(subsystem: "Vamos", category: "Passkeys")
     #if DEBUG
     static let defaultKeychainService = "Vamos Passkeys Debug"
@@ -59,7 +73,7 @@ final class PasskeyStore {
         guard let file else { return }
         if DurableFile.exists(file) {
             if let records = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode([PasskeyRecord].self, from: $0) }) {
-                self.records = records
+                stored = records
                 return
             }
             // 読めない記録を、次の保存で空の一覧に上書きしない（鍵は残るのに記録が消え、サイトに入れなくなる）。
@@ -74,7 +88,7 @@ final class PasskeyStore {
         // 世代の控えのうち、読める一番新しいものから戻す
         for snapshot in snapshots?.list() ?? [] {
             guard let records = (try? Data(contentsOf: snapshot)).flatMap({ try? JSONDecoder().decode([PasskeyRecord].self, from: $0) }) else { continue }
-            self.records = records
+            stored = records
             notice = String(localized: "パスキーの記録を読めなかったため、控えから戻しました。")
             logger.error("パスキーの記録を控え \(snapshot.lastPathComponent, privacy: .public) から戻した")
             if !isReadOnly { save() }
@@ -82,16 +96,13 @@ final class PasskeyStore {
         }
     }
 
-    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルへ移す。消さない
+    /// 今はないプロファイルの記録（状態を失ってプロファイルが作り直されたときなど）を、先頭のプロファイルで見えるようにする。
+    /// 読むときだけ付け替え、ファイルの持ち主は書き換えない（元の状態を戻せば、元のプロファイルの記録に戻る）
     func adoptOrphans(profiles: [UUID]) {
-        guard let first = profiles.first else { return }
-        let valid = Set(profiles)
-        var changed = false
-        for i in records.indices where !valid.contains(records[i].profileID) {
-            records[i].profileID = first
-            changed = true
-        }
-        if changed { save() }
+        guard let first = profiles.first else { adoption = nil; return }
+        let orphans = Set(stored.map(\.profileID)).subtracting(profiles)
+        adoption = orphans.isEmpty ? nil : (first, orphans)
+        onChange?()
     }
 
     func records(profileID: UUID) -> [PasskeyRecord] {
@@ -103,21 +114,21 @@ final class PasskeyStore {
     }
 
     func add(_ record: PasskeyRecord) {
-        records.append(record)
+        stored.append(record)
         save()
     }
 
     func delete(_ id: Data) {
-        guard let record = records.first(where: { $0.id == id }) else { return }
+        guard let record = stored.first(where: { $0.id == id }) else { return }
         if record.storage == .keychain { Self.deleteKeychainKey(id, service: keychainService) }
-        records.removeAll { $0.id == id }
+        stored.removeAll { $0.id == id }
         save()
     }
 
-    /// プロファイルを消したとき
+    /// プロファイルを消したとき。持ち主のない記録（読むときだけ付け替えたもの）は消さない
     func deleteAll(profileID: UUID) {
-        for record in records(profileID: profileID) where record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
-        records.removeAll { $0.profileID == profileID }
+        for record in stored where record.profileID == profileID && record.storage == .keychain { Self.deleteKeychainKey(record.id, service: keychainService) }
+        stored.removeAll { $0.profileID == profileID }
         save()
     }
 
@@ -126,7 +137,7 @@ final class PasskeyStore {
         guard let file, !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(records)
+            let data = try JSONEncoder().encode(stored)
             try DurableFile.write(data, to: file)
             snapshots?.take(data, at: Date())
         } catch {

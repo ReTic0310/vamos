@@ -155,7 +155,9 @@ final class StateStoreTests {
         json["formatVersion"] = BrowserState.currentFormatVersion + 1
         json["未来の項目"] = "x"
         let newer = try JSONSerialization.data(withJSONObject: json)
+        // 新しい版の Vamos は、保存のたびに state.json と写しの両方を書く（片方だけが新しいのは、版の数字が傷んだとき）
         try newer.write(to: store.stateURL)
+        try newer.write(to: store.mirrorURL)
 
         let before = try contents()
         let reopened = StateStore(directory: directory)

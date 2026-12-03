@@ -9,7 +9,22 @@ import os
 /// （WebKit はリストごとに別々に規則を当てるので、`ignore-previous-rules` は同じリストの中でしか効かない。例外だけの小さなリストを後ろに足しても、ほかのリストの規則は消えない）
 @MainActor
 final class ContentBlocker {
+    /// WebKit の保存（`WKContentRuleListStore.default()`）でのリストの名前の頭。Debug と Release は同じバンドル ID で
+    /// 同じ保存を使うので、Debug は別の頭にして、互いのリストを消さない（13 章）
+    #if DEBUG
+    static let identifierPrefix = "vamos.debug."
+    #else
     static let identifierPrefix = "vamos."
+    #endif
+    /// Debug の頭（Release の頭 `vamos.` は Debug の頭を含むので、Release の片付けでは除く）
+    static let debugPrefix = "vamos.debug."
+
+    /// この版のビルドが作ったリストか（片付けで消してよいのは、これだけ）
+    static func isOwnIdentifier(_ id: String) -> Bool {
+        guard id.hasPrefix(identifierPrefix) else { return false }
+        return identifierPrefix == debugPrefix || !id.hasPrefix(debugPrefix)
+    }
+
     /// 1 つのタブで覚えておくホストの数（その数だけのホストのスクリプトを、1 つのスクリプトにまとめて入れる）
     static let hostLimit = 6
 
@@ -121,7 +136,7 @@ final class ContentBlocker {
         let keep = Set(manifest.parts.map { Self.identifier(generation: manifest.generation, part: $0) })
         if let store {
             Task {
-                for id in await store.availableIdentifiers() ?? [] where id.hasPrefix(Self.identifierPrefix) && !keep.contains(id) {
+                for id in await store.availableIdentifiers() ?? [] where Self.isOwnIdentifier(id) && !keep.contains(id) {
                     try? await store.removeContentRuleList(forIdentifier: id)
                 }
             }

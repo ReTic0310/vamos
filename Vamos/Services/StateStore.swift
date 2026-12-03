@@ -133,14 +133,26 @@ final class StateStore {
 
     nonisolated static let newerNotice = String(localized: "この保存場所のデータは、新しい版の Vamos で保存されています。この版では開けないため、データには手を付けずに終了します。新しい版の Vamos を使ってください。")
 
-    /// state.json か写しが、今の版より新しい版で書かれていればその版（版だけを読む）
+    /// この保存場所が今の版より新しい版で書かれていればその版（版だけを読む）。
+    /// state.json と写しの両方が新しい版を示すとき、または片方が無いか読めず、もう片方が新しい版を示すときだけ新しいとみなす。
+    /// 片方でも今の版以下を示していれば、版の数字が傷んだだけとみなして普段の復元に任せる（誤って終了しない）
     nonisolated static func newerVersion(in directory: URL, current: Int = BrowserState.currentFormatVersion) -> Int? {
         struct Peek: Decodable { var formatVersion: Int }
         let versions = ["state.json", "state.mirror.json"].compactMap { name -> Int? in
             guard let data = try? Data(contentsOf: directory.appending(path: name)) else { return nil }
             return (try? JSONDecoder().decode(Peek.self, from: data))?.formatVersion
         }
-        return versions.filter { $0 > current }.max()
+        guard !versions.isEmpty, versions.allSatisfy({ $0 > current }) else { return nil }
+        return versions.max()
+    }
+
+    /// 読めなかった状態のファイルを、脇へ残してあるか（`state.broken-*`、`state.prev.broken-*` など、`state.unreadable.json`）。
+    /// 残してあるあいだは、利用者がそれを戻すかもしれないので、今の状態にないタブの記録を消さない
+    nonisolated static func hasSetAsideFiles(in directory: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.contains { name in
+            name.hasPrefix("state.") && (name.contains(".broken-") || name.hasPrefix("state.unreadable"))
+        }
     }
 
     nonisolated static let partialNotice = String(localized: "前回の状態の一部を読めなかったため、読めたところから復元しました。元のファイルは保存場所に残してあります。")

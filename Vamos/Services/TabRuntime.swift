@@ -713,13 +713,15 @@ extension TabRuntime: WKNavigationDelegate {
         return await allowsDownload(id, webView: webView, isMainFrame: response.isForMainFrame, from: from) ? .download : .cancel
     }
 
-    /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは始める。枠の中からは、表示中のタブで、一番上と同じオリジンなら始める。
+    /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは始める。枠の中からは、一番上と同じオリジンなら（裏のタブでも）始める。
     /// それ以外（別オリジンの枠）は、表示中のタブでだけ、そのサイトにつきセッションで 1 回聞く。裏のタブの枠からは断る
     func allowsDownload(_ id: UUID, webView: WKWebView, isMainFrame: Bool, from origin: String?) async -> Bool {
         if isMainFrame { return true }
-        guard isDisplayed(id), let view = tabView(of: webView) else { return false }
+        // 一番上のページと同じオリジンの枠は、裏へ回ったタブでも許す（明細の取得中に別のタブへ移っても、黙って捨てない）
         let top = Self.originKey(webView.url)
-        if let top, origin == top { return true }
+        if let top, origin == top, tabView(of: webView) != nil { return true }
+        // 別のオリジンの枠は、見えているタブだけ。尋ねる先の画面がないので、裏のタブでは断る
+        guard isDisplayed(id), let view = tabView(of: webView) else { return false }
         let site = top ?? origin ?? ""
         if allowedDownloadSites.contains(site) { return true }
         let shown: String

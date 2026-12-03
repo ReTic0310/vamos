@@ -4,6 +4,23 @@ import LocalAuthentication
 import Security
 import os
 
+/// 項目をまとめて消す（テストの片付け）前の確かめ（9.6、9.7）。利用者の本物の項目のサービス名には、どのビルドでも使わせない。
+/// 配布版（Release）の名前は、Debug のビルドからも必ず断る。Debug の名前も断る（テストは毎回、使い捨ての名前を渡す）
+enum KeychainWipeGuard {
+    /// 配布版の項目名（パスワード・その鍵・パスキー）
+    nonisolated static let releaseServices = ["Vamos Passwords", "Vamos Passkeys"]
+    /// 開発版の項目名
+    nonisolated static let debugServices = ["Vamos Passwords Debug", "Vamos Passkeys Debug"]
+
+    /// 消してよいサービス名か。本物の名前とその鍵の名前（「 Keys」を付けたもの）は断る
+    nonisolated static func allowsWipe(service: String) -> Bool {
+        let base = service.hasSuffix(" Keys") ? String(service.dropLast(" Keys".count)) : service
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return !(releaseServices + debugServices).contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+}
+
 /// パスワードの暗号化（9.7）。キーチェーンには暗号文だけを置く。
 /// - 暗号化：Secure Enclave の鍵（取り出せない。使うたびに本人確認が要る）の公開鍵と、毎回作る一時鍵で鍵を共有し、AES-GCM で閉じる。
 ///   公開鍵しか使わないので、保存に本人確認は要らない
@@ -176,9 +193,9 @@ final class PasswordSealer {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    /// テスト用：鍵の項目を消す（利用者の本物には使えない）
+    /// テスト用：鍵の項目を消す（利用者の本物には、Release・Debug のどちらの名前にも使えない）
     nonisolated static func removeKeys(service: String) {
-        guard service != PasswordStore.keychainService else { return }
+        guard KeychainWipeGuard.allowsWipe(service: service) else { return }
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "\(service) Keys"] as CFDictionary)
     }
 }

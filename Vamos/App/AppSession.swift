@@ -22,9 +22,11 @@ final class AppSession {
         let store = StateStore(directory: directory)
         let loaded = store.load()
         let browser = Browser(state: loaded.state)
-        // 控えや空の状態から始めたときは、今の状態にないタブの記録を消さない（元の状態を戻せば、まだ使う）
+        // 控えや空の状態から始めたときと、読めなかった状態のファイルを脇へ残してあるあいだは、
+        // 今の状態にないタブの記録を消さない（利用者が残したファイルを戻せば、まだ使う）。脇のファイルを消せば、次の起動から消す
+        let keepsOrphans = loaded.recovered || StateStore.hasSetAsideFiles(in: store.directory)
         let runtime = TabRuntime(browser: browser, directory: store.directory, dataStores: dataStores, passwordService: passwordService,
-                                 removesOrphanedStates: !loaded.recovered)
+                                 removesOrphanedStates: !keepsOrphans)
         let history = HistoryStore(file: store.directory.appending(path: "history.sqlite"))
         self.store = store
         self.browser = browser
@@ -34,9 +36,10 @@ final class AppSession {
         let notices = [loaded.notice, runtime.passkeys.store.notice, runtime.passwords.store.notice].compactMap { $0 }
         notice = notices.isEmpty ? nil : notices.joined(separator: "\n")
         newerVersion = loaded.newerVersion
-        // 持ち主のプロファイルがない記録は、先頭のプロファイルで見えるようにする。ただし控え・空の状態から始めたときと、
-        // 新しい版の状態のときはしない（元の state.json を戻したとき、記録が元のプロファイルにあるように。書き換えは戻せない）
-        if !loaded.recovered {
+        // 持ち主のプロファイルがない記録は、先頭のプロファイルで見えるようにする。控え・空の状態から始めたときも
+        // （失ったプロファイルのパスワードやパスキーを使えるように）。付け替えはメモリの上だけで、ファイルには書かない
+        // （元の state.json を戻したとき、記録が元のプロファイルにあるように）。新しい版の状態のときは何もしない
+        if loaded.newerVersion == nil {
             let profiles = loaded.state.profiles.map(\.id)
             runtime.passkeys.store.adoptOrphans(profiles: profiles)
             runtime.passwords.store.adoptOrphans(profiles: profiles)
