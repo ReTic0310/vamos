@@ -161,19 +161,13 @@ final class WindowControls: NSView {
         setExpanded(inZone || inControls)
     }
 
-    /// 広げている間だけ、ポインタの位置を見て離れたら畳む（隠れる・動くときは離れた知らせが来ないため）
-    private var watchTimer: Timer?
+    /// 広げている間だけ、ポインタの位置を見て離れたら畳む（隠れる・動くときは離れた知らせが来ないため）。止まっている間は休む
+    private lazy var watch = PointerWatch(interval: 0.25) { [weak self] in self?.pointerMoved() }
 
     func setExpanded(_ expanded: Bool) {
         guard expanded != isExpanded else { return }
         isExpanded = expanded
-        watchTimer?.invalidate()
-        watchTimer = nil
-        if expanded {
-            watchTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.pointerMoved() }
-            }
-        }
+        if expanded { watch.start() } else { watch.stop() }
         Theme.animate(0.14) { [self] in
             isHidden = !expanded
             superview?.layoutSubtreeIfNeeded()

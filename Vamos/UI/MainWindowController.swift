@@ -47,6 +47,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// hover の URL バーを出しているか
     private var isURLBarShown = false
     private var hideTask: Task<Void, Never>?
+    /// サイドバーを隠すのを、ポップオーバーが閉じるまで待つ間の見張り
+    private var popoverObservers: [NSObjectProtocol] = []
     private var urlBarHideTask: Task<Void, Never>?
     /// 知らせの横の位置。分割のときは操作の対象の側の板の真ん中に寄せる
     private lazy var toastCenter = toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor)
@@ -194,7 +196,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         edge.onEnter = { [weak self] in self?.showFloatingSidebar() }
         topEdge.onEnter = { [weak self] in self?.showURLBar() }
         sidebarWatcher.watch(sidebar)
-        sidebarWatcher.onEnter = { [weak self] in self?.hideTask?.cancel() }
+        sidebarWatcher.onEnter = { [weak self] in self?.cancelSidebarHide() }
         sidebarWatcher.onExit = { [weak self] in self?.scheduleSidebarHide() }
         urlBarWatcher.watch(urlBar)
         urlBarWatcher.onEnter = { [weak self] in self?.urlBarHideTask?.cancel() }
@@ -351,7 +353,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func showFloatingSidebar() {
         // ページが全画面のあいだは出さない
         guard welcome == nil, !browser.state.settings.sidebarPinned, !isFloatingShown, !runtime.isFullscreen(browser.selectedTabID) else { return }
-        hideTask?.cancel()
+        cancelSidebarHide()
         isFloatingShown = true
         applyLayout(animated: true)
     }
@@ -365,7 +367,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 離れたら少し待って隠す（メニューやドラッグの最中は隠さない）
     private func scheduleSidebarHide() {
         guard !browser.state.settings.sidebarPinned, isFloatingShown else { return }
-        hideTask?.cancel()
+        cancelSidebarHide()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
             guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, self.commandBar == nil, self.spaceCard == nil, self.library == nil,
@@ -375,11 +377,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if self.sidebar.frame.union(self.edge.frame).contains(point) { return }
             // メニューやポップオーバーを開いているあいだは隠さない
             if window.attachedSheet != nil || NSApp.windows.contains(where: { $0.isVisible && $0.className.contains("Popover") }) {
-                self.scheduleSidebarHide()
+                self.scheduleSidebarHideAfterPopover()
                 return
             }
             self.hideFloatingSidebar()
         }
+    }
+
+    /// ポップオーバーやシートが閉じた知らせで、もう一度決める（開いている間 0.09 秒ごとに見に行かない）。
+    /// 知らせの来ない閉じ方に備えて、1 秒ごとにも見直す
+    private func scheduleSidebarHideAfterPopover() {
+        for name in [NSPopover.didCloseNotification, NSWindow.didEndSheetNotification] {
+            popoverObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleSidebarHide() }
+            })
+        }
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            self.scheduleSidebarHide()
+        }
+    }
+
+    private func cancelSidebarHide() {
+        hideTask?.cancel()
+        hideTask = nil
+        popoverObservers.forEach(NotificationCenter.default.removeObserver)
+        popoverObservers = []
     }
 
     @objc func toggleSidebarPinned(_ sender: Any?) {

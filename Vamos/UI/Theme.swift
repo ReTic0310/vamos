@@ -188,18 +188,11 @@ class HoverView: NSView {
     }
     private var area: NSTrackingArea?
     /// ホバー中だけ、実際のポインタの位置を見張る。ビューが滑る・覆われる・ウィンドウが裏へ回るときは離れた知らせが来ないことがあり、
-    /// そのままだと選んでもいないボタンが塗られたまま残るため
-    private var watch: Timer?
+    /// そのままだと選んでもいないボタンが塗られたまま残るため。ポインタも入力も止まっている間は休む（PointerWatch）
+    private(set) lazy var watch = PointerWatch(interval: 0.3) { [weak self] in self?.recheckHover() }
 
     private func watchPointer() {
-        watch?.invalidate()
-        watch = nil
-        guard isHovered else { return }
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.recheckHover() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        watch = timer
+        if isHovered { watch.start() } else { watch.stop() }
     }
 
     override func updateTrackingAreas() {
@@ -216,8 +209,6 @@ class HoverView: NSView {
     override func mouseExited(with event: NSEvent) { isHovered = false }
     override func viewDidHide() { super.viewDidHide(); isHovered = false }
     override func viewWillMove(toWindow newWindow: NSWindow?) { super.viewWillMove(toWindow: newWindow); isHovered = false }
-    // ビューが外されるときにも止める（timer は self を弱く持つが、見張り自体は残さない）
-    isolated deinit { watch?.invalidate() }
     func hoverChanged() { needsDisplay = true }
 
     func recheckHover() {

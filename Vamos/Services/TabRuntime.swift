@@ -31,8 +31,14 @@ final class TabRuntime: NSObject {
     /// 広告ブロック（F-18）。`load()` は起動時に AppDelegate が呼ぶ
     let blocker = ContentBlocker()
     private var memoryPressure: DispatchSourceMemoryPressure?
+    /// 読み込み済みが上限を超えている間だけ動かす（超えていなければ起こさない）
     private var unloadTimer: Timer?
+    private var autoUnload = false
     private var isUnloading = false
+    /// 上限の確認の間隔
+    static let limitCheckInterval: TimeInterval = 60
+    /// 上限の確認のタイマーが動いているか（テスト用）
+    var isLimitCheckScheduled: Bool { unloadTimer != nil }
     /// リンクの行き先の札（10.2）。WebKit が強く持つので 1 つを使い回す
     private lazy var linkHover = LinkHoverHandler { [weak self] webView, href in
         self?.tabView(of: webView)?.showLink(href)
@@ -192,8 +198,10 @@ final class TabRuntime: NSObject {
 
     // MARK: - 自動アンロード（F-11、9.4）
 
-    /// メモリ逼迫の通知と、1 分ごとの上限の確認を始める（起動時に AppDelegate が呼ぶ）
+    /// メモリ逼迫の通知と、上限の確認を始める（起動時に AppDelegate が呼ぶ）。
+    /// 上限の確認は、読み込み済みが上限を超えている間だけ 1 分ごとに行う
     func startAutoUnload() {
+        autoUnload = true
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
             MainActor.assumeIsolated {
@@ -203,11 +211,25 @@ final class TabRuntime: NSObject {
         }
         source.resume()
         memoryPressure = source
-        unloadTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                Task { await self.enforceLoadedLimit() }
+        updateLimitCheck()
+    }
+
+    /// 上限を超えていればタイマーを動かし、収まっていれば止める
+    private func updateLimitCheck() {
+        let needed = autoUnload && views.count > UnloadPolicy.loadedLimit
+        if !needed {
+            unloadTimer?.invalidate()
+            unloadTimer = nil
+        } else if unloadTimer == nil {
+            let timer = Timer(timeInterval: Self.limitCheckInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Task { await self.enforceLoadedLimit() }
+                }
             }
+            timer.tolerance = 10
+            RunLoop.main.add(timer, forMode: .common)
+            unloadTimer = timer
         }
     }
 
@@ -325,6 +347,7 @@ final class TabRuntime: NSObject {
         webView.uiDelegate = self
         let view = TabView(webView: webView)
         views[id] = view
+        updateLimitCheck()
         if PageAudio.isAvailable {
             audioObservers[id] = KeyObserver(webView, key: PageAudio.observedKey) { [weak self] in self?.onAudioChange?(id) }
         }
@@ -378,6 +401,7 @@ final class TabRuntime: NSObject {
                 saveInteractionState(id)
             }
             guard let view = views.removeValue(forKey: id) else { continue }
+            updateLimitCheck()
             observations[id] = nil
             audioObservers[id] = nil
             translator.tabClosed(id)
