@@ -32,6 +32,23 @@ final class SidebarView: NSView {
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
     /// 切り替え欄の左のライブラリのボタン
     var onLibrary: (() -> Void)?
+    /// 上の段の下を差し替えて出すもの（ライブラリ）。出している間は、お気に入り・一覧・切り替え欄を隠す
+    private var accessory: NSView?
+
+    func setAccessory(_ view: NSView?) {
+        accessory?.removeFromSuperview()
+        accessory = view
+        for part in [pane, switcher, resizeHandle] as [NSView] { part.isHidden = view != nil }
+        guard let view else { return }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view, positioned: .below, relativeTo: header)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: header.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
 
     /// 重ねて出すときの、窓の縁からの余白
     static let floatingInset: CGFloat = 6

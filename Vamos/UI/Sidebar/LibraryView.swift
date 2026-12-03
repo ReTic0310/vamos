@@ -53,7 +53,6 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private(set) var category: Category
     var onClose: (() -> Void)?
 
-    private let background = ThemeBackgroundView()
     private let column = NSStackView()
     private var categoryButtons: [CategoryButton] = []
     private let back = IconButton("arrow.left", "ライブラリを閉じる（Esc）")
@@ -64,6 +63,8 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     private let table = NSTableView()
     private let empty = NSTextField(labelWithString: "")
     private var lines: [Line] = []
+    /// 開いている間のサイドバーの幅
+    static let width: CGFloat = 440
     /// 履歴は多いので、出すのは新しい順にこの数まで（検索すると、その中から）
     private static let historyLimit = 400
 
@@ -84,19 +85,10 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func cancelOperation(_ sender: Any?) { close() }
-    // 裏のページに届かせない
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
-    override func scrollWheel(with event: NSEvent) {}
 
     private func build() {
-        wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.22
-        layer?.shadowRadius = 16
-        layer?.shadowOffset = CGSize(width: 4, height: 0)
-        background.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(background)
 
         column.orientation = .vertical
         column.spacing = 6
@@ -157,10 +149,6 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
         addSubview(empty)
 
         NSLayoutConstraint.activate([
-            background.leadingAnchor.constraint(equalTo: leadingAnchor),
-            background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            background.topAnchor.constraint(equalTo: topAnchor),
-            background.bottomAnchor.constraint(equalTo: bottomAnchor),
             column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             column.widthAnchor.constraint(equalToConstant: 92),
             column.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20),
@@ -189,7 +177,6 @@ final class LibraryView: NSView, NSTableViewDataSource, NSTableViewDelegate, NST
     func render() {
         let colors = Theme.colors
         appearance = colors.appearance
-        background.apply(colors.palette)
         searchBox.layer?.backgroundColor = colors.field.cgColor
         searchIcon.contentTintColor = colors.fg2
         search.textColor = colors.fg

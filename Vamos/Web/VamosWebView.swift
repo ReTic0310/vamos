@@ -19,24 +19,79 @@ final class VamosWebView: WKWebView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// ポインタの動きは位置だけで届くので、上に別の画面（重ねて出したサイドバー、確認、URL バーなど）があるときもページが反応する。
-    /// 本当にこのページの上にあるときだけ渡す。重なりに入ったら、ページのホバーを解く
-    private var pointerCovered = false
+    /// ポインタの動きは、AppKit が位置だけで（上に何が重なっていても）ページの追跡の枠へ届ける。WebKit はこれを自分の
+    /// 受け手（ビューの mouseMoved を通らない）で受けるので、上に別の画面（重ねて出したサイドバー、カード、ライブラリなど）が
+    /// あるときもページのボタンやリンクが反応してしまう。そこで、ポインタが重なりの上にある間だけ、このビューの追跡の枠を外して
+    /// しまっておき、ページには「離れた」を送る。重なりから出たら枠を戻す（公開の API だけ。うまくいかなければ前と同じに戻るだけ）
+    private var parkedAreas: [NSTrackingArea] = []
+    private(set) var isPointerCovered = false
 
-    private func isUnderPointer(_ event: NSEvent) -> Bool {
-        guard let content = window?.contentView else { return true }
-        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-        guard let hit = content.hitTest(point) else { return false }
-        return hit === self || hit.isDescendant(of: self)
+    func setPointerCovered(_ covered: Bool, event: NSEvent) {
+        guard covered != isPointerCovered else { return }
+        isPointerCovered = covered
+        if covered {
+            parkTrackingAreas()
+            if let window, let exit = NSEvent.enterExitEvent(with: .mouseExited, location: event.locationInWindow, modifierFlags: [],
+                                                             timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil,
+                                                             eventNumber: 0, trackingNumber: 0, userData: nil) {
+                mouseExited(with: exit)
+            }
+        } else {
+            unparkTrackingAreas()
+        }
+    }
+
+    /// 枠をしまっている間も、窓にポインタの動きが届き続けるようにする見張りの枠（何もしない受け手）。
+    /// これがないと、重なりが消えたあと動きの知らせが来ず、ページの枠を戻せないことがある
+    private var sentinel: NSTrackingArea?
+
+    private func parkTrackingAreas() {
+        let areas = trackingAreas.filter { $0 !== sentinel }
+        parkedAreas += areas
+        for area in areas { removeTrackingArea(area) }
+        if sentinel == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInActiveApp, .inVisibleRect], owner: PointerSentinel.shared)
+            addTrackingArea(area)
+            sentinel = area
+        }
+    }
+
+    private func unparkTrackingAreas() {
+        if let sentinel { removeTrackingArea(sentinel) }
+        sentinel = nil
+        for area in parkedAreas where !trackingAreas.contains(area) { addTrackingArea(area) }
+        parkedAreas = []
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // 覆われている間に WebKit が枠を作り直したら、それもしまう
+        if isPointerCovered {
+            parkedAreas.removeAll()
+            parkTrackingAreas()
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if isUnderPointer(event) {
-            pointerCovered = false
-            super.mouseMoved(with: event)
-        } else if !pointerCovered {
-            pointerCovered = true
-            super.mouseExited(with: event)
+        // 先頭の応答者として届いた分も、覆われている間はページへ渡さない
+        guard !isPointerCovered else { return }
+        super.mouseMoved(with: event)
+    }
+
+    /// 窓の中のポインタの位置で、各ページが覆われているかを決める（VamosWindow が動くたびに呼ぶ）
+    static func updateCoverage(in window: NSWindow, event: NSEvent) {
+        guard let content = window.contentView else { return }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        let hit = content.hitTest(point)
+        var stack: [NSView] = [content]
+        while let view = stack.popLast() {
+            if let webView = view as? VamosWebView {
+                let inside = webView.bounds.contains(webView.convert(event.locationInWindow, from: nil))
+                let onPage = hit.map { $0 === webView || $0.isDescendant(of: webView) } ?? false
+                webView.setPointerCovered(inside && !onPage && !webView.isHiddenOrHasHiddenAncestor, event: event)
+                continue
+            }
+            stack.append(contentsOf: view.subviews)
         }
     }
 
@@ -138,4 +193,11 @@ enum WebViewSettings {
     static func scrollbarToggleScript() -> String {
         "(() => { const s = document.getElementById('__vamos_sb'); if (s) s.disabled = \(usesThinScrollbars ? "false" : "true"); })();"
     }
+}
+
+/// 見張りの枠の受け手。動きの知らせを受けるだけで、何もしない
+@MainActor
+private final class PointerSentinel: NSResponder {
+    static let shared = PointerSentinel()
+    override func mouseMoved(with event: NSEvent) {}
 }

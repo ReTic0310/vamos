@@ -49,7 +49,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 知らせの横の位置。分割のときは操作の対象の側の板の真ん中に寄せる
     private lazy var toastCenter = toast.centerXAnchor.constraint(equalTo: webContainer.centerXAnchor)
     /// 今の配置（変わったときだけ並べ直す）
-    private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool)?
+    private var layoutKey: (pinned: Bool, mode: URLBarMode, floating: Bool, library: Bool)?
 
     init(browser: Browser, runtime: TabRuntime, favicons: FaviconStore, history: HistoryStore) {
         self.browser = browser
@@ -302,14 +302,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// URL バーは toolbar なら Web 表示の上に場所を取り、hover なら上端に寄せたときだけページに重ねる
     private func applyLayout(animated: Bool) {
         let settings = browser.state.settings
-        let pinned = settings.sidebarPinned
+        // ライブラリを開いている間は、サイドバーを広げて固定し、Web 表示を縮める（Arc と同じ）
+        let pinned = settings.sidebarPinned || library != nil
         let mode = settings.urlBar
-        let key = (pinned: pinned, mode: mode, floating: isFloatingShown)
+        let key = (pinned: pinned, mode: mode, floating: isFloatingShown, library: library != nil)
         if let layoutKey, layoutKey == key { return }
         let modeChanged = layoutKey?.mode != mode
         layoutKey = key
 
-        let width = sidebarWidth.constant
+        let width = library != nil ? LibraryView.width : CGFloat(settings.sidebarWidth)
         let margin = Theme.margin
         let inset = SidebarView.floatingInset
         sidebar.isFloating = !pinned
@@ -325,6 +326,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.isHidden = mode == .hover && !isURLBarShown
 
         let changes = { [self] in
+            sidebarWidth.animator().constant = width
             webLeading.animator().constant = pinned ? width : margin
             webTop.animator().constant = mode == .toolbar ? Theme.urlBarHeight : margin
             sidebarTop.animator().constant = pinned ? 0 : inset
@@ -672,31 +674,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             return library.focus()
         }
         spaceCard?.close()
-        if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
         hideURLBar()
         let view = LibraryView(browser: browser, favicons: favicons, history: history, downloads: runtime.downloads, category: category)
         view.onClose = { [weak self, weak view] in
             guard let self, self.library === view else { return }
             self.library = nil
+            self.sidebar.setAccessory(nil)
+            // 隠す設定なら、閉じたらサイドバーごと引っ込める
+            if !self.browser.state.settings.sidebarPinned { self.isFloatingShown = false }
+            self.applyLayout(animated: true)
             if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
-            self.scheduleSidebarHide()
         }
-        root.addSubview(view, positioned: .above, relativeTo: sidebar)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
-            view.topAnchor.constraint(equalTo: sidebar.header.bottomAnchor),
-            view.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
-            view.widthAnchor.constraint(greaterThanOrEqualTo: sidebar.widthAnchor),
-            view.widthAnchor.constraint(equalToConstant: 440).withPriority(.defaultHigh),
-            view.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor),
-        ])
         library = view
-        root.layoutSubtreeIfNeeded()
+        sidebar.setAccessory(view)
+        applyLayout(animated: true)
         view.focus()
-        if !Theme.reduceMotion {
-            view.alphaValue = 0
-            Theme.animate(0.16) { view.animator().alphaValue = 1 }
-        }
     }
 
     @objc func newSpace(_ sender: Any?) { showSpaceCard(nil) }
@@ -825,6 +817,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 /// メインのウィンドウ。メニューで受けられないショートカット（JIS 配列の ⌃⇧= など）を先に見る
 @MainActor
 final class VamosWindow: NSWindow {
+    /// ポインタが動くたびに、重なりの下のページを反応させないようにする（VamosWebView.updateCoverage）
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .mouseMoved, .mouseEntered, .mouseExited, .leftMouseUp, .scrollWheel:
+            VamosWebView.updateCoverage(in: self, event: event)
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, let action = MainMenu.splitShortcut(event), NSApp.sendAction(action, to: nil, from: self) {
             return true
