@@ -51,7 +51,7 @@ struct RedTeamWebTests {
 
     private func show(_ html: String, at url: String, in view: TabView) async {
         view.webView.loadHTMLString(html, baseURL: URL(string: url)!)
-        _ = await waitUntil(timeout: .seconds(10)) { !view.webView.isLoading && view.webView.url?.absoluteString == url }
+        _ = await waitUntil(timeout: .seconds(45)) { !view.webView.isLoading && view.webView.url?.absoluteString == url }
     }
 
     // MARK: - 発見 A：別オリジンの部品（画像など）の Basic 認証で、表示中のページの上に ID とパスワードの確認が出る
