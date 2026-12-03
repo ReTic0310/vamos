@@ -21,6 +21,9 @@ final class PromptView: CardView {
         /// 左から順。`cancelIndex` は Esc と同じ役
         var buttons: [String]
         var cancelIndex: Int?
+        /// ページが移っても残すか。アプリからの問い（パスワードの保存、翻訳のデータ）だけ true。
+        /// ページの依頼（ダイアログ・外部アプリ・認証・カメラ・パスキー・通知）は、移ったら取り下げる（前のページの依頼を新しいページの上で通さない）
+        var keepsAcrossNavigation = false
     }
 
     struct Answer {

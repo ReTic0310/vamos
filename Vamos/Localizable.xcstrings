@@ -4442,6 +4442,46 @@
           }
         }
       }
+    },
+    "このページに埋め込まれた部分が、ファイルをダウンロードしようとしています。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something embedded in this page is trying to download a file."
+          }
+        }
+      }
+    },
+    "新しい版の Vamos のデータです" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This data is from a newer version of Vamos"
+          }
+        }
+      }
+    },
+    "この保存場所のデータは、新しい版の Vamos で保存されています。この版では開けないため、データには手を付けずに終了します。新しい版の Vamos を使ってください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The data in this location was saved by a newer version of Vamos. This version can't open it, so Vamos will quit without touching your data. Please use the newer version of Vamos."
+          }
+        }
+      }
+    },
+    "この Mac には Secure Enclave がありません。パスワードとパスキーの鍵はキーチェーンに置き、使う前に Vamos が Touch ID かパスワードで確認します（チップが守る Mac より守りは弱くなります）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no Secure Enclave. Keys for passwords and passkeys are kept in the keychain, and Vamos asks for Touch ID or your password before using them (less protection than on a Mac where the chip guards them)."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

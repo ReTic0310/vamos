@@ -15,6 +15,8 @@ final class SettingsModel {
     var passkeys: [PasskeyRecord] = []
     /// 保存したパスワードと「保存しない」サイト（全プロファイル分。9.7）
     var passwords: [PasswordEntry] = []
+    /// パスワードの鍵を Secure Enclave が守っているか（ない Mac では設定で知らせる）
+    var passwordsHardwareProtected = true
     var neverSave: [PasswordNeverSave] = []
     /// 開いているタブ
     var tab: SettingsRootView.Tab = .general
@@ -47,6 +49,7 @@ final class SettingsModel {
             self?.refreshBlockerStatus()
         }
         let passwordStore = runtime.passwords.store
+        passwordsHardwareProtected = passwordStore.sealer.isHardwareProtected
         passwords = passwordStore.entries
         neverSave = passwordStore.neverSave
         let previous = passwordStore.onChange

@@ -386,8 +386,10 @@ enum ScriptletLibrary {
 
     /// 各スクリプト。名前は ScriptletIndex の正式な名前。`$` は core のもの
     static let scriptlets: [String: String] = [
-        "set-constant": setConstant,
-        "trusted-set-constant": setConstant,
+        // 任意の値（`json:`）は自分の信用するリストの `trusted-set-constant` だけ。ふつうのリスト（EasyList など、毎日取り直す）の
+        // `set-constant` は決まった値に限る（uBlock Origin と同じ。リストの 1 行で、任意のサイトの設定を任意の値に書き換えさせない）
+        "set-constant": setConstant(trusted: false),
+        "trusted-set-constant": setConstant(trusted: true),
         "abort-on-property-read": #"""
         function (chain) {
           if (!chain) return;
@@ -612,7 +614,13 @@ enum ScriptletLibrary {
         """#,
     ]
 
-    private static let setConstant = #"""
+    private static func setConstant(trusted: Bool) -> String {
+        setConstantSource.replacingOccurrences(of: "/*JSON*/", with: trusted
+            ? "else if (raw && raw.startsWith('json:')) { try { value = JSON.parse(raw.slice(5)); } catch (e) { return; } }"
+            : "")
+    }
+
+    private static let setConstantSource = #"""
     function (chain, raw, ...extra) {
       if (!chain) return;
       const values = { undefined: undefined, false: false, true: true, null: null, "''": '', '""': '', emptyStr: '', '': '',
@@ -622,7 +630,7 @@ enum ScriptletLibrary {
       let value;
       if (Object.prototype.hasOwnProperty.call(values, raw)) value = values[raw];
       else if (/^\d+$/.test(raw) && Number(raw) <= 0x7FFF) value = Number(raw);
-      else if (raw && raw.startsWith('json:')) { try { value = JSON.parse(raw.slice(5)); } catch (e) { return; } }
+      /*JSON*/
       else return;
       const as = extra[0];
       if (as === 'asFunction') { const v = value; value = function () { return v; }; }

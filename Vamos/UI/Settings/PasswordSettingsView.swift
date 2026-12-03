@@ -18,6 +18,14 @@ struct PasswordSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Lead(text: String(localized: "Vamos に保存したパスワードです。ログインの欄を選ぶと、そのサイトの候補が欄の下に出ます。パスワードはこの Mac のキーチェーンに置き、入力・表示・コピーの前に Touch ID かパスワードで確認します。Apple パスワードの項目は ⌘⇧P で入れられます。"))
+            if !model.passwordsHardwareProtected {
+                Label(String(localized: "この Mac には Secure Enclave がありません。パスワードとパスキーの鍵はキーチェーンに置き、使う前に Vamos が Touch ID かパスワードで確認します（チップが守る Mac より守りは弱くなります）。"),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
             HStack(spacing: 10) {
                 if model.state.profiles.count > 1 {
                     Picker("プロファイル", selection: $model.selectedProfileID) {

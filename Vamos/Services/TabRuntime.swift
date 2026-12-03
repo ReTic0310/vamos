@@ -53,6 +53,10 @@ final class TabRuntime: NSObject {
     var onTitleChange: ((UUID, URL, String) -> Void)?
     /// 次に確定するページの重み。コマンドバーから開いたときは先に「入力」の重みを置く
     private var pendingWeight: [UUID: Double] = [:]
+    /// 一番上の枠で読み込み中の移動先のオリジン（確定前の Basic 認証が、その移動のものかを確かめる）
+    private var pendingMainOrigin: [UUID: String] = [:]
+    /// 枠の中や、一番上と別のオリジンから始まったダウンロードを、このセッションで許したサイト（一番上のページのオリジン。9.11）
+    private var allowedDownloadSites: Set<String> = []
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
@@ -92,7 +96,9 @@ final class TabRuntime: NSObject {
     /// - Parameters:
     ///   - directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
     ///   - passwordService: パスワードを置くキーチェーンのサービス名（テストでは別の名前にする）
-    init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService) {
+    ///   - removesOrphanedStates: 今の状態にないタブの記録を消すか（控えや空の状態から始めたときは消さない）
+    init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live, passwordService: String = PasswordStore.keychainService,
+         removesOrphanedStates: Bool = true) {
         self.browser = browser
         self.dataStoreAccess = dataStores
         self.isPrivate = false
@@ -111,7 +117,7 @@ final class TabRuntime: NSObject {
         // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
         blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-        removeOrphanedStates()
+        if removesOrphanedStates { removeOrphanedStates() }
         observeScrollerStyle()
     }
 
@@ -129,7 +135,8 @@ final class TabRuntime: NSObject {
         self.blocker = main.blocker
         self.passkeys = PasskeyService(browser: browser, store: main.passkeys.store)
         self.passwords = PasswordService(store: main.passwords.store)
-        self.notifications = NotificationService(browser: browser)
+        // プライベートでは通知を出さない。macOS の通知センターの受け手（アプリにひとつ）もふだんのものから奪わない
+        self.notifications = NotificationService(browser: browser, center: nil)
         super.init()
         passwords.isPrivate = true
         // プライベートでは 5 分の猶予を使わず、入れるたびに本人確認をする
@@ -631,6 +638,19 @@ final class TabRuntime: NSObject {
         guard let scheme = url.scheme, let host = url.host(percentEncoded: true) else { return nil }
         return "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
     }
+
+    /// 比べるためのオリジン（小文字、既定のポートは書かない）
+    nonisolated static func originKey(scheme: String?, host: String?, port: Int?) -> String? {
+        guard let scheme = scheme?.lowercased(), let host = host?.lowercased(), !host.isEmpty else { return nil }
+        let defaultPort = scheme == "https" ? 443 : scheme == "http" ? 80 : nil
+        let shown = port.flatMap { $0 == 0 || $0 == defaultPort ? nil : $0 }
+        return "\(scheme)://\(host)\(shown.map { ":\($0)" } ?? "")"
+    }
+
+    nonisolated static func originKey(_ url: URL?) -> String? {
+        guard let url else { return nil }
+        return originKey(scheme: url.scheme, host: url.host(percentEncoded: true), port: url.port)
+    }
 }
 
 // MARK: - WKNavigationDelegate
@@ -638,10 +658,13 @@ final class TabRuntime: NSObject {
 extension TabRuntime: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let id = tabID(of: webView), let url = action.request.url else { return .cancel }
-        // download 属性つきのリンクなど（9.11）
-        if action.shouldPerformDownload { return .download }
-
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        // download 属性つきのリンクなど（9.11）。枠の中や裏のタブから勝手に始めさせない
+        if action.shouldPerformDownload {
+            let source = action.sourceFrame.securityOrigin
+            let from = Self.originKey(scheme: source.protocol, host: source.host, port: source.port)
+            return await allowsDownload(id, webView: webView, isMainFrame: action.sourceFrame.isMainFrame, from: from) ? .download : .cancel
+        }
         switch url.scheme?.lowercased() {
         case "http", "https", "about", "blob":
             break
@@ -667,6 +690,7 @@ extension TabRuntime: WKNavigationDelegate {
         // iframe は、そのホストのスクリプトの差し込みがまだ入っていなければ足す
         if isMainFrame {
             applyBlocker(to: webView, url: url)
+            pendingMainOrigin[id] = Self.originKey(url)
         } else if url.scheme?.lowercased().hasPrefix("http") == true {
             blocker.prepareFrame(webView.configuration.userContentController, host: url.host())
         }
@@ -683,7 +707,32 @@ extension TabRuntime: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
-        return Self.responsePolicy(contentDisposition: disposition, canShowMIMEType: response.canShowMIMEType)
+        let policy = Self.responsePolicy(contentDisposition: disposition, canShowMIMEType: response.canShowMIMEType)
+        guard policy == .download, let id = tabID(of: webView) else { return policy }
+        let from = Self.originKey(response.response.url)
+        return await allowsDownload(id, webView: webView, isMainFrame: response.isForMainFrame, from: from) ? .download : .cancel
+    }
+
+    /// ダウンロードを始めてよいか（9.11）。一番上の枠からのものは始める。枠の中からは、表示中のタブで、一番上と同じオリジンなら始める。
+    /// それ以外（別オリジンの枠）は、表示中のタブでだけ、そのサイトにつきセッションで 1 回聞く。裏のタブの枠からは断る
+    func allowsDownload(_ id: UUID, webView: WKWebView, isMainFrame: Bool, from origin: String?) async -> Bool {
+        if isMainFrame { return true }
+        guard isDisplayed(id), let view = tabView(of: webView) else { return false }
+        let top = Self.originKey(webView.url)
+        if let top, origin == top { return true }
+        let site = top ?? origin ?? ""
+        if allowedDownloadSites.contains(site) { return true }
+        let shown: String
+        if let origin, let top { shown = String(localized: "\(origin)（\(top) の埋め込み）") } else { shown = origin ?? site }
+        let answer = await view.ask(.init(
+            origin: shown,
+            message: String(localized: "このページに埋め込まれた部分が、ファイルをダウンロードしようとしています。"),
+            buttons: [String(localized: "キャンセル"), String(localized: "ダウンロード")],
+            cancelIndex: 0
+        ))
+        guard answer.button == 1 else { return false }
+        allowedDownloadSites.insert(site)
+        return true
     }
 
     /// 表示できない種類の応答と、添付ファイルとして送られた応答はダウンロードにする（9.11）
@@ -702,7 +751,7 @@ extension TabRuntime: WKNavigationDelegate {
         // ダウンロードの URL を開いただけの空のタブは閉じる（Arc と同じ）。アーカイブには残さない
         if navigationResponse.isForMainFrame, webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
            case .tab? = browser.state.place(of: id) {
-            browser.closeTab(id, remember: false)
+            browser.closeTabWhereShown(id, remember: false)
         }
     }
 
@@ -714,6 +763,9 @@ extension TabRuntime: WKNavigationDelegate {
         guard let id = tabID(of: webView), let url = webView.url else { return }
         tabView(of: webView)?.hideError()
         tabView(of: webView)?.showLink(nil, immediately: true)
+        // 前のページの依頼の確認を残さない（新しいページの上で押されて、前のページの依頼が通らないように。N-03）
+        tabView(of: webView)?.dismissPromptsForNavigation()
+        pendingMainOrigin[id] = nil
         browser.pageCommitted(id, url: url)
         // 確定した時点（新しいページを描く前）で、そのサイトの拡大率に合わせる
         applyStoredZoom(id, webView: webView)
@@ -729,6 +781,7 @@ extension TabRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        if let id = tabID(of: webView) { pendingMainOrigin[id] = nil }
         showLoadError(error, in: webView)
     }
 
@@ -766,7 +819,15 @@ extension TabRuntime: WKNavigationDelegate {
         }
     }
 
-    /// Basic 認証：要求元のホスト名を示して ID とパスワードを聞く。保存はそのセッション限り（9.0）
+    /// Basic 認証の確認を出してよいか（9.0、N-03）。表示中のタブで、要求元が一番上のページ（確定したもの、
+    /// または一番上の枠で読み込み中の移動先）と同じオリジンのときだけ。別オリジンの枠・部品の認証は聞かずに断る
+    /// （信頼したページの上に、埋め込んだ第三者が ID とパスワードの欄を出せないように）
+    nonisolated static func authenticationAllowed(challengeOrigin: String?, displayed: Bool, committed: String?, pending: String?) -> Bool {
+        guard displayed, let challengeOrigin else { return false }
+        return challengeOrigin == committed || challengeOrigin == pending
+    }
+
+    /// Basic 認証：要求元のオリジンを示して ID とパスワードを聞く。保存はそのセッション限り（9.0）
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let method = challenge.protectionSpace.authenticationMethod
         guard method == NSURLAuthenticationMethodHTTPBasic || method == NSURLAuthenticationMethodHTTPDigest,
@@ -775,8 +836,14 @@ extension TabRuntime: WKNavigationDelegate {
         }
         if challenge.previousFailureCount >= 3 { return (.cancelAuthenticationChallenge, nil) }
         let space = challenge.protectionSpace
+        let requester = Self.originKey(scheme: space.protocol, host: space.host, port: space.port)
+        guard let id = tabID(of: webView),
+              Self.authenticationAllowed(challengeOrigin: requester, displayed: isDisplayed(id),
+                                         committed: Self.originKey(webView.url), pending: pendingMainOrigin[id]) else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
         let answer = await view.ask(.init(
-            origin: "\(space.protocol ?? "https")://\(space.host)\(space.port == 0 ? "" : ":\(space.port)")",
+            origin: requester ?? space.host,
             message: challenge.previousFailureCount > 0 ? String(localized: "ID かパスワードが違います。") : String(localized: "このサイトにログインするには、ID とパスワードが必要です。"),
             fields: [.init(placeholder: "ID", initial: challenge.proposedCredential?.user ?? ""), .init(placeholder: String(localized: "パスワード"), secure: true)],
             buttons: [String(localized: "キャンセル"), String(localized: "ログイン")],
@@ -859,8 +926,9 @@ extension TabRuntime: WKUIDelegate {
         @unknown default: return .deny
         }
         let requester = Self.text(origin)
-        // トップのページと同じオリジンからの要求だけ、決定を保存して次から使う
-        let remember = webView.url.flatMap(Self.text) == requester
+        // 一番上の枠からの、トップのページと同じオリジンの要求だけ、決定を保存して次から使う。
+        // WebKit は `origin` に一番上のオリジンを渡すことがあるため、要求した枠（`frame`）でも確かめる（9.9）
+        let remember = frame.isMainFrame && webView.url.flatMap(Self.text) == requester && Self.text(frame.securityOrigin) == requester
         if remember {
             switch browser.permission(profileID: profileID, origin: requester, kinds: kinds) {
             case .allow: return .grant

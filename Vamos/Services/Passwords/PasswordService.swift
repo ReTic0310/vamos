@@ -323,7 +323,8 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
                 origin: origin.description,
                 message: String(localized: "\(origin.host) のパスワードを保存しますか？\nユーザー名：\(account)\nパスワードはこの Mac のキーチェーンに保存します。"),
                 buttons: [String(localized: "このサイトでは保存しない"), String(localized: "今回はしない"), String(localized: "保存する")],
-                cancelIndex: 1
+                cancelIndex: 1,
+                keepsAcrossNavigation: true
             ))
             switch answer.button {
             case 0: store.addNeverSave(profileID: profileID, origin: origin)
@@ -335,7 +336,8 @@ final class PasswordService: NSObject, WKScriptMessageHandlerWithReply {
                 origin: origin.description,
                 message: String(localized: "パスワードを更新しますか？\n\(origin.host)・ユーザー名：\(account)"),
                 buttons: [String(localized: "今回はしない"), String(localized: "更新する")],
-                cancelIndex: 0
+                cancelIndex: 0,
+                keepsAcrossNavigation: true
             ))
             if answer.button == 1 { store.update(id, password: password) }
         }

@@ -23,6 +23,9 @@ final class PasswordSealer {
 
     nonisolated private static let magic = Data("VPW1".utf8)
     private let mode: Mode
+    /// ソフトウェアの鍵でも、開くには本人確認を通した LAContext を求める（Secure Enclave のない Mac の、ふだんの保存先。
+    /// チップではなく Vamos の中の確認が守るので、Secure Enclave より弱い。設定のパスワードの画面で知らせる）
+    private let requiresContext: Bool
     private let service: String
     private let logger = Logger(subsystem: "Vamos", category: "Passwords")
     private var softwareKey: P256.KeyAgreement.PrivateKey?
@@ -30,9 +33,10 @@ final class PasswordSealer {
     private var cachedFingerprintKey: SymmetricKey?
 
     /// - Parameter service: キーチェーンのサービス名（パスワードと同じ。鍵は別のアカウント名で置く）
-    init(service: String, mode: Mode = SecureEnclave.isAvailable ? .secureEnclave : .software) {
+    init(service: String, mode: Mode = SecureEnclave.isAvailable ? .secureEnclave : .software, requiresContext: Bool = false) {
         self.service = service
         self.mode = mode
+        self.requiresContext = requiresContext || mode == .secureEnclave
         if mode == .software {
             // 同じサービス名なら、作り直したストアでも開けるように鍵を残す（テスト用のサービス名だけで使う）
             if let raw = try? loadItem(account: Self.softwareAccount), let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) {
@@ -57,6 +61,12 @@ final class PasswordSealer {
         return Self.magic + ephemeral.publicKey.x963Representation + combined
     }
 
+    /// 鍵をチップ（Secure Enclave）が守っているか
+    var isHardwareProtected: Bool { mode == .secureEnclave }
+
+    /// 開くのに本人確認（LAContext）が要るか
+    var opensOnlyWithContext: Bool { requiresContext }
+
     /// 閉じたものか（この形式でなければ、以前の平文の項目）
     nonisolated static func isSealed(_ data: Data) -> Bool {
         data.count > magic.count + 65 && data.prefix(magic.count) == magic
@@ -70,6 +80,7 @@ final class PasswordSealer {
         let shared: SharedSecret
         switch mode {
         case .software:
+            if requiresContext, context == nil { throw Failure.authentication }
             guard let softwareKey else { throw Failure.unavailable }
             shared = try softwareKey.sharedSecretFromKeyAgreement(with: ephemeral)
         case .secureEnclave:

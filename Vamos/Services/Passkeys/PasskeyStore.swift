@@ -32,7 +32,11 @@ final class PasskeyStore {
     private let file: URL?
     private(set) var records: [PasskeyRecord] = []
     private let logger = Logger(subsystem: "Vamos", category: "Passkeys")
+    #if DEBUG
+    static let defaultKeychainService = "Vamos Passkeys Debug"
+    #else
     static let defaultKeychainService = "Vamos Passkeys"
+    #endif
     /// キーチェーンの項目名（テストでは使い捨ての名前にして、利用者の鍵に触れない）
     let keychainService: String
     /// 変わった（設定の一覧を描き直す）
@@ -132,20 +136,28 @@ final class PasskeyStore {
 
     // MARK: - 鍵
 
-    /// 新しい鍵を作る。Secure Enclave を先に試し、だめならキーチェーンの通常の鍵にする（15 章の確認）
-    static func makeKey(credentialID: Data, context: LAContext, service: String) throws -> (PasskeyRecord.Storage, P256.Signing.PublicKey) {
-        if SecureEnclave.isAvailable {
-            do {
-                var error: Unmanaged<CFError>?
-                guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                                                                   [.privateKeyUsage, .userPresence], &error) else {
-                    throw error!.takeRetainedValue() as Error
-                }
-                let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access, authenticationContext: context)
-                return (.secureEnclave(key.dataRepresentation), key.publicKey)
-            } catch {
-                Logger(subsystem: "Vamos", category: "Passkeys").error("Secure Enclave の鍵を作れない。キーチェーンに置く：\(String(describing: error), privacy: .public)")
-            }
+    /// Secure Enclave の鍵を作る（使うたびに本人確認が要る鍵）
+    typealias EnclaveKeyMaker = (LAContext) throws -> (Data, P256.Signing.PublicKey)
+
+    static let secureEnclaveKey: EnclaveKeyMaker = { context in
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                           [.privateKeyUsage, .userPresence], &error) else {
+            throw error!.takeRetainedValue() as Error
+        }
+        let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access, authenticationContext: context)
+        return (key.dataRepresentation, key.publicKey)
+    }
+
+    /// 新しい鍵を作る（9.6、15 章）。Secure Enclave のある Mac では必ずそこに作り、作れなければ失敗にする
+    /// （守りの弱いキーチェーンの鍵へ黙って落とさない）。Secure Enclave のない Mac だけ、キーチェーンの通常の鍵にする
+    /// （使う前に Vamos が Touch ID かパスワードで本人確認をする。設定のパスワードの画面で知らせる）
+    static func makeKey(credentialID: Data, context: LAContext, service: String,
+                        enclaveAvailable: Bool = SecureEnclave.isAvailable,
+                        makeEnclaveKey: EnclaveKeyMaker = secureEnclaveKey) throws -> (PasskeyRecord.Storage, P256.Signing.PublicKey) {
+        if enclaveAvailable {
+            let (blob, publicKey) = try makeEnclaveKey(context)
+            return (.secureEnclave(blob), publicKey)
         }
         let key = P256.Signing.PrivateKey()
         try storeKeychainKey(key.rawRepresentation, id: credentialID, service: service)

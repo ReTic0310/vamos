@@ -33,7 +33,12 @@ struct PasswordNeverSave: Codable, Equatable, Hashable, Sendable {
 /// （サービス名「Vamos Passwords」、アカウントは記録の ID、ロック中は読めずこの端末に限る）。プロファイルごとに分ける
 @MainActor
 final class PasswordStore {
+    /// 開発版（Debug）は配布版のキーチェーンの項目に触れない（保存場所のフォルダも別。StateStore.folderName）
+    #if DEBUG
+    nonisolated static let keychainService = "Vamos Passwords Debug"
+    #else
     nonisolated static let keychainService = "Vamos Passwords"
+    #endif
 
     private let file: URL?
     /// キーチェーンのサービス名。テストでは毎回別の名前にして、利用者の項目に触れない
@@ -65,7 +70,9 @@ final class PasswordStore {
     init(file: URL?, service: String = keychainService, sealer: PasswordSealer? = nil) {
         self.file = file
         self.service = service
-        self.sealer = sealer ?? PasswordSealer(service: service, mode: service == Self.keychainService && SecureEnclave.isAvailable ? .secureEnclave : .software)
+        // ふだんの保存先：Secure Enclave があればそこの鍵。なければソフトウェアの鍵で、開くには本人確認を求める（9.7）
+        let real = service == Self.keychainService
+        self.sealer = sealer ?? PasswordSealer(service: service, mode: real && SecureEnclave.isAvailable ? .secureEnclave : .software, requiresContext: real)
         snapshots = file.map { Snapshots(directory: $0.deletingLastPathComponent().appending(path: "backups", directoryHint: .isDirectory), name: "passwords") }
         guard let file else { return }
         if DurableFile.exists(file) {

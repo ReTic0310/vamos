@@ -153,7 +153,8 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             origin: "Vamos",
             message: String(localized: "\(name)から日本語への翻訳のデータが、この Mac にまだありません。\n入れると、以後はページの文を外へ送らず、この Mac の中だけで翻訳します。"),
             buttons: [String(localized: "やめる"), String(localized: "入れる")],
-            cancelIndex: 0
+            cancelIndex: 0,
+            keepsAcrossNavigation: true
         ))
         guard answer.button == 1 else { return false }
         if await TranslationDownload.prepare(source: source, target: Self.target, in: window) { return true }
@@ -172,7 +173,8 @@ final class PageTranslator: NSObject, WKScriptMessageHandler {
             origin: "Vamos",
             message: String(localized: "\(language)の翻訳のデータが、この Mac に入っていません。\n「システム設定」の「一般 → 言語と地域 → 翻訳言語」で入れると、端末の中だけで翻訳できます。"),
             buttons: [String(localized: "閉じる"), String(localized: "設定を開く")],
-            cancelIndex: 0
+            cancelIndex: 0,
+            keepsAcrossNavigation: true
         ))
         if answer.button == 1, let url = URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension") {
             NSWorkspace.shared.open(url)

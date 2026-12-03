@@ -188,6 +188,15 @@ final class TabView: NSView {
         ])
     }
 
+    /// 一番上の枠が新しいページで確定した：前のページの依頼の確認を、答えずに取り下げる（残すのはアプリからの問いだけ）
+    func dismissPromptsForNavigation() {
+        let (keep, drop) = (queue.filter { $0.0.keepsAcrossNavigation }, queue.filter { !$0.0.keepsAcrossNavigation })
+        queue = keep
+        drop.forEach { $0.1.resume(returning: PromptView.Answer(button: nil, values: [])) }
+        if let current, !current.spec.keepsAcrossNavigation { current.dismiss() }
+        passwordMenu?.dismiss()
+    }
+
     /// 出している確認と待っている確認を、すべて答えずに取り下げる
     func dismissPrompts() {
         let waiting = queue
