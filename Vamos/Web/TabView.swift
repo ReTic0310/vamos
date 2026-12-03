@@ -136,6 +136,24 @@ final class TabView: NSView {
     /// 一時表示が出ているか（テスト用）
     var zoomHUDText: String? { zoomHUD?.stringValue }
 
+    // MARK: - 外部リンクの振り分けの知らせ（9.15）
+
+    private weak var routeNotice: RouteNoticeView?
+
+    func showRouteNotice(_ notice: RouteNoticeView) {
+        routeNotice?.dismissNow()
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(notice, positioned: .above, relativeTo: webView)
+        NSLayoutConstraint.activate([
+            notice.centerXAnchor.constraint(equalTo: centerXAnchor),
+            notice.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            notice.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
+        ])
+        routeNotice = notice
+    }
+
+    var currentRouteNotice: RouteNoticeView? { routeNotice }
+
     // MARK: - リンクの行き先
 
     /// 空なら消す。札がポインタの下に来るときは反対の隅へ寄せる

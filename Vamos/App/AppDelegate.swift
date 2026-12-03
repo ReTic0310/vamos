@@ -20,12 +20,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var instanceLock: InstanceLock?
     /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
     private var pendingURLs: [URL] = []
+    private var pendingSource: String?
 
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.run()
+    }
+
+    /// ほかのアプリからの「URL を開く」は、送り元のアプリが分かるよう自分で受ける（9.15）。
+    /// AppKit の受け口（`application(_:open:)`）では送り元を確かに読めないため
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReplyEvent:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        receive(LinkSource.urls(of: event), source: LinkSource.bundleID(of: event))
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -63,6 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             windowController?.showWindow(nil)
             browser?.selectTab(id)
+        }
+        // 外部リンクを別の Space で開いたら、そのタブに小さく知らせる（9.15）
+        session.routing.showNotice = { [weak runtime] tabID, name, undo in
+            guard let view = runtime?.view(for: tabID) else { return }
+            view.showRouteNotice(RouteNoticeView(message: "「\(name)」で開きました", actionTitle: "今のSpaceで開き直す", action: undo))
         }
         // パスワードの候補の「パスワードを管理…」（9.7）
         runtime.passwords.onManage = { [weak self] in self?.showPasswords(nil) }
@@ -102,8 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !browser.state.settings.welcomed, !StateStore.isUITest { windowController.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）
         if !pendingURLs.isEmpty {
-            openExternal(pendingURLs)
+            openExternal(pendingURLs, source: pendingSource)
             pendingURLs = []
+            pendingSource = nil
         }
 
         if let notice = session.notice, let window = windowController.window {
@@ -171,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettings(_ sender: Any?) {
         guard let browser, let runtime, let store else { return }
         if settings == nil {
-            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory))
+            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory, router: session?.routing.router))
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
@@ -279,26 +298,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。今の Space の新しいタブで開く
+    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。そのサイトを使っている Space の新しいタブで開く（9.15）
     func application(_ application: NSApplication, open urls: [URL]) {
+        // 送り元のアプリ（Slack など）。Apple Event を処理している間にしか読めない
+        receive(urls, source: LinkSource.currentSender())
+    }
+
+    private func receive(_ urls: [URL], source: String?) {
         let web = urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
         guard !web.isEmpty else { return }
         if browser == nil {
             pendingURLs += web
+            pendingSource = source
         } else {
-            openExternal(web)
+            openExternal(web, source: source)
         }
     }
 
-    private func openExternal(_ urls: [URL]) {
-        guard let browser else { return }
-        // 一度に開くのは 20 件まで。最後のものを選ぶ
-        let urls = Array(urls.prefix(20))
-        for (index, url) in urls.enumerated() {
-            browser.openTab(url: url, origin: .user, select: index == urls.count - 1)
+    private func openExternal(_ urls: [URL], source: String? = nil) {
+        guard let session else { return }
+        Task { [weak self] in
+            await session.routing.open(urls, source: source)
+            self?.windowController?.showWindow(nil)
+            NSApp.activate()
         }
-        windowController?.showWindow(nil)
-        NSApp.activate()
     }
 
     /// Dock のアイコンで、隠したウィンドウを再び出す（10.1）

@@ -8,6 +8,8 @@ final class AppSession {
     let browser: Browser
     let runtime: TabRuntime
     let history: HistoryStore
+    /// 外部リンクの振り分け（9.15）
+    let routing: ExternalLinkRouting
     /// 起動時に画面へ出す知らせ（控えから読んだなど）
     let notice: String?
     /// 状態が変わった（UI を描き直す）
@@ -24,6 +26,7 @@ final class AppSession {
         self.browser = browser
         self.runtime = runtime
         self.history = history
+        routing = ExternalLinkRouting(router: SpaceRouter(file: store.directory.appending(path: "routing.json")), browser: browser, runtime: runtime)
         let notices = [loaded.notice, runtime.passkeys.store.notice, runtime.passwords.store.notice].compactMap { $0 }
         notice = notices.isEmpty ? nil : notices.joined(separator: "\n")
         // 状態を失ってプロファイルが作り直されても、パスキーとパスワードの記録は先頭のプロファイルで見えるようにする（消さない）
@@ -32,7 +35,8 @@ final class AppSession {
         runtime.passwords.store.adoptOrphans(profiles: profiles)
 
         // 履歴（F-13）：一番上の枠で確定したページと、その題名
-        runtime.onCommit = { [weak browser, weak history] id, url, weight in
+        runtime.onCommit = { [weak browser, weak history, weak routing] id, url, weight in
+            routing?.pageCommitted(id, url: url)
             guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
             history.record(profileID: profileID, url: url, title: nil, weight: weight)
         }
@@ -50,6 +54,7 @@ final class AppSession {
         switch event {
         case .changed:
             runtime.applyInspectable()
+            routing.stateChanged()
             onChanged?()
         case .preload(let id): runtime.preload(id)
         case .load(let id, let url): runtime.load(url, in: id)
@@ -68,6 +73,8 @@ final class AppSession {
     func saveEverything() {
         runtime.saveAllInteractionStates()
         history.flush()
+        routing.pause()
+        routing.router.saveNow()
         store.saveNow(browser.state)
     }
 }

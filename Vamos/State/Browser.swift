@@ -65,11 +65,15 @@ final class Browser {
     }
 
     /// - Parameter id: ページが開いた窓では、WebView を先に作ってからその ID を渡す
+    /// - Parameter spaceID: 開く Space（外部リンクの振り分け。9.15）。nil なら今の Space。選ぶなら、その Space へ切り替える
     @discardableResult
-    func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool) -> UUID {
+    func openTab(id: UUID = UUID(), url: URL, origin: Origin, select: Bool, spaceID: UUID? = nil) -> UUID {
+        if select, let spaceID, spaceID != state.activeSpaceID, state.space(spaceID) != nil {
+            state.activeSpaceID = spaceID
+        }
         let url = url.storable
         let tab = Tab(id: id, url: url, title: url.host() ?? url.absoluteString, customTitle: nil, savedURL: nil, lastActiveAt: now())
-        let spaceIndex = activeSpaceIndex
+        let spaceIndex = spaceID.flatMap { id in state.spaces.firstIndex { $0.id == id } } ?? activeSpaceIndex
         var insertAt = 0
         if case .page(let opener) = origin {
             openers[tab.id] = opener
