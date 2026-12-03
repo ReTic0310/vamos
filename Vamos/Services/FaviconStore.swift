@@ -11,7 +11,16 @@ final class FaviconStore {
     private static let pixelSize = 64
 
     private let directory: URL
-    private var cache: [String: NSImage] = [:]
+    /// 読んだアイコン（1 つ 16KB ほど）。履歴の一覧などで多くのサイトを出しても、増え続けないよう上限を置く
+    private let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 400
+        return cache
+    }()
+    /// ファイルのないホスト。描き直しのたびにディスクを見に行かない（保存したら外す）
+    private var missing: Set<String> = []
+    /// ディスクから読もうとした回数（テスト用）
+    private(set) var diskReads = 0
     private var inFlight: Set<String> = []
     private let session: URLSession
     private let logger = Logger(subsystem: "Vamos", category: "Favicon")
@@ -31,9 +40,14 @@ final class FaviconStore {
 
     func image(for url: URL?) -> NSImage? {
         guard let host = url?.host(percentEncoded: true)?.lowercased() else { return nil }
-        if let image = cache[host] { return image }
-        guard let image = NSImage(contentsOf: fileURL(host)) else { return nil }
-        cache[host] = image
+        if let image = cache.object(forKey: host as NSString) { return image }
+        guard !missing.contains(host) else { return nil }
+        diskReads += 1
+        guard let image = NSImage(contentsOf: fileURL(host)) else {
+            missing.insert(host)
+            return nil
+        }
+        cache.setObject(image, forKey: host as NSString)
         return image
     }
 
@@ -119,7 +133,8 @@ final class FaviconStore {
         }
         let small = NSImage(size: NSSize(width: 32, height: 32))
         small.addRepresentation(rep)
-        cache[host] = small
+        cache.setObject(small, forKey: host as NSString)
+        missing.remove(host)
         onUpdate?()
     }
 

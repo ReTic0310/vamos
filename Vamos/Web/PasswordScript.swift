@@ -110,12 +110,27 @@ enum PasswordScript {
         if (user) sendUsername(user);
         return false;
       };
+      // 値の入ったパスワード欄が消えた（画面を書き換えるログイン）。DOM の変化は、見張る欄があるあいだだけ見る
+      // （ふだんからすべての枠で見ると、ページが DOM を書き換えるたびに記録を作らせてしまう）
+      let observer = null;
+      const unwatch = () => {
+        watched = null;
+        if (observer) { observer.disconnect(); observer = null; }
+      };
+      const watch = (el) => {
+        watched = el;
+        if (observer) return;
+        observer = new MutationObserver(() => {
+          if (watched && !watched.isConnected) { const values = snapshot; unwatch(); send(values); }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      };
       const remember = (el) => {
         if (isPassword(el)) {
-          if (el.value) { snapshot = take(el); watched = el; }
+          if (el.value) { snapshot = take(el); watch(el); }
         } else if (isText(el)) {
           const pw = passwordFor(el);
-          if (pw && pw.value) { snapshot = take(pw); watched = pw; }
+          if (pw && pw.value) { snapshot = take(pw); watch(pw); }
         }
       };
       const flush = () => {
@@ -201,10 +216,6 @@ enum PasswordScript {
       window.addEventListener('scroll', () => { if (menuField !== null) { closeMenu(); post({ type: 'blur' }); } }, true);
       window.addEventListener('pagehide', flush);
       window.addEventListener('beforeunload', flush);
-      // 値の入ったパスワード欄が消えた（画面を書き換えるログイン）
-      new MutationObserver(() => {
-        if (watched && !watched.isConnected) { const values = snapshot; watched = null; send(values); }
-      }).observe(document, { childList: true, subtree: true });
 
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       const setValue = (el, value) => {

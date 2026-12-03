@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         archiveTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.archiveStaleTabs()
-                try? await Task.sleep(for: .seconds(600))
+                try? await Task.sleep(for: .seconds(600), tolerance: .seconds(60))
             }
         }
         windowController.showWindow(nil)

@@ -180,7 +180,7 @@ struct ContentBlockerTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let blocker = ContentBlocker()
-        await blocker.load(store: try #require(WKContentRuleListStore(url: directory)))
+        await blocker.load(store: WKContentRuleListStore(url: directory))
         #expect(blocker.manifest != nil)
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(source: "/* other */", injectionTime: .atDocumentStart, forMainFrameOnly: true))
