@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var windows: WindowManager?
     private var settings: SettingsWindowController?
     private var archiveTask: Task<Void, Never>?
+    /// 起動のあとの、通知を許可したタブの先読み（9.4）
+    private var notificationPreload: Task<Void, Never>?
     /// 外部リンクの振り分けの中身（oEmbed・カレンダー）を取りに行くもの
     private var routingContent: RoutingContentFetcher?
     /// Web エンジンの更新の見張り（11.2）
@@ -142,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 前回のウィンドウを、それぞれの Space・選択・位置で戻す（9.16）
         windows.restoreWindows()
         NSApp.activate()
+        // 通知を許可したサイトのお気に入りとピン留めを、表示中のタブのあとに 1 つずつ裏で読み込む（9.4、9.8）
+        notificationPreload = Task { await runtime.preloadNotifyingTabs() }
         // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）
         if !browser.state.settings.welcomed, !StateStore.isUITest { windows.frontNormalController?.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）

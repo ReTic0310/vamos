@@ -15,11 +15,14 @@ enum UnloadPolicy {
         var lastUsed: Date
     }
 
-    /// 上限を超えた分を、最も長く使っていないものから。守るものしか残っていなければ、超えたままでよい
-    static func overLimit(_ tabs: [Tab], protected: Set<UUID>, limit: Int = loadedLimit) -> [UUID] {
-        let excess = tabs.count - limit
+    /// 上限を超えた分を、最も長く使っていないものから。守るものしか残っていなければ、超えたままでよい。
+    /// `resident`（通知を許可したお気に入りとピン留め。いつも読み込んでおくもの）は上限に数えず、外しもしない
+    /// （数えると、その分だけほかのタブが外され続ける）
+    static func overLimit(_ tabs: [Tab], protected: Set<UUID>, resident: Set<UUID> = [], limit: Int = loadedLimit) -> [UUID] {
+        let counted = tabs.filter { !resident.contains($0.id) }
+        let excess = counted.count - limit
         guard excess > 0 else { return [] }
-        return tabs.filter { !protected.contains($0.id) }
+        return counted.filter { !protected.contains($0.id) }
             .sorted { $0.lastUsed < $1.lastUsed }
             .prefix(excess)
             .map(\.id)

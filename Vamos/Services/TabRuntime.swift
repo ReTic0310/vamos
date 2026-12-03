@@ -317,7 +317,7 @@ final class TabRuntime: NSObject {
 
     /// 上限を超えていればタイマーを動かし、収まっていれば止める
     private func updateLimitCheck() {
-        let needed = autoUnload && views.count > UnloadPolicy.loadedLimit
+        let needed = autoUnload && views.count - residentTabIDs.count > UnloadPolicy.loadedLimit
         if !needed {
             unloadTimer?.invalidate()
             unloadTimer = nil
@@ -336,11 +336,11 @@ final class TabRuntime: NSObject {
 
     /// 読み込み済みが上限を超えていたら、最も長く使っていないものからアンロードする
     func enforceLoadedLimit() async {
-        guard views.count > UnloadPolicy.loadedLimit, !isUnloading else { return }
+        guard views.count - residentTabIDs.count > UnloadPolicy.loadedLimit, !isUnloading else { return }
         isUnloading = true
         defer { isUnloading = false }
         let protected = await protectedTabs(critical: false)
-        let ids = UnloadPolicy.overLimit(loadedTabs, protected: protected)
+        let ids = UnloadPolicy.overLimit(loadedTabs, protected: protected, resident: residentTabIDs)
         guard !ids.isEmpty else { return }
         logger.notice("上限を超えたのでアンロード：\(ids.count) 個（読み込み済み \(self.views.count)）")
         unload(ids)
@@ -449,10 +449,70 @@ final class TabRuntime: NSObject {
 
     /// 通知を許可したサイトのお気に入りとピン留め（通知は読み込み済みのあいだだけ届くので、アンロードしない。9.8）
     private func notifies(_ id: UUID, url: URL?) -> Bool {
-        guard browser.state.place(of: id)?.isSaved == true, let url, let scheme = url.scheme, let host = url.host(percentEncoded: true),
-              let profileID = browser.state.profileID(ofTab: id) else { return false }
-        let origin = "\(scheme)://\(host)\(url.port.map { ":\($0)" } ?? "")"
+        guard browser.state.place(of: id)?.isSaved == true, let profileID = browser.state.profileID(ofTab: id) else { return false }
+        return allowsNotifications(profileID: profileID, url: url)
+    }
+
+    /// そのプロファイルで、URL のサイトに通知を許可しているか。オリジンは NotificationService が保存するのと同じ形にする
+    /// （https か localhost、既定のポートは付けない）
+    private func allowsNotifications(profileID: UUID, url: URL?) -> Bool {
+        guard let url, let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: true) else { return false }
+        let defaultPort = scheme == "https" ? 443 : scheme == "http" ? 80 : nil
+        let port = url.port.flatMap { $0 == defaultPort ? nil : $0 } ?? 0
+        guard let origin = NotificationService.originText(scheme: scheme, host: host, port: port) else { return false }
         return browser.permission(profileID: profileID, origin: origin, kinds: [.notifications]) == .allow
+    }
+
+    /// 読み込み済みのうち、上限に数えないもの：通知を許可したお気に入りとピン留め（いつも読み込んでおく。9.4）
+    var residentTabIDs: Set<UUID> {
+        Set(views.compactMap { notifies($0.key, url: $0.value.webView.url) ? $0.key : nil })
+    }
+
+    // MARK: - 通知を許可したタブの先読み（9.4、9.8）
+
+    /// 起動のあとに裏で読み込む数の上限（多くても、ここまでにする）
+    static let notificationPreloadLimit = UnloadPolicy.loadedLimit
+    /// 1 つずつ読み込む間隔（起動の直後にまとめて読み込まない）
+    static let notificationPreloadStagger: Duration = .seconds(2)
+    /// 表示中のタブの読み込みを待つ上限
+    static let notificationPreloadSettle: Duration = .seconds(15)
+
+    /// 通知を許可したサイトのお気に入りとピン留めで、まだ読み込んでいないもの（お気に入り、ピン留めの順）。
+    /// プライベートウィンドウでは空（通知の受け口を入れない。9.17）
+    func notificationPreloadCandidates() -> [UUID] {
+        guard !isPrivate else { return [] }
+        var seen = Set<UUID>()
+        var result: [UUID] = []
+        func consider(_ tab: Tab, profileID: UUID) {
+            guard views[tab.id] == nil, seen.insert(tab.id).inserted, allowsNotifications(profileID: profileID, url: tab.url) else { return }
+            result.append(tab.id)
+        }
+        for profile in browser.state.profiles {
+            profile.favorites.forEach { consider($0, profileID: profile.id) }
+        }
+        for space in browser.state.spaces {
+            space.pinned.flatMap(\.allTabs).forEach { consider($0, profileID: space.profileID) }
+        }
+        return Array(result.prefix(Self.notificationPreloadLimit))
+    }
+
+    /// 起動のあと、表示中のタブの読み込みが済んでから（長くても `settle` まで待って）、通知を許可したサイトのお気に入りと
+    /// ピン留めを `stagger` ごとに 1 つずつ裏で読み込む（9.4）。通知はタブが読み込み済みのあいだだけ届く（Gmail・Slack など）
+    func preloadNotifyingTabs(settle: Duration = notificationPreloadSettle, stagger: Duration = notificationPreloadStagger) async {
+        guard !isPrivate else { return }
+        let clock = ContinuousClock()
+        let deadline = clock.now + settle
+        while clock.now < deadline, views.contains(where: { isDisplayed($0.key) && $0.value.webView.isLoading }) {
+            try? await Task.sleep(for: .milliseconds(250))
+            if Task.isCancelled { return }
+        }
+        for id in notificationPreloadCandidates() {
+            try? await Task.sleep(for: stagger)
+            if Task.isCancelled { return }
+            // 待つあいだに閉じた・開いた・許可を取り消したものは飛ばす
+            guard notificationPreloadCandidates().contains(id) else { continue }
+            preload(id)
+        }
     }
 
     /// 自動アーカイブで移さないタブ：音や動画の再生中、カメラ・マイクの使用中（9.5）。応答しないページは移さない（長くても `playbackQueryTimeout` で返る）
