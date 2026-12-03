@@ -835,7 +835,6 @@ final class VamosWindow: NSWindow {
 
     /// 画面いっぱいにする前の大きさ（もう一度ダブルクリックすると戻す）
     private var frameBeforeFill: NSRect?
-    private var isFastResize = false
 
     /// 上端の帯（信号機の段・URL バーの段）の、ボタンでない所か
     private func isOnTopEdge(_ event: NSEvent) -> Bool {
@@ -864,13 +863,14 @@ final class VamosWindow: NSWindow {
             frameBeforeFill = frame
             target = visible
         }
-        isFastResize = !Theme.reduceMotion
-        setFrame(target, display: true, animate: !Theme.reduceMotion)
-        isFastResize = false
-    }
-
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
-        isFastResize ? 0.12 : super.animationResizeTime(newFrame)
+        guard !Theme.reduceMotion else { return setFrame(target, display: true) }
+        // 一定の速さで動かすと目が疲れるので、すっと出て最後にゆっくり止まる曲線で動かす
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            context.allowsImplicitAnimation = true
+            animator().setFrame(target, display: true)
+        }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
