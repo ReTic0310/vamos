@@ -61,7 +61,7 @@ struct TabRuntimeTests {
         #expect(f.isLoaded(shown))
     }
 
-    @Test func 表示中のタブが10秒以内に2回落ちたら読み込み直さずエラーを出す() async throws {
+    @Test func 表示中のタブが5分以内に2回落ちたら読み込み直さずエラーを出す() async throws {
         let f = RuntimeFixture()
         defer { f.tearDown() }
         let shown = await f.openLoaded(select: true)

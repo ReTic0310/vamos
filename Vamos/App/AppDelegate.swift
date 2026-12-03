@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var routingContent: RoutingContentFetcher?
     /// Web エンジンの更新の見張り（11.2）
     private var webKitWatcher: WebKitUpdateWatcher?
+    /// Web エンジンの更新の確認を、ウィンドウが前に出るまで待っているときの見張り
+    private var webKitPromptObserver: NSObjectProtocol?
     /// 保存場所の鍵。終了まで持つ
     private var instanceLock: InstanceLock?
     /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
@@ -167,8 +169,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Web エンジンのセキュリティ更新が入った：再起動すると効く。開いていたタブは元に戻る
+    /// Web エンジンのセキュリティ更新が入った：再起動すると効く。開いていたタブは元に戻る。
+    /// 見えているウィンドウがなければ（スリープ明け・タイマーで見つけたとき、ウィンドウをすべて閉じているとき）、アプリ全体を止める
+    /// `runModal` は使わず、ウィンドウが前に出たときにそのシートとして出す
     private func askRestartForWebKitUpdate() {
+        guard let window = windows?.frontController?.window, window.isVisible else {
+            guard webKitPromptObserver == nil else { return }
+            webKitPromptObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                                          queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.windows?.frontController?.window, window.isVisible else { return }
+                    if let observer = self.webKitPromptObserver { NotificationCenter.default.removeObserver(observer) }
+                    self.webKitPromptObserver = nil
+                    self.askRestartForWebKitUpdate()
+                }
+            }
+            return
+        }
         let alert = NSAlert()
         alert.messageText = String(localized: "Web エンジンの更新が入りました")
         alert.informativeText = String(localized: "macOS のアップデートで、ページを表示するエンジン（WebKit）が新しくなりました。セキュリティの修正を効かせるため、Vamos を再起動してください。開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。")
@@ -178,11 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard response == .alertFirstButtonReturn else { return }
             self?.relaunch()
         }
-        if let window = windows?.frontController?.window, window.isVisible {
-            alert.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            handle(alert.runModal())
-        }
+        alert.beginSheetModal(for: window, completionHandler: handle)
     }
 
     /// 起動し直した新しい Vamos に渡す印（保存場所の鍵が外れるのを待たせる）

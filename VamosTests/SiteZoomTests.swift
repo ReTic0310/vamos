@@ -141,7 +141,7 @@ struct SiteZoomTests {
         let profileID = browser.state.profiles[0].id
         let url = URL(string: "https://private.example/")!
         var saved = 0
-        browser.persist = { _ in saved += 1 }
+        browser.persist = { _, _ in saved += 1 }
         browser.setZoom(1.5, profileID: profileID, host: "private.example", persist: false)
         #expect(browser.zoom(profileID: profileID, url: url) == 1.5)
         #expect(browser.state.profiles[0].zoom == nil)

@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 import WebKit
 import os
 
@@ -40,14 +41,32 @@ final class ContentBlocker {
     private var store: WKContentRuleListStore?
     private var timer: Timer?
 
-    /// 各 WKUserContentController に今付けているもの。ページが開く窓は開いた元と共有するので、タブではなくこちらで覚える
+    /// 各 WKUserContentController に今付けているもの。ページが開く窓は開いた元と共有するので、タブではなくこちらで覚える。
+    /// WKUserContentController に関連付けて持つ（WebView を閉じたら一緒に消える。弱いキーの NSMapTable は、キーが消えても値を
+    /// すぐには手放さず、閉じたタブの分が溜まる）
     private final class Applied {
+        /// この記録を書いた ContentBlocker（ほかの ContentBlocker の記録は使わない）
+        let owner: UUID
         var enabled = false
         var generation = -1
         /// スクリプトを入れたホスト（新しい順）
         var hosts: [String] = []
+        init(owner: UUID) { self.owner = owner }
     }
-    private let applied = NSMapTable<WKUserContentController, Applied>.weakToStrongObjects()
+    private let id = UUID()
+    private static var appliedKey: UInt8 = 0
+
+    private func applied(_ controller: WKUserContentController) -> Applied? {
+        let state = withUnsafePointer(to: &Self.appliedKey) { objc_getAssociatedObject(controller, $0) } as? Applied
+        return state?.owner == id ? state : nil
+    }
+
+    private func appliedCreating(_ controller: WKUserContentController) -> Applied {
+        if let state = applied(controller) { return state }
+        let state = Applied(owner: id)
+        withUnsafePointer(to: &Self.appliedKey) { objc_setAssociatedObject(controller, $0, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        return state
+    }
     private let logger = Logger(subsystem: "Vamos", category: "Blocker")
 
     init(directory: URL? = nil) {
@@ -186,8 +205,7 @@ final class ContentBlocker {
     /// 変わらないときは何もしない（ページを移るたびに WebKit へ送り直さない）
     func apply(to controller: WKUserContentController, enabled: Bool, host: String? = nil) {
         let want = enabled && !ruleLists.isEmpty
-        let state = applied.object(forKey: controller) ?? Applied()
-        applied.setObject(state, forKey: controller)
+        let state = appliedCreating(controller)
         var hostsChanged = false
         if want, let host = host?.lowercased(), !host.isEmpty { hostsChanged = remember(host, in: state) }
         guard state.enabled != want || state.generation != generation || (want && hostsChanged) else { return }
@@ -202,7 +220,7 @@ final class ContentBlocker {
 
     /// iframe のページを開くとき。そのホストのスクリプトがまだ入っていなければ足す
     func prepareFrame(_ controller: WKUserContentController, host: String?) {
-        guard let state = applied.object(forKey: controller), state.enabled, state.generation == generation,
+        guard let state = applied(controller), state.enabled, state.generation == generation,
               let host = host?.lowercased(), !host.isEmpty, remember(host, in: state) else { return }
         installScripts(controller, state)
     }
@@ -229,12 +247,12 @@ final class ContentBlocker {
     }
 
     func isApplied(to controller: WKUserContentController) -> Bool {
-        applied.object(forKey: controller)?.enabled ?? false
+        applied(controller)?.enabled ?? false
     }
 
     /// 入れているスクリプトのホスト（テスト用）
     func scriptHosts(of controller: WKUserContentController) -> [String] {
-        applied.object(forKey: controller)?.hosts ?? []
+        applied(controller)?.hosts ?? []
     }
 
     // MARK: - サイト単位の例外

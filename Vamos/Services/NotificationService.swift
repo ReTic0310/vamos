@@ -37,6 +37,16 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
         self.center = center
         super.init()
         (center as? SystemNotificationCenter)?.center.delegate = self
+        // 閉じたタブの記録は捨てる（ページが close を呼ばないと、出した通知の数だけ増え続ける）。
+        // 出した通知そのものは通知センターに残す（押すと、タブがなければ何もしない）
+        browser.onTabsRemoved { [weak self] ids in self?.tabsRemoved(ids) }
+    }
+
+    /// 閉じたタブの、出した通知の持ち主と、数の記録を捨てる
+    func tabsRemoved(_ ids: [UUID]) {
+        let gone = Set(ids)
+        recentShows = recentShows.filter { !gone.contains($0.key) }
+        delivered = delivered.filter { !gone.contains($0.value.tabID) }
     }
 
     // MARK: ページからの依頼
@@ -94,10 +104,15 @@ final class NotificationService: NSObject, WKScriptMessageHandlerWithReply {
     /// 10 秒に 5 件までなら数えて通す（多すぎる分は出さず、ページには失敗を返す）
     private func admit(tabID: UUID) -> Bool {
         let now = now()
-        var recent = recentShows[tabID, default: []].filter { now.timeIntervalSince($0) < Self.rateWindow }
-        defer { recentShows[tabID] = recent }
+        // 窓を過ぎた記録は、ほかのタブの分も捨てる（数えるのは 10 秒の窓の中だけ。空の記録を残さない）
+        recentShows = recentShows.compactMapValues { times in
+            let kept = times.filter { now.timeIntervalSince($0) < Self.rateWindow }
+            return kept.isEmpty ? nil : kept
+        }
+        var recent = recentShows[tabID, default: []]
         guard recent.count < Self.rateLimit else { return false }
         recent.append(now)
+        recentShows[tabID] = recent
         return true
     }
 

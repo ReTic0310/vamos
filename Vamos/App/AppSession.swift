@@ -64,7 +64,7 @@ final class AppSession {
             case .profileRemoved: routing?.forgetRemovedSpaces()
             }
         }
-        browser.persist = { [weak store] in store?.scheduleSave($0) }
+        browser.persist = { [weak store] in store?.scheduleSave($0, change: $1) }
         browser.onEvent = { [weak self] in self?.handle($0) }
         // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
         browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)

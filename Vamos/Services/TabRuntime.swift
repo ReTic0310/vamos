@@ -14,8 +14,8 @@ final class TabRuntime: NSObject {
     private var audioObservers: [UUID: KeyObserver] = [:]
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     private let dataStoreAccess: DataStoreAccess
-    /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
-    private var lastCrash: [UUID: Date] = [:]
+    /// ページのプロセスが落ちた時刻（5 分の窓の中のもの）。窓の中で 2 回目に落ちたら自動では読み込み直さない（9.4、CrashPolicy）
+    private var crashes: [UUID: [Date]] = [:]
     /// テストで時刻を進めるため
     var now: () -> Date = Date.init
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
@@ -88,6 +88,18 @@ final class TabRuntime: NSObject {
     private var livePopups: Set<UUID> = []
     /// 最後に記録した URL（同じ文書の中の移動で、同じものを重ねて記録しない）
     private var lastRecorded: [UUID: String] = [:]
+    /// 一番上の枠で POST を送る移動を許した（確定したら、その戻る・進むの項目を POST の項目として覚える）
+    private var pendingPost: Set<UUID> = []
+    /// POST の結果の、戻る・進むの項目（タブごと）。WebKit の `interactionState` は各項目の POST の本文（パスワードを含む）を
+    /// そのまま持つので、これが戻る・進むの一覧に残っているあいだは、タブの状態をディスクに書かない（9.4）
+    private var postItems: [UUID: [WKBackForwardListItem]] = [:]
+    /// POST のためにタブの状態を書かずにアンロードしたタブ。選び直したら、今の URL を GET で開き直す（フォームを送り直さない）
+    private var restoreByURL: Set<UUID> = []
+    /// 保存した状態（tabs/<ID>.state）から戻して、まだ一番上の枠の移動を判定していないタブ。前の版が書いた状態は POST の本文を
+    /// 持つことがあり、戻すと WebKit は種類 other の POST で黙って送り直す。その POST は止めて、同じ URL を GET で開く
+    private var restoredFromState: Set<UUID> = []
+    /// テストだけ：Web のページとして扱う追加のスキームと、その受け口（通信せずにフォームの送信などを確かめる）。ふだんは空
+    var testSchemeHandlers: [String: any WKURLSchemeHandler] = [:]
     /// 一番上の枠の読み込みが終わった（ファビコンの取得に使う）
     var onPageFinish: ((WKWebView) -> Void)?
     /// ページが全画面に入った・出た
@@ -190,9 +202,16 @@ final class TabRuntime: NSObject {
         translator.webViewForTab = { [weak self] id in self?.views[id]?.webView }
     }
 
+    /// スクロールバーの型の見張り（プライベートの実行環境は、ウィンドウを閉じたら外す）
+    private var scrollerObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let scrollerObserver { NotificationCenter.default.removeObserver(scrollerObserver) }
+    }
+
     private func observeScrollerStyle() {
         // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
-        NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        scrollerObserver = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let script = WebViewSettings.scrollbarToggleScript()
@@ -215,6 +234,7 @@ final class TabRuntime: NSObject {
         guard let tab = browser.state.tab(id), let profileID = browser.state.profileID(ofTab: id) else { return nil }
         let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: isPrivate ? nil : passkeys, passwords: passwords,
                                                           notifications: isPrivate ? nil : notifications, linkHover: linkHover, translator: translator)
+        for (scheme, handler) in testSchemeHandlers { configuration.setURLSchemeHandler(handler, forURLScheme: scheme) }
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
@@ -227,12 +247,16 @@ final class TabRuntime: NSObject {
         let saved = stateURL(id)
         if !isPrivate, let data = try? Data(contentsOf: saved) {
             // 戻る・進むの履歴が復元され、今のページが読み込み直される
+            restoredFromState.insert(id)
             webView.interactionState = data
             // 戻したら消す。残すと、このあと異常終了したときに古い履歴へ戻ってしまう（9.4 の「異常終了のあと」）
             try? FileManager.default.removeItem(at: saved)
         }
-        // 状態ファイルがない、または壊れていて何も戻らなかった
-        if webView.backForwardList.currentItem == nil {
+        // POST の結果のページで、状態を書かずにアンロードした：今の URL を GET で開き直す（Chrome が捨てたタブを開き直すのと同じ）
+        if restoreByURL.remove(id) != nil, webView.backForwardList.currentItem == nil {
+            webView.load(URLRequest(url: URLSchemePolicy.isLoadable(tab.url) ? tab.url : URLSchemePolicy.blank))
+        } else if webView.backForwardList.currentItem == nil {
+            // 状態ファイルがない、または壊れていて何も戻らなかった
             // 未読み込みのお気に入りとピン留めは、登録した URL を開く（9.1）
             let place = browser.state.place(of: id)
             // 登録した URL（取り込みから来る）は http・https・空のページだけ、今の URL は `javascript:` などでないものだけ（URLSchemePolicy）。
@@ -614,6 +638,7 @@ final class TabRuntime: NSObject {
         // 閉じたタブの縮小画像は捨てる（アンロードだけなら、一覧で使えるよう残す）
         if removeSavedState { thumbnails.remove(ids) }
         if removeSavedState { unpromptedPrintUsed.subtract(ids) }
+        if removeSavedState { restoreByURL.subtract(ids) }
         for id in ids {
             if isPrivate {
                 // 何も書かない・消すものもない
@@ -636,12 +661,31 @@ final class TabRuntime: NSObject {
             audioObservers[id] = nil
             translator.tabClosed(id)
             passwords.webViewClosed(view.webView)
-            lastCrash[id] = nil
+            crashes[id] = nil
             pendingWeight[id] = nil
             lastRecorded[id] = nil
+            pendingPost.remove(id)
+            postItems[id] = nil
+            restoredFromState.remove(id)
             view.dismissPrompts()
-            view.webView.stopLoading()
             view.removeFromSuperview()
+            Self.shutDown(view.webView)
+        }
+    }
+
+    /// 手放す WebView を止める。どこかに参照が残っても（WebKit の遅れた手放し・見落とした持ち主）、ページが動き続けたり、
+    /// 移動の知らせでほかの（同じタブ ID の新しい）WebView の URL・履歴を書き換えたりしないようにする（9.4）。
+    /// 委譲先を外し、読み込みを止め、ページを閉じる（`_close` は Safari もタブを閉じるときに呼ぶ非公開の受け口。
+    /// ないときは空のページへ移して、スクリプト・タイマー・音を止める）
+    static func shutDown(_ webView: WKWebView) {
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+        let close = NSSelectorFromString("_close")
+        if webView.responds(to: close) {
+            webView.perform(close)
+        } else {
+            webView.loadHTMLString("", baseURL: nil)
         }
     }
 
@@ -671,12 +715,37 @@ final class TabRuntime: NSObject {
     }
 
     private func saveInteractionState(_ id: UUID) {
-        guard !isPrivate, let data = views[id]?.webView.interactionState as? Data else { return }
+        guard !isPrivate, let webView = views[id]?.webView else { return }
+        // POST の結果の項目が戻る・進むの一覧にあれば、POST の本文（パスワードを含む）ごと書くことになるので書かない。
+        // 前の記録も消し、選び直したら今の URL を GET で開く（戻る・進むの一覧は失う）
+        if hasPostItem(id, in: webView) {
+            try? FileManager.default.removeItem(at: stateURL(id))
+            restoreByURL.insert(id)
+            logger.notice("POST の結果を含むタブの状態は保存しない（URL だけを残す）")
+            return
+        }
+        guard let data = webView.interactionState as? Data else { return }
         do {
             try data.write(to: stateURL(id), options: .atomic)
         } catch {
             logger.error("タブの状態を保存できない：\(String(describing: error), privacy: .public)")
         }
+    }
+
+    /// 戻る・進むの一覧（今の項目を含む）に、POST の結果の項目があるか。一覧から外れた項目は忘れる
+    private func hasPostItem(_ id: UUID, in webView: WKWebView) -> Bool {
+        guard let items = postItems[id], !items.isEmpty else { return false }
+        let list = webView.backForwardList
+        let present = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
+        let kept = items.filter { item in present.contains { $0 === item } }
+        postItems[id] = kept.isEmpty ? nil : kept
+        return !kept.isEmpty
+    }
+
+    /// POST の結果の項目を覚えているか（テスト用）
+    func hasPostResult(_ id: UUID) -> Bool {
+        guard let webView = views[id]?.webView else { return false }
+        return hasPostItem(id, in: webView)
     }
 
     /// 状態にないタブの `tabs/<ID>.state` を消す。タブを閉じる前に落ちたときなどに残る
@@ -825,6 +894,8 @@ final class TabRuntime: NSObject {
         memoryPressure = nil
         unloadTimer?.invalidate()
         unloadTimer = nil
+        if let scrollerObserver { NotificationCenter.default.removeObserver(scrollerObserver) }
+        scrollerObserver = nil
     }
 
     /// 読み込み済みのタブ（テスト用）
@@ -836,8 +907,11 @@ final class TabRuntime: NSObject {
     /// 作ったデータストア（テスト用）
     var createdDataStores: [WKWebsiteDataStore] { Array(dataStores.values) }
 
+    /// その WebView が名乗るタブ ID。今そのタブの WebView として持っているものだけ（手放した古い WebView の知らせで、
+    /// 同じタブの新しい WebView の URL・履歴・確認を動かさない）
     fileprivate func tabID(of webView: WKWebView) -> UUID? {
-        (webView as? VamosWebView)?.tabID
+        guard let id = (webView as? VamosWebView)?.tabID, views[id]?.webView === webView else { return nil }
+        return id
     }
 
     fileprivate func tabView(of webView: WKWebView) -> TabView? {
@@ -893,11 +967,19 @@ extension TabRuntime: WKNavigationDelegate {
         // ブラウザが始めた移動の印は、一番上の枠の移動の判定の最初に必ず使い切る（どこで返っても、あとのページのスクリプトの移動に残さない。9.11）。
         // 印から 10 分以内で、この判定が `.allow` になったときだけ、この移動をブラウザが始めたものにする
         var marked: Date?
+        var firstAfterRestore = false
         if isMainFrame {
             marked = browserNavigation.removeValue(forKey: id).flatMap { now().timeIntervalSince($0) <= Self.browserNavigationTrust ? $0 : nil }
             nextBrowserNavigation[id] = nil
+            firstAfterRestore = restoredFromState.remove(id) != nil
         }
         guard let url = action.request.url else { return .cancel }
+        // 保存した状態から戻したページが POST だった（前の版が書いた状態）：送らずに、同じ URL を GET で開く
+        if firstAfterRestore, action.request.httpMethod?.uppercased() == "POST" {
+            logger.notice("戻した状態の POST は送らず、GET で開き直す")
+            Task { @MainActor [weak webView] in webView?.load(URLRequest(url: url)) }
+            return .cancel
+        }
         // download 属性つきのリンクなど（9.11）。枠の中や裏のタブから勝手に始めさせない
         if action.shouldPerformDownload {
             let from = frameOrigin(action, in: webView)
@@ -915,6 +997,8 @@ extension TabRuntime: WKNavigationDelegate {
         case "javascript":
             // ほかのアプリへは渡さない（ページの中のスクリプトは WebKit が移動とせずに扱う）
             return .cancel
+        case let scheme? where testSchemeHandlers[scheme] != nil:
+            break
         default:
             await confirmExternal(url, from: action.sourceFrame, in: webView, tabID: id)
             return .cancel
@@ -926,6 +1010,10 @@ extension TabRuntime: WKNavigationDelegate {
             // 裏で始まるダウンロードは預かって確かめる
             browser.openTab(url: url, origin: .page(opener: id), select: action.modifierFlags.contains(.shift))
             return .cancel
+        }
+        // フォームの送り直し（POST の結果の再読み込み、POST の結果へ戻る・進む）は黙って送らない。表示中なら尋ね、裏のタブでは止める（9.4）
+        if Self.isFormResubmission(action) {
+            guard await confirmFormResubmission(id, webView: webView) else { return .cancel }
         }
         // 新しい窓を開く移動（target=_blank など。targetFrame が nil）は、開いた元のページは移らない。
         // 開いた元の広告ブロック・確定前のオリジン・重みは変えない（窓は自分の移動の判定で、自分の置き場に付ける。9.10）
@@ -944,6 +1032,10 @@ extension TabRuntime: WKNavigationDelegate {
                 blocker.prepareFrame(webView.configuration.userContentController, host: url.host())
             }
         }
+        // POST を送る一番上の枠の移動。確定したら、その項目を POST の結果として覚える（タブの状態に本文を書かないため）
+        if isMainFrame {
+            if action.request.httpMethod?.uppercased() == "POST" { pendingPost.insert(id) } else { pendingPost.remove(id) }
+        }
         // 履歴の重み（9.3）。コマンドバーからの入力のあとのリダイレクトは、入力の重みのままにする
         if isMainFrame {
             switch action.navigationType {
@@ -960,6 +1052,29 @@ extension TabRuntime: WKNavigationDelegate {
         let policy = Self.responsePolicy(contentDisposition: disposition, canShowMIMEType: response.canShowMIMEType)
         guard policy == .download else { return policy }
         return await downloadResponsePolicy(webView, url: response.response.url, isMainFrame: response.isForMainFrame)
+    }
+
+    /// フォームを送り直す移動か。WebKit が送り直しとするもの（POST の結果の再読み込み・戻る・進む）と、
+    /// 戻る・進む・再読み込みで POST を送るもの
+    static func isFormResubmission(_ action: WKNavigationAction) -> Bool {
+        if action.navigationType == .formResubmitted { return true }
+        guard action.request.httpMethod?.uppercased() == "POST" else { return false }
+        return action.navigationType == .backForward || action.navigationType == .reload
+    }
+
+    /// 表示中のタブで、フォームを送り直すかを尋ねる。裏のタブでは尋ねずに止める。答えを待つあいだにタブを閉じたら止める
+    private func confirmFormResubmission(_ id: UUID, webView: WKWebView) async -> Bool {
+        guard isDisplayed(id), let view = tabView(of: webView) else {
+            logger.notice("裏のタブのフォームの送り直しを止めた")
+            return false
+        }
+        let answer = await view.ask(.init(
+            origin: Self.originKey(webView.url) ?? webView.url?.host() ?? "",
+            message: String(localized: "フォームをもう一度送信しますか？"),
+            buttons: [String(localized: "キャンセル"), String(localized: "再送信")],
+            cancelIndex: 0
+        ))
+        return answer.button == 1 && tabID(of: webView) == id
     }
 
     /// ダウンロードになる応答を始めるか。一番上の枠の応答は、ブラウザが始めた移動のものなら、印から 10 分までは裏のタブでも始める。
@@ -1110,6 +1225,10 @@ extension TabRuntime: WKNavigationDelegate {
         passwords.pageChanged(webView)
         lastRecorded[id] = nil
         recordVisit(id, url, weight: pendingWeight.removeValue(forKey: id) ?? HistoryWeight.minor)
+        if pendingPost.remove(id) != nil, let item = webView.backForwardList.currentItem,
+           postItems[id]?.contains(where: { $0 === item }) != true {
+            postItems[id, default: []].append(item)
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1151,18 +1270,21 @@ extension TabRuntime: WKNavigationDelegate {
         }
     }
 
-    /// ページのプロセスが落ちた（9.4）。表示中なら 1 回だけ読み込み直す。裏のタブならアンロードにする
+    /// ページのプロセスが落ちた（9.4）。表示中なら 1 回だけ読み込み直し、5 分のうちに再び落ちたらエラーを出して止める。裏のタブならアンロードにする
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let id = tabID(of: webView) else { return }
         logger.error("ページのプロセスが終了した")
         let now = now()
-        switch CrashPolicy.response(displayed: isDisplayed(id), lastCrash: lastCrash[id], now: now) {
+        let response = CrashPolicy.response(displayed: isDisplayed(id), recentCrashes: crashes[id] ?? [], now: now)
+        switch response {
         case .discard:
+            // アンロードで記録も捨てる（選び直して作った新しいページは、落ちた回数を引き継がない）
             discard([id], removeSavedState: false)
         case .showError:
+            crashes[id] = CrashPolicy.record(crashes[id] ?? [], now: now)
             tabView(of: webView)?.showError(String(localized: "ページの処理が繰り返し停止しました。")) { [weak webView] in webView?.reload() }
         case .reload:
-            lastCrash[id] = now
+            crashes[id] = CrashPolicy.record(crashes[id] ?? [], now: now)
             webView.reload()
         }
     }

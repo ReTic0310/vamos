@@ -56,6 +56,17 @@ final class HistoryStore {
 
     /// プロファイルの履歴を消した（9.15）
     var onClear: ((UUID, ClearSource) -> Void)?
+    /// コマンドバーの履歴の索引（プロファイルごと。初めて開いたときに裏で作り、記録のたびに重ねる。9.3）
+    private var searches: [UUID: HistorySearch] = [:]
+
+    /// そのプロファイルの履歴の索引
+    func search(profileID: UUID) -> HistorySearch {
+        if let search = searches[profileID] { return search }
+        loadIfNeeded()
+        let search = HistorySearch(source: { [weak self] in self?.entries[profileID] ?? [:] })
+        searches[profileID] = search
+        return search
+    }
 
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?, now: Date = Date()) {
@@ -86,6 +97,7 @@ final class HistoryStore {
         if let title, !title.isEmpty { entry.title = title }
         entries[profileID, default: [:]][key] = entry
         database?.upsert(profileID: profileID, entry: entry)
+        searches[profileID]?.upsert(entry)
     }
 
     /// ほかのブラウザ（Arc）の履歴を混ぜる（9.12）。同じ URL は、新しい方の訪問日時と題名、大きい方の重みにする。
@@ -117,6 +129,8 @@ final class HistoryStore {
             changed.append(current)
         }
         database?.upsertAll(profileID: profileID, entries: changed)
+        // 取り込みは数が多いので、1 件ずつ重ねずに索引を裏で作り直す
+        if !changed.isEmpty { searches[profileID]?.rebuild() }
         return added
     }
 
@@ -128,6 +142,7 @@ final class HistoryStore {
         entry.title = title
         entries[profileID]?[key] = entry
         database?.upsert(profileID: profileID, entry: entry)
+        searches[profileID]?.upsert(entry)
     }
 
     /// そのプロファイルの履歴（順不同）
@@ -141,12 +156,14 @@ final class HistoryStore {
         loadIfNeeded()
         guard entries[profileID]?.removeValue(forKey: url.absoluteString) != nil else { return }
         database?.delete(profileID: profileID, url: url)
+        searches[profileID]?.remove(url)
     }
 
     func clear(profileID: UUID, source: ClearSource) {
         loadIfNeeded()
         entries[profileID] = nil
         database?.delete(profileID: profileID)
+        searches[profileID]?.replaceAll([:])
         onClear?(profileID, source)
     }
 

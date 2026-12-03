@@ -36,15 +36,18 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private var fetched: [String] = []
     private var actions: [CommandBarModel.Action] = []
     private var menuItems: [String: NSMenuItem] = [:]
-    /// 今のプロファイルの履歴（開いた時点の写し）
-    private let history: [HistoryEntry]
-    /// 履歴を探すための文字。最初に文字を打ったときに 1 回だけ作る
-    private lazy var historyKeys = history.map(CommandBarModel.historyKey)
+    /// 今のプロファイルの履歴の索引（9.3）。ふだんは HistoryStore が持ち続けるもの。打つたびにメインで全件を探さない。
+    /// 索引ができる前（起動の直後など）は履歴なしで出し、できたら出し直す
+    private let search: HistorySearch
+    /// 索引をこのコマンドバーが作った（閉じたら作るのをやめる）
+    private let ownsSearch: Bool
     /// インライン補完で足した続き（選択状態）と、そのホスト名
     private var completionSuffix = ""
     private var completionHost: String?
     /// 削除の直後は補完しない
     private var suppressCompletion = false
+    /// 最後の入力が削除だった（索引ができたときに補完しない）
+    private var lastEditWasDeletion = false
     var onClose: (() -> Void)?
     /// URL を開いた（そのタブ）。履歴の重みに使う
     var onOpen: ((UUID) -> Void)?
@@ -53,14 +56,28 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
     private static let inputHeight: CGFloat = 58
     private static let rowHeight: CGFloat = 44
 
-    init(browser: WindowBrowser, favicons: FaviconStore, history: [HistoryEntry] = [], mode: Mode) {
+    /// - Parameters:
+    ///   - history: 履歴の一覧（`search` がなければ、ここから裏で索引を作る）
+    ///   - search: 今のプロファイルの履歴の索引（HistoryStore.search(profileID:)）
+    init(browser: WindowBrowser, favicons: FaviconStore, history: [HistoryEntry] = [], search: HistorySearch? = nil, mode: Mode) {
         self.browser = browser
         self.favicons = favicons
-        self.history = history
+        self.search = search ?? HistorySearch(entries: history)
+        ownsSearch = search == nil
         self.mode = mode
         super.init(frame: .zero)
         collectActions()
         build()
+        update()
+        if !self.search.isReady {
+            self.search.whenReady { [weak self] in self?.historyBecameReady() }
+        }
+    }
+
+    /// 索引ができた：入力に合わせて補完と候補を出し直す
+    private func historyBecameReady() {
+        guard superview != nil, !isComposing else { return }
+        if site == nil, completionSuffix.isEmpty, !lastEditWasDeletion { applyCompletion() }
         update()
     }
 
@@ -233,9 +250,15 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         if let site {
             rows = CommandBarModel.siteSuggestions(site, input, suggestions: fetched)
         } else {
-            let context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID,
-                                                  actions: actions, suggestions: fetched, history: history,
-                                                  historyKeys: input.trimmingCharacters(in: .whitespaces).isEmpty ? [] : historyKeys, inlineHost: completionHost)
+            var context = CommandBarModel.Context(state: browser.state, spaceID: browser.state.activeSpaceID, selectedTabID: browser.selectedTabID,
+                                                  actions: actions, suggestions: fetched, inlineHost: completionHost)
+            // 履歴は索引から引く（まだできていなければ履歴なし。できたら出し直す）
+            let now = Date()
+            let current = browser.selectedTab?.url.absoluteString
+            context.now = now
+            context.recentHistory = search.recent(limit: CommandBarModel.recentHistoryLimit, excluding: current) ?? []
+            let words = input.trimmingCharacters(in: .whitespaces).lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+            context.historyMatches = words.isEmpty ? [] : search.matches(words, limit: CommandBarModel.historyLimit, now: now) ?? []
             if case .currentTab = mode, input == browser.selectedTab?.url.absoluteString {
                 rows = CommandBarModel.currentTab(context)
             } else {
@@ -300,6 +323,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         guard !isComposing else { return }
         completionSuffix = ""
         completionHost = nil
+        lastEditWasDeletion = suppressCompletion
         if !suppressCompletion, site == nil { applyCompletion() }
         suppressCompletion = false
         selected = 0
@@ -318,7 +342,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
         let text = field.stringValue
         let length = (text as NSString).length
         guard let editor = field.currentEditor() as? NSTextView, editor.selectedRange() == NSRange(location: length, length: 0),
-              let host = CommandBarModel.completion(for: text, history: history) else { return }
+              let host = search.completion(for: text) else { return }
         let lower = text.lowercased()
         let prefix = lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
         guard host.hasPrefix(prefix) else { return }
@@ -408,6 +432,7 @@ final class CommandBarView: NSView, NSTextFieldDelegate {
 
     func close() {
         suggester.cancel()
+        if ownsSearch { search.cancel() }
         removeFromSuperview()
         onClose?()
     }

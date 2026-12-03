@@ -89,6 +89,10 @@ struct SiteSearch: Equatable, Sendable {
 
 enum CommandBarModel {
     static let maxRows = 5
+    /// 入力に一致する履歴から出す数（重複を除く前）
+    static let historyLimit = 6
+    /// 入力が空のときに、最近見たページから取る数
+    static let recentHistoryLimit = maxRows * 2
 
     /// メニューの操作（6.5 のとおり、定義はメインメニューにだけある）
     struct Action: Equatable, Sendable {
@@ -109,6 +113,11 @@ enum CommandBarModel {
         /// 履歴を探すための文字（`history` と同じ順の `historyKey`）。打つたびに作り直さないよう、1 回作って渡す。
         /// 数が合わなければ使わず、その場で作る
         var historyKeys: [HistoryKey] = []
+        /// 履歴の索引（HistorySearch）で先に引いたもの。あれば `history` を探さずにこれを使う
+        /// - recentHistory: 最近見たページ（新しい順。今のタブの URL を除いたもの）
+        /// - historyMatches: 入力に一致する履歴（重みの高い順）
+        var recentHistory: [HistoryEntry]?
+        var historyMatches: [HistoryEntry]?
         /// インライン補完で選んだホスト名（先頭の行にする）
         var inlineHost: String?
         var now = Date()
@@ -130,7 +139,8 @@ enum CommandBarModel {
         // 足りない分を、今のプロファイルで最近見たページで埋める
         let current = context.selectedTabID.flatMap { context.state.tab($0)?.url.absoluteString }
         // 全件を並べ替えず、新しいものから必要な数だけ取る
-        let recentHistory = top(maxRows * 2, of: context.history, by: { $0.lastVisit.timeIntervalSinceReferenceDate }) { current == nil || $0.url.absoluteString != current }
+        let recentHistory = context.recentHistory
+            ?? top(recentHistoryLimit, of: context.history, by: { $0.lastVisit.timeIntervalSinceReferenceDate }) { current == nil || $0.url.absoluteString != current }
         rows += recentHistory.map(historyRow)
         return Array(dedupe(rows).prefix(maxRows))
     }
@@ -150,15 +160,20 @@ enum CommandBarModel {
     /// インライン補完（9.3）：空白も `/` も含まない入力が、ホスト名（`www.` を除く）の先頭に一致する履歴のうち、
     /// 重みの合計が最も高いサイトのホスト名
     static func completion(for raw: String, history: [HistoryEntry], now: Date = Date()) -> String? {
-        let input = raw.lowercased()
-        guard !input.isEmpty, !input.contains(where: \.isWhitespace), !input.contains("/") else { return nil }
-        let prefix = input.hasPrefix("www.") ? String(input.dropFirst(4)) : input
-        guard !prefix.isEmpty else { return nil }
+        guard let prefix = completionPrefix(raw) else { return nil }
         var scores: [String: Double] = [:]
         for entry in history where entry.host.hasPrefix(prefix) && entry.host != prefix {
             scores[entry.host, default: 0] += entry.decayedScore(at: now)
         }
         return scores.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
+    }
+
+    /// インライン補完で、ホスト名の先頭と比べる文字（小文字、`www.` を除く）。補完しない入力なら nil
+    static func completionPrefix(_ raw: String) -> String? {
+        let input = raw.lowercased()
+        guard !input.isEmpty, !input.contains(where: \.isWhitespace), !input.contains("/") else { return nil }
+        let prefix = input.hasPrefix("www.") ? String(input.dropFirst(4)) : input
+        return prefix.isEmpty ? nil : prefix
     }
 
     // MARK: 入力があるとき
@@ -184,9 +199,17 @@ enum CommandBarModel {
             rows.append(Suggestion(kind: .enterSite(site), title: String(localized: "\(site.name) で検索"), detail: "Tab", url: URL(string: site.template.replacingOccurrences(of: "%s", with: ""))))
         }
         let words = input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        // 履歴と同じく、小文字にした題名と URL を別々に UTF-8 のバイト列で探す（アーカイブは 1000 件あり、打つたびに
+        // 「題名 URL」をつないで `contains` すると Debug で数 ms かかる）。語は空白を含まないので、結果は「題名 URL」で探すのと同じ
+        let needles = words.map { Array($0.utf8) }
         func matches(_ title: String, _ url: URL?) -> Bool {
-            let haystack = (title + " " + (url?.absoluteString ?? "")).lowercased()
-            return words.allSatisfy { haystack.contains($0) }
+            let title = title.lowercased()
+            var urlText: String?
+            return needles.allSatisfy { needle in
+                if title.utf8Contains(needle) { return true }
+                if urlText == nil { urlText = url?.absoluteString.lowercased() ?? "" }
+                return urlText!.utf8Contains(needle)
+            }
         }
         // 4. 今の Space で開いているタブ
         rows += space.tabs.filter { matches($0.customTitle ?? $0.title, $0.url) }.prefix(4).map {
@@ -202,12 +225,15 @@ enum CommandBarModel {
             Suggestion(kind: .action($0.id), title: $0.title, detail: nil, url: nil)
         }
         // 7. 履歴（重みの高い順）。履歴は多い（10 万件など）ので、探す文字は前もって作ったものを使い、全件を並べ替えずに上位だけ取る
-        let keys = context.historyKeys.count == context.history.count ? context.historyKeys : context.history.map(historyKey)
-        let needles = words.map { Array($0.utf8) }
-        rows += top(6, of: zip(context.history, keys), by: { $0.0.decayedScore(at: context.now) }) { _, key in
-            // 語は空白を含まないので、題名と URL のどちらかに入っていれば「題名 URL」に入っているのと同じ
-            needles.allSatisfy { key.title.utf8Contains($0) || key.url.utf8Contains($0) }
-        }.map { historyRow($0.0) }
+        if let matches = context.historyMatches {
+            rows += matches.prefix(historyLimit).map(historyRow)
+        } else {
+            let keys = context.historyKeys.count == context.history.count ? context.historyKeys : context.history.map(historyKey)
+            rows += top(historyLimit, of: zip(context.history, keys), by: { $0.0.decayedScore(at: context.now) }) { _, key in
+                // 語は空白を含まないので、題名と URL のどちらかに入っていれば「題名 URL」に入っているのと同じ
+                needles.allSatisfy { key.title.utf8Contains($0) || key.url.utf8Contains($0) }
+            }.map { historyRow($0.0) }
+        }
         // 8. アーカイブ（閉じたタブと、自動で移したタブ。9.5）
         rows += context.state.archive.filter { matches($0.title, $0.url) }.prefix(2).map {
             Suggestion(kind: .open($0.url), title: $0.title, detail: String(localized: "アーカイブ・") + shortURL($0.url), url: $0.url)
