@@ -52,9 +52,8 @@ struct DownloadFlowTests {
         try Data("利用者のファイル".utf8).write(to: existing)
         let webView = Self.webView()
         let manager = DownloadManager(directory: dir)
-        // 受け手は WebKit から返ったその場で付ける（間に await を挟むと、保存先を聞かれずに中止になる）
-        manager.add(await webView.startDownload(using: Self.request("one")))
-        manager.add(await webView.startDownload(using: Self.request("two")))
+        await Self.start("one", in: webView) { manager.add($0) }
+        await Self.start("two", in: webView) { manager.add($0) }
         #expect(await waitUntil { manager.items.allSatisfy { $0.status == .finished } }, "\(manager.items.map { "\($0.status) \($0.filename)" })")
 
         let destinations = manager.items.compactMap(\.destination)
@@ -76,9 +75,13 @@ struct DownloadFlowTests {
         let manager = DownloadManager(directory: dir)
         // 進行中の WKDownload は作れないので、保存先を決めずに止めたものを進行中として載せる
         let webView = Self.webView()
-        let download = await webView.startDownload(using: Self.request("x"))
         let refuse = RefuseDestination()
-        download.delegate = refuse
+        var started: WKDownload?
+        await Self.start("x", in: webView) { download in
+            download.delegate = refuse
+            started = download
+        }
+        let download = try #require(started)
         #expect(await waitUntil { refuse.asked })
         manager.add(download)
         let item = try #require(manager.items.first)
@@ -101,9 +104,16 @@ struct DownloadFlowTests {
         return WKWebView(frame: .zero, configuration: configuration)
     }
 
-    /// WebKit の提案するファイル名は Unknown.txt。中身は `body`
-    private static func request(_ body: String) -> URLRequest {
-        URLRequest(url: URL(string: "data:text/plain;charset=utf-8,\(body)")!)
+    /// WebKit の提案するファイル名は Unknown.txt。中身は `body`。
+    /// 受け手は WebKit から渡されたその場で付ける（async 版で戻ってから付けると、間に合わずに中止になることがある）
+    private static func start(_ body: String, in webView: WKWebView, attach: @escaping @MainActor (WKDownload) -> Void) async {
+        let request = URLRequest(url: URL(string: "data:text/plain;charset=utf-8,\(body)")!)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            webView.startDownload(using: request) { download in
+                MainActor.assumeIsolated { attach(download) }
+                continuation.resume()
+            }
+        }
     }
 }
 
