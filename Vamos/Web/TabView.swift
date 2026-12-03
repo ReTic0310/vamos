@@ -86,6 +86,56 @@ final class TabView: NSView {
         passwordMenu = menu
     }
 
+    // MARK: - 拡大率の一時表示（9.0）
+
+    private var zoomHUD: NSTextField?
+    private var zoomHUDTask: Task<Void, Never>?
+
+    /// ⌘+ などで変えたとき、上の中央に「125%」を少しだけ出す（URL バーを隠していても分かるように）
+    func showZoom(_ value: Double) {
+        let hud: NSTextField
+        if let zoomHUD { hud = zoomHUD } else {
+            hud = NSTextField(labelWithString: "")
+            hud.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+            hud.textColor = .white
+            hud.alignment = .center
+            hud.wantsLayer = true
+            hud.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+            hud.layer?.cornerRadius = 9
+            hud.layer?.cornerCurve = .continuous
+            hud.translatesAutoresizingMaskIntoConstraints = false
+            hud.setAccessibilityElement(false)
+            addSubview(hud, positioned: .above, relativeTo: webView)
+            NSLayoutConstraint.activate([
+                hud.centerXAnchor.constraint(equalTo: centerXAnchor),
+                hud.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+                hud.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+                hud.heightAnchor.constraint(equalToConstant: 34),
+            ])
+            zoomHUD = hud
+        }
+        hud.stringValue = SiteZoom.percent(value)
+        hud.alphaValue = 1
+        zoomHUDTask?.cancel()
+        zoomHUDTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled, let self, let hud = self.zoomHUD else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.25
+                hud.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.zoomHUD?.alphaValue == 0 else { return }
+                    self.zoomHUD?.removeFromSuperview()
+                    self.zoomHUD = nil
+                }
+            })
+        }
+    }
+
+    /// 一時表示が出ているか（テスト用）
+    var zoomHUDText: String? { zoomHUD?.stringValue }
+
     // MARK: - リンクの行き先
 
     /// 空なら消す。札がポインタの下に来るときは反対の隅へ寄せる

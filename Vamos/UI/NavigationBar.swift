@@ -236,6 +236,9 @@ final class URLBar: NSView {
     private let copy = IconButton("link", "リンクをコピー（⌘⇧C）", size: 22)
     /// 翻訳（日本語以外のページだけ出す。9.14）
     private let translate = IconButton("translate", "日本語に翻訳", size: 22)
+    /// 拡大率（100% でないときだけ出す。押すと 100% に戻す。9.0）
+    private let zoomBadge = ZoomBadge()
+    private let right = NSStackView()
     private let urlField = URLLabel()
     private let left = NSStackView()
     private let center = NSStackView()
@@ -248,6 +251,16 @@ final class URLBar: NSView {
     }
     var onCopy: (() -> Void)?
     var onTranslate: (() -> Void)?
+    var onResetZoom: (() -> Void)? {
+        get { zoomBadge.onClick }
+        set { zoomBadge.onClick = newValue }
+    }
+
+    /// 拡大率の札。1 なら隠す
+    func showZoom(_ value: Double) {
+        zoomBadge.isHidden = SiteZoom.isDefault(value)
+        zoomBadge.text = SiteZoom.percent(value)
+    }
 
     /// 翻訳のボタン。訳している間は押すと原文に戻す
     func showTranslate(_ visible: Bool, translated: Bool) {
@@ -278,9 +291,14 @@ final class URLBar: NSView {
         translate.onClick = { [weak self] in self?.onTranslate?() }
         addSubview(left)
         addSubview(center)
-        // 翻訳のボタンはバーの右端（必要なときだけ出す）
-        translate.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(translate)
+        // 拡大率の札と翻訳のボタンはバーの右端（必要なときだけ出す）
+        zoomBadge.isHidden = true
+        right.orientation = .horizontal
+        right.spacing = 2
+        right.translatesAutoresizingMaskIntoConstraints = false
+        right.addArrangedSubview(zoomBadge)
+        right.addArrangedSubview(translate)
+        addSubview(right)
         controls.attach(to: self, group: left)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
         NSLayoutConstraint.activate([
@@ -289,9 +307,9 @@ final class URLBar: NSView {
             center.centerXAnchor.constraint(equalTo: centerXAnchor).withPriority(.defaultHigh),
             center.centerYAnchor.constraint(equalTo: centerYAnchor),
             center.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 8),
-            center.trailingAnchor.constraint(lessThanOrEqualTo: translate.leadingAnchor, constant: -4),
-            translate.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            translate.centerYAnchor.constraint(equalTo: centerYAnchor),
+            center.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -4),
+            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            right.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         copy.onClick = { [weak self] in self?.onCopy?() }
         copy.symbolSize = 11
@@ -342,7 +360,64 @@ final class URLBar: NSView {
         urlField.needsDisplay = true
         toggle.needsDisplay = true
         copy.needsDisplay = true
+        zoomBadge.needsDisplay = true
         navigation.redraw()
+    }
+}
+
+/// URL バーの拡大率の札（「125%」）。押すと 100% に戻す
+@MainActor
+final class ZoomBadge: NSView {
+    var text = "" { didSet { if text != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var onClick: (() -> Void)?
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "拡大率を 100% に戻す（⌘0）"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("拡大率を 100% に戻す")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var attributed: NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: Theme.colors.fg.withAlphaComponent(hovering ? 0.95 : 0.7),
+        ])
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = attributed.size()
+        return NSSize(width: ceil(size.width) + 14, height: 20)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 2), xRadius: 6, yRadius: 6)
+        Theme.colors.fg.withAlphaComponent(hovering ? 0.14 : 0.08).setFill()
+        path.fill()
+        let string = attributed
+        let size = string.size()
+        string.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
     }
 }
 

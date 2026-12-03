@@ -59,6 +59,8 @@ final class TabRuntime: NSObject {
     var onNavigationStateChange: ((UUID) -> Void)?
     /// 音が鳴り始めた・止まった・消した（サイドバーの印を描き直す）
     var onAudioChange: ((UUID) -> Void)?
+    /// タブの拡大率が変わった（URL バーの表示を描き直す）。`byUser` は ⌘+ などで変えたとき（一時的な表示を出す）
+    var onZoomChange: ((UUID, _ byUser: Bool) -> Void)?
 
     /// プロファイルのデータストアの作り方と消し方（テストではメモリだけのものにする）
     struct DataStoreAccess {
@@ -129,6 +131,8 @@ final class TabRuntime: NSObject {
         let view = register(VamosWebView(tabID: id, configuration: configuration))
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
+        // 読み込む前に当てる（描いてから大きさが変わらないように）
+        webView.pageZoom = browser.zoom(profileID: profileID, url: tab.url)
         webView.isInspectable = browser.state.settings.webInspector
         let saved = stateURL(id)
         if let data = try? Data(contentsOf: saved) {
@@ -317,6 +321,53 @@ final class TabRuntime: NSObject {
 
     func isFullscreen(_ id: UUID?) -> Bool {
         id.flatMap { views[$0]?.webView.fullscreenState } == .inFullscreen
+    }
+
+    // MARK: - サイトごとの拡大率（9.0）
+
+    enum ZoomChange { case zoomIn, zoomOut, reset }
+
+    /// 今の拡大率（読み込んでいなければ 1）
+    func zoom(of id: UUID) -> Double {
+        views[id].map { Double($0.webView.pageZoom) } ?? 1
+    }
+
+    /// ⌘+ / ⌘- / ⌘0。http・https のページなら、そのサイトの拡大率として覚え、同じプロファイルで同じサイトのタブにも当てる。
+    /// それ以外（about:blank など）は、そのタブだけを変える
+    func changeZoom(_ id: UUID, _ change: ZoomChange) {
+        guard let webView = views[id]?.webView else { return }
+        let current = Double(webView.pageZoom)
+        let value: Double
+        switch change {
+        case .zoomIn: value = SiteZoom.zoomedIn(from: current)
+        case .zoomOut: value = SiteZoom.zoomedOut(from: current)
+        case .reset: value = 1
+        }
+        if let host = SiteZoom.key(for: webView.url), let profileID = browser.state.profileID(ofTab: id) {
+            browser.setZoom(value, profileID: profileID, host: host)
+        }
+        // 覚えないページと、変わらなかった（最大・最小）ときも、このタブには当てて知らせる
+        setPageZoom(value, on: webView, id: id)
+        views[id]?.showZoom(value)
+        onZoomChange?(id, true)
+    }
+
+    /// そのプロファイルで、そのホストを開いているタブに、覚えた拡大率を当て直す
+    func applyZoom(profileID: UUID, host: String) {
+        for (id, view) in views where SiteZoom.key(for: view.webView.url) == host && browser.state.profileID(ofTab: id) == profileID {
+            applyStoredZoom(id, webView: view.webView)
+        }
+    }
+
+    private func applyStoredZoom(_ id: UUID, webView: WKWebView) {
+        guard let profileID = browser.state.profileID(ofTab: id) else { return }
+        setPageZoom(browser.zoom(profileID: profileID, url: webView.url), on: webView, id: id)
+    }
+
+    private func setPageZoom(_ value: Double, on webView: WKWebView, id: UUID) {
+        guard abs(Double(webView.pageZoom) - value) > 0.0001 else { return }
+        webView.pageZoom = CGFloat(value)
+        onZoomChange?(id, false)
     }
 
     func preload(_ id: UUID) {
@@ -595,6 +646,8 @@ extension TabRuntime: WKNavigationDelegate {
         tabView(of: webView)?.hideError()
         tabView(of: webView)?.showLink(nil, immediately: true)
         browser.pageCommitted(id, url: url)
+        // 確定した時点（新しいページを描く前）で、そのサイトの拡大率に合わせる
+        applyStoredZoom(id, webView: webView)
         translator.pageChanged(id)
         passwords.pageChanged(webView)
         lastRecorded[id] = nil
