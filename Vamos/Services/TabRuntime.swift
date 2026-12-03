@@ -285,11 +285,6 @@ final class TabRuntime: NSObject {
         onAudioChange?(id)
     }
 
-    /// 今のページで広告ブロックを切っているか（メニューの表示）
-    func isBlockerDisabled(for id: UUID) -> Bool {
-        ContentBlocker.isException(views[id]?.webView.url?.host(), in: browser.state.blockerExceptions)
-    }
-
     func webView(for id: UUID) -> VamosWebView? {
         views[id]?.webView
     }
@@ -878,8 +873,7 @@ final class TabRuntime: NSObject {
         for hold in held { hold.discard() }
     }
 
-    /// 表示中（選んでいるタブと、分割で並べているもう一方。9.13）
-    /// どれかのウィンドウで表示中か（9.16）
+    /// どれかのウィンドウで表示中か（選んでいるタブと、分割で並べているもう一方。9.13、9.16）
     private func isDisplayed(_ id: UUID) -> Bool {
         browser.isDisplayed(id)
     }
@@ -912,7 +906,6 @@ final class TabRuntime: NSObject {
         tabID(of: webView).flatMap { views[$0] }
     }
 
-    /// 表示用のオリジン。一番上のページと違うときは両方を示す（9.9、N-04）
     /// ⌘ クリックか中ボタンのクリック。WebKit の `buttonNumber` はボタンのビットで、中ボタンは 4
     static func opensInNewTab(_ action: WKNavigationAction) -> Bool {
         action.modifierFlags.contains(.command) || action.buttonNumber == 4

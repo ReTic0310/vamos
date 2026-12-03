@@ -502,16 +502,6 @@ extension Browser {
     }
 }
 
-extension WindowState {
-    mutating func setSelection(_ tab: UUID?, in spaceID: UUID) {
-        if let i = spaces.firstIndex(where: { $0.spaceID == spaceID }) {
-            spaces[i].selectedTabID = tab
-        } else if let tab {
-            spaces.append(SpaceView(spaceID: spaceID, selectedTabID: tab, split: nil))
-        }
-    }
-}
-
 // MARK: - Space（F-03、9.2）
 
 extension Browser {
@@ -1130,7 +1120,6 @@ extension Split {
     func contains(_ id: UUID) -> Bool { leftTabID == id || rightTabID == id }
     func other(_ id: UUID) -> UUID? { leftTabID == id ? rightTabID : rightTabID == id ? leftTabID : nil }
     func side(of id: UUID) -> Side? { leftTabID == id ? .left : rightTabID == id ? .right : nil }
-    var activeTabID: UUID { activeSide == .left ? leftTabID : rightTabID }
 }
 
 extension Browser {

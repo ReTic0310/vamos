@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- 要件定義書 N-09：権限はこの 9 つに限る。足すときは要件定義書を改訂する -->
+<!-- 要件定義書 N-09：権限はこの 8 つに限る。足すときは要件定義書を改訂する。位置情報は持たない（9.9） -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.security.app-sandbox</key>
@@ -14,8 +14,6 @@
 	<key>com.apple.security.device.camera</key>
 	<true/>
 	<key>com.apple.security.device.audio-input</key>
-	<true/>
-	<key>com.apple.security.personal-information.location</key>
 	<true/>
 	<key>com.apple.security.personal-information.calendars</key>
 	<true/>

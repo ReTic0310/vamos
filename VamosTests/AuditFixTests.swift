@@ -255,6 +255,28 @@ struct AuditFixTests {
         }
     }
 
+    // MARK: - F-22 位置情報
+
+    /// 位置情報は実装しない（要件定義書 9.9）。WebKit は委譲先がなければ確認を出さずに断るので、ページには権限のエラー（1）が返る。
+    /// 位置情報の権限と使用目的の文も持たない
+    @Test func 位置情報はページに権限のエラーを返す() async throws {
+        let f = RuntimeFixture()
+        defer { f.tearDown() }
+        let id = f.browser.openTab(url: URL(string: "about:blank")!, origin: .user, select: true)
+        let view = try #require(f.runtime.view(for: id))
+        view.webView.loadHTMLString("<p>geo</p>", baseURL: URL(string: "https://geo.invalid/")!)
+        _ = await waitUntil(timeout: .seconds(30)) { !view.webView.isLoading && view.webView.url?.host() == "geo.invalid" }
+        let code = try await runJS(view.webView, """
+            if (!window.isSecureContext || !navigator.geolocation) return -1;
+            return await new Promise(resolve => navigator.geolocation.getCurrentPosition(
+              () => resolve(0), error => resolve(error.code), { timeout: 5000 }));
+            """, timeoutMS: 10_000)
+        #expect((code as? Int) == 1)
+        let entitlements = Bundle.main.object(forInfoDictionaryKey: "NSLocationUsageDescription")
+        #expect(entitlements == nil)
+        #expect(Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") == nil)
+    }
+
     // MARK: - E-3 パスワードの使った日時
 
     private struct PasswordFile: Codable {

@@ -213,7 +213,35 @@ enum WebViewSettings {
         controller.addUserScript(UnsavedInput.userScript)
         controller.addUserScript(scrollbarScript)
         controller.addUserScript(SwipeNavigator.userScript)
+        controller.addUserScript(noGeolocationScript)
         return controller
+    }
+
+    // MARK: 位置情報（F-22）は持たない（9.9）
+
+    /// 位置情報の権限を持たないアプリでは、WebKit はページの `getCurrentPosition` に成功も失敗も返さず、待たせたままにする
+    /// （確認も出ない。非公開の委譲先を置いても呼ばれない【実測 2026-12-04】）。地図などのページが待ち続けないよう、
+    /// ページの世界で `navigator.geolocation` の 3 つを差し替え、いつも権限のエラー（PERMISSION_DENIED、1）を返す
+    static let noGeolocationSource = """
+    (() => {
+      const g = navigator.geolocation;
+      if (!g) return;
+      const P = window.GeolocationPositionError ? GeolocationPositionError.prototype : Object.prototype;
+      const fail = (error) => {
+        if (typeof error !== 'function') return;
+        const e = Object.create(P, { code: { value: 1 }, message: { value: 'User denied Geolocation' } });
+        setTimeout(() => { try { error(e); } catch (_) {} }, 0);
+      };
+      let next = 1;
+      const define = (name, value) => { try { Object.defineProperty(g, name, { value, configurable: true, writable: true }); } catch (_) {} };
+      define('getCurrentPosition', function getCurrentPosition(success, error) { fail(error); });
+      define('watchPosition', function watchPosition(success, error) { fail(error); return next++; });
+      define('clearWatch', function clearWatch() {});
+    })();
+    """
+
+    private static var noGeolocationScript: WKUserScript {
+        WKUserScript(source: noGeolocationSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
     }
 
     // MARK: 細いスクロールバー（10.3）

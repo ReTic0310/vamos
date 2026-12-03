@@ -81,9 +81,6 @@ final class PasswordSealer {
     /// 鍵をチップ（Secure Enclave）が守っているか
     var isHardwareProtected: Bool { mode == .secureEnclave }
 
-    /// 開くのに本人確認（LAContext）が要るか
-    var opensOnlyWithContext: Bool { requiresContext }
-
     /// 閉じたものか（この形式でなければ、以前の平文の項目）
     nonisolated static func isSealed(_ data: Data) -> Bool {
         data.count > magic.count + 65 && data.prefix(magic.count) == magic

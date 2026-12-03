@@ -234,9 +234,9 @@ sequenceDiagram
 | `state.v<N>.json` | StateMigration | 版の移行の前に 1 回 | 読む側（メイン） | DurableFile（Services/StateStore.swift:163-169） | — |
 | `state.broken-*`、`*.broken-*` | DurableFile.moveAside | 読めなかったとき | 呼んだ側 | 改名、だめなら写す（Services/DurableFile.swift:57-74） | — |
 | `tabs/<ID>.state`（`interactionState`） | TabRuntime | アンロード時（`discard` の `removeSavedState: false`）、終了・スリープ（Services/TabRuntime.swift:613-624、669-680） | メイン | `Data.write(.atomic)`（fsync なし）（:676）。戻したら消す（:232）。閉じたら消す（:620-621）。起動時に持ち主のないものを消す（:683-691） | 書かない（:618-619、674） |
-| `history.sqlite`（＋ -wal・-shm） | HistoryStore → HistoryDatabase | ページの確定・題名の変更のたび、Arc の履歴の取り込み | 直列キュー `Vamos.History`（Services/HistoryStore.swift:160-161）。メインのメモリ上の写しが先に変わる（:77-89） | WAL、`synchronous=NORMAL`、`secure_delete=ON`（:200-203）。消したあと `wal_checkpoint(TRUNCATE)`（:541）。1 年で消す（:44）。壊れていたら脇へ残して作り直す（:166-195） | 記録しない（プライベートの TabRuntime に `onCommit` を付けない。App/PrivateSession.swift:19-30） |
-| `passwords.json` | PasswordStore | 保存・更新・削除・使った日時（`markUsed`）・取り込みの最後（Services/Passwords/PasswordStore.swift:427-445） | メイン（`@MainActor`。DurableFile の `F_FULLFSYNC` もメイン） | DurableFile。読めないファイルは改名して残し、控えから戻す（:91-117） | 使った日時を書かない（Services/Passwords/PasswordService.swift:267） |
-| `backups/passwords-*.json` | PasswordStore | `passwords.json` を書くたびに毎回（Services/Passwords/PasswordStore.swift:442-443） | メイン | Snapshots | — |
+| `history.sqlite`（＋ -wal・-shm） | HistoryStore → HistoryDatabase（開く・確かめる・作り直すのもキューの上。読み込みが届くまでの記録はメインで溜めて、届いてから流す） | ページの確定・題名の変更のたび、Arc の履歴の取り込み | 直列キュー `Vamos.History`（Services/HistoryStore.swift:160-161）。メインのメモリ上の写しが先に変わる（:77-89） | WAL、`synchronous=NORMAL`、`secure_delete=ON`（:200-203）。消したあと `wal_checkpoint(TRUNCATE)`（:541）。1 年で消す（:44）。壊れていたら脇へ残して作り直す（:166-195） | 記録しない（プライベートの TabRuntime に `onCommit` を付けない。App/PrivateSession.swift:19-30） |
+| `passwords.json` | PasswordStore | 保存・更新・削除・取り込みの最後はすぐ。使った日時（`markUsed`）は 5 秒まとめて書き、終了・スリープで `flush`（AppSession.saveEverything） | メイン（`@MainActor`。DurableFile の `F_FULLFSYNC` もメイン） | DurableFile。読めないファイルは改名して残し、控えから戻す（:91-117） | 使った日時を書かない（Services/Passwords/PasswordService.swift:267） |
+| `backups/passwords-*.json` | PasswordStore | 中身が変わった書き込みのたび（使った日時だけの書き込みでは取らない） | メイン | Snapshots | — |
 | キーチェーン「Vamos Passwords」 | PasswordStore | 保存・更新・削除、CSV の取り込み | メイン（取り込みの `SecItemAdd` だけ `Task.detached`。:303） | 汎用パスワード、`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`、暗号文（PasswordSealer）、`kSecAttrGeneric` に秘密でない手がかり（:383-392、456-467） | 読むだけ |
 | キーチェーン「Vamos Passwords Keys」 | PasswordSealer | 初めて封をするとき | メイン | Secure Enclave の鍵の表現（`.privateKeyUsage`・`.userPresence`）と HMAC の鍵（Services/Passwords/PasswordSealer.swift:134-199） | — |
 | `passkeys.json` | PasskeyStore | 作成・削除 | メイン | DurableFile。書けなければ鍵を捨てて失敗を返す（Services/Passkeys/PasskeyStore.swift:165-185、Services/Passkeys/PasskeyService.swift:83-98） | 受け口を入れない（使わない） |
@@ -274,7 +274,7 @@ flowchart LR
 
 ### 3.3 終了・スリープの書き切り
 
-`AppSession.saveEverything()` が、タブの状態 → 履歴のキューの空け → 振り分けの締めと同期の書き込み → `state.json` の同期の書き込みの順に行う（App/AppSession.swift:93-100）。新しい版のデータを開いたときは何も書かない（:94）。
+`AppSession.saveEverything()` が、タブの状態 → パスワードの使った日時の書き切り → 履歴のキューの空け → 振り分けの締めと同期の書き込み → `state.json` の同期の書き込みの順に行う（App/AppSession.swift:93-100）。新しい版のデータを開いたときは何も書かない（:94）。
 
 ---
 
@@ -332,9 +332,10 @@ flowchart LR
 | `_handleInsertFromPasswordsCommand:`（AppKit） | UI/MainWindowController.swift:853-866 | `NSApp.target(forAction:)` が nil なら項目を灰色（:855-858、1041） | ある |
 | `_webView:printFrame:pdfFirstPageSize:completionHandler:`・`_webView:printFrame:`（WKUIDelegatePrivate） | Services/TabRuntime.swift:1327-1337 | 呼ばれなくなるだけ | ある |
 | `_webView:contextMenuDidCreateDownload:`（WKNavigationDelegatePrivate） | Services/TabRuntime.swift:1369-1372 | 呼ばれなくなるだけ | ある |
-| `_webView:requestGeolocationPermissionForOrigin:…` | **実装なし**（Swift のコードに現れない） | — | ある（4.3 には載っているが使っていない） |
-| `_isPlayingAudio`・`_mediaMutedState`・`_setPageMuted:`、`_isPlayingAudio` の KVO | Web/PageAudio.swift:18-62、Services/TabRuntime.swift:568-570 | 起動時に型の符号を照合し、合わなければ印もボタンも出さない（Web/PageAudio.swift:27-42） | **ない** |
-| `-[WKWebView _inspector]`・`-[_WKInspector show]` | Web/WebInspector.swift:10-33 | 型の符号を照合し、合わなければ ⌥⌘I を灰色（:13-20、UI/MainWindowController.swift:1053-1056） | **ない** |
+| `_isPlayingAudio`・`_mediaMutedState`・`_setPageMuted:`、`_isPlayingAudio` の KVO | Web/PageAudio.swift:18-62、Services/TabRuntime.swift:568-570 | 起動時に型の符号を照合し、合わなければ印もボタンも出さない（Web/PageAudio.swift:27-42） | ある（2026-12-04 に追記） |
+| `-[WKWebView _inspector]`・`-[_WKInspector show]` | Web/WebInspector.swift:10-33 | 型の符号を照合し、合わなければ ⌥⌘I を灰色（:13-20、UI/MainWindowController.swift:1053-1056） | ある（2026-12-04 に追記） |
+
+位置情報の委譲先は使わない（要件定義書 9.9。位置情報の権限がないと呼ばれない【実測】）。ページの `navigator.geolocation` は、ページの世界の文書の始めのスクリプト（`WebViewSettings.noGeolocationSource`）がいつも権限のエラーを返す。
 
 いずれも `responds(to:)`・`class_getInstanceMethod` などで確かめてから呼ぶ。WebKit が呼ぶ側の委譲は、セレクタが WebKit にあることを単体テスト（WebKitDelegateTests・ReviewRound5Tests）で確かめる（要件定義書 4.3）。
 
@@ -348,7 +349,7 @@ flowchart LR
 6. **利用者が選んだファイル**：Arc のフォルダ（JSON と SQLite の履歴）、パスワードの CSV。サンドボックスの「利用者が選んだもの」の権限で読む。
 7. **保存したファイル自身**：state.json などは壊れていることを前提に読む（拾い読み・控え。Services/StateStore.swift:76-132、State/StateSalvage.swift）。
 8. **ページが開くほかのアプリ**：http・https・about・blob 以外は、表示中のタブで渡す先のアプリを示して確認する（Services/TabRuntime.swift:1205-1216）。
-9. **起動の引数**：`-VamosUITest` があると、状態を一時フォルダに置き、データストアをメモリだけにし、`tmp/VamosBlockerOverride/` の規則を読む（Services/StateStore.swift:46、59-63、Services/TabRuntime.swift:110、Services/Blocker/ContentBlocker.swift:147）。Release のビルドにも残っている。
+9. **起動の引数**：`-VamosUITest` があると、状態を一時フォルダに置き、データストアをメモリだけにし、`tmp/VamosBlockerOverride/` の規則を読む（Services/StateStore.swift:46、59-63、Services/TabRuntime.swift:110、Services/Blocker/ContentBlocker.swift:147）。`StateStore.isUITest` は `#if DEBUG` の中だけで引数を見るので、Release では効かない（UI テストの scheme は Debug で動かす）。
 
 ---
 
@@ -402,9 +403,8 @@ flowchart LR
 | `StateStore.flush(sync: true)` | `Vamos.StateStore` キュー（エンコード＋`F_FULLFSYNC` 2〜4 回） | 終了・スリープ | Services/StateStore.swift:236 |
 | `SpaceRouter.flush` | `Vamos.SpaceRouter.save` キュー | 終了・スリープ | Services/SpaceRouter.swift:291 |
 | `HistoryDatabase.flush` | `Vamos.History` キュー | 終了・スリープ | Services/HistoryStore.swift:554-556 |
-| `HistoryDatabase.takeLoaded` | 起動時の履歴の読み込み（1 年分）が終わるまで | 初めて履歴を使うとき（コマンドバー・最初のページの確定） | Services/HistoryStore.swift:70-75、421-426 |
-| `HistoryDatabase.init` | `quick_check`・作り直し | 起動時（AppSession の中、メイン） | Services/HistoryStore.swift:167-195 |
-| `PasswordStore.persist`・`PasskeyStore.save` | `F_FULLFSYNC` と控えの書き込み | パスワードを使うたび（`markUsed`）など | Services/Passwords/PasswordStore.swift:213-217、427-445 |
+| `HistoryStore.loadIfNeeded` | 起動時の履歴の読み込み（1 年分）が終わるまで | 読み込みが届く前にコマンドバーで履歴を引いたとき・終了の書き切り。ページの確定と題名の変更は待たずに溜める | Services/HistoryStore.swift |
+| `PasswordStore.persist`・`PasskeyStore.save` | `F_FULLFSYNC` と控えの書き込み | 保存・更新・削除のとき。使った日時は 5 秒まとめ、控えは中身が変わったときだけ | Services/Passwords/PasswordStore.swift:213-217、427-445 |
 | キーチェーン | `SecItemCopyMatching` など | パスワードを開く・保存する | Services/Passwords/PasswordStore.swift:180-185 ほか |
 | `NSAlert.runModal`・`NSOpenPanel.runModal` | 利用者の答え | 見えるウィンドウがないときの知らせ、設定の確認 | App/AppDelegate.swift:79、91、184、289、419、UI/Settings/SettingsModel.swift:157-581 |
 
@@ -417,9 +417,9 @@ flowchart LR
 | 要件定義書 | 実際 | 根拠 |
 | --- | --- | --- |
 | 6.1：サービスは互いを直接呼ばず `Browser` を介する | TabRuntime がほかのサービスを持ち、ExternalLinkRouting・AppSession が保管庫を直接呼ぶ | Services/TabRuntime.swift:22-36、App/ExternalLinkRouting.swift:371-381、App/AppSession.swift:83-86 |
-| 6.6：受け口は `passkey`・`notify`・`vamosPassword`・`vamosInput` の 4 つ | 7 つ（`vamosPasskey`・`vamosNotify`・`vamosPassword`・`vamosInput`・`vamosHover`・`vamosTranslate`・案内の `vamos`） | 4.2 |
-| 6.6：アプリ内部の HTML ページは持たない | はじめの案内は WKWebView の HTML | UI/WelcomeView.swift:1-8、53 |
-| 4.3：非公開 API はこの 4 つに限る（足すなら改訂） | 音の 3 つと Web インスペクタの 2 つが載っていない。位置情報の委譲は載っているが実装がない | 4.4 |
-| 7.4：パスキーはキーチェーン | Secure Enclave のある Mac では、鍵の表現は `passkeys.json` と控えにだけある | Services/Passkeys/PasskeyStore.swift:58-59、205-216 |
-| F-22：位置情報の許可を確認して保存 | 委譲がない。権限（`com.apple.security.personal-information.location`）と使用目的の文は入っている。設定の一覧には種類だけある | Config/Vamos.entitlements、Vamos.xcodeproj/project.pbxproj:349-350、UI/Settings/SettingsModel.swift:243 |
+| （解消 2026-12-04：要件定義書を実装に合わせた）6.6：受け口は `passkey`・`notify`・`vamosPassword`・`vamosInput` の 4 つ | 7 つ（`vamosPasskey`・`vamosNotify`・`vamosPassword`・`vamosInput`・`vamosHover`・`vamosTranslate`・案内の `vamos`） | 4.2 |
+| （解消 2026-12-04：要件定義書を実装に合わせた）6.6：アプリ内部の HTML ページは持たない | はじめの案内は WKWebView の HTML | UI/WelcomeView.swift:1-8、53 |
+| （解消 2026-12-04：要件定義書に追記し、位置情報を外した）4.3：非公開 API はこの 4 つに限る（足すなら改訂） | 音の 3 つと Web インスペクタの 2 つが載っていない。位置情報の委譲は載っているが実装がない | 4.4 |
+| （解消 2026-12-04：要件定義書を実装に合わせた）7.4：パスキーはキーチェーン | Secure Enclave のある Mac では、鍵の表現は `passkeys.json` と控えにだけある | Services/Passkeys/PasskeyStore.swift:58-59、205-216 |
+| （解消 2026-12-04：位置情報は持たず、権限と使用目的の文を外し、ページには権限のエラーを返す）F-22：位置情報の許可を確認して保存 | 委譲がない。権限（`com.apple.security.personal-information.location`）と使用目的の文は入っている。設定の一覧には種類だけある | Config/Vamos.entitlements、Vamos.xcodeproj/project.pbxproj:349-350、UI/Settings/SettingsModel.swift:243 |
 | 10.6：日本語でも英語でもなければ日本語 | `L10n.language` は `Bundle.main.preferredLocalizations` に従う。CF の選び方で英語に落ちるかは実機で未確認（監査 (d)） | App/L10n.swift:9-12 |

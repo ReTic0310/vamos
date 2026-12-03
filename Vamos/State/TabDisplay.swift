@@ -33,8 +33,4 @@ final class TabDisplay {
     func windowClosed(_ window: UUID) {
         owners = owners.filter { $0.value != window }
     }
-
-    func tabsRemoved(_ tabs: some Sequence<UUID>) {
-        for tab in tabs { owners[tab] = nil }
-    }
 }

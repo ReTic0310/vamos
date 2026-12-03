@@ -21,7 +21,6 @@ enum SettingsStyle {
     static let fg2 = dynamic(light: NSColor(srgbRed: 0.12, green: 0.118, blue: 0.11, alpha: 0.6), dark: NSColor(srgbRed: 0.925, green: 0.922, blue: 0.91, alpha: 0.6))
     static let tabOn = dynamic(light: NSColor(white: 0, alpha: 0.06), dark: NSColor(white: 1, alpha: 0.075))
     static let accent = dynamic(light: NSColor(srgbRed: 0.122, green: 0.435, blue: 0.922, alpha: 1), dark: NSColor(srgbRed: 0.239, green: 0.545, blue: 0.992, alpha: 1))
-    static let danger = dynamic(light: NSColor(srgbRed: 0.851, green: 0.239, blue: 0.259, alpha: 1), dark: NSColor(srgbRed: 1, green: 0.42, blue: 0.44, alpha: 1))
 }
 
 /// 灰色の角丸の箱。中の行の間に線を引く

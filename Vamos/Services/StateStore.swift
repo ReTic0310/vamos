@@ -42,8 +42,13 @@ final class StateStore {
         self.now = now
     }
 
-    /// UI テストとして起動した（`-VamosUITest`）。状態は一時フォルダ、サイトのデータはディスクに残さない
+    /// UI テストとして起動した（`-VamosUITest`）。状態は一時フォルダ、サイトのデータはディスクに残さない。
+    /// 配布版（Release）では起動の引数で切り替えない（UI テストは Debug で作る。Vamos のスキームの TestAction）
+    #if DEBUG
     static let isUITest = ProcessInfo.processInfo.arguments.contains("-VamosUITest")
+    #else
+    static let isUITest = false
+    #endif
 
     /// 保存場所のフォルダ名。開発版（Debug）は配布版と同じバンドル ID（同じコンテナ）なので、別のフォルダにする。
     /// 開発中の版が、ふだん使っている配布版の状態・パスワードの記録・パスキーを書き換えないように（13 章）

@@ -247,7 +247,7 @@ struct SpaceRouterTests {
         router.isEnabled = true
         let salt = router.model.salt
         router.clear()
-        #expect(router.model.counts.isEmpty && router.model.ftrl.isEmpty && router.isEnabled && router.model.salt != salt)
+        #expect(router.model.counts.isEmpty && router.model.totals.isEmpty && router.isEnabled && router.model.salt != salt)
     }
 
     @Test func なくなったSpaceは忘れる() {
@@ -259,7 +259,7 @@ struct SpaceRouterTests {
         use(router, "https://a.example/", in: gone, state: state, times: 2)
         router.forgetSpaces(except: [f.tech, f.hobby])
         #expect(router.model.counts.values.allSatisfy { $0.c[gone.uuidString] == nil })
-        #expect(router.model.ftrl[gone.uuidString] == nil)
+        #expect(router.model.totals[gone.uuidString] == nil)
     }
 
     // MARK: 特徴
@@ -407,13 +407,33 @@ struct SpaceRouterTests {
 
         var bad = RoutingModel()
         bad.counts["a"] = .init(c: [space: .nan, "not-a-uuid": 1], at: now)
-        bad.ftrl[space] = ["5": .init(z: .infinity, n: 1), "99999999": .init(z: 1, n: 1), "7": .init(z: 1, n: 2)]
         bad.tau = .nan
         bad.experts["bayes"] = .nan
         let clean = bad.sanitized()
         #expect(clean.counts.isEmpty)
-        #expect(clean.ftrl[space]?.keys.sorted() == ["7"])
         #expect(clean.tau == RoutingTuning.standard.initialTau && clean.experts["bayes"] == 0)
+    }
+
+    /// FTRL を外す前の routing.json（`ftrl` の表と、専門家の重みの `ftrl`）も読め、学んだ数は残る。FTRL の分は捨てる
+    @Test func FTRLのあった前の形式も読める() throws {
+        let space = UUID().uuidString
+        let json = """
+        {"version":2,"enabled":true,"calendarEnabled":false,"salt":42,
+         "counts":{"abc":{"c":{"\(space)":3},"at":1796083200}},
+         "totals":{"\(space)":{"c":{"\(space)":3},"at":1796083200}},
+         "ftrl":{"\(space)":{"7":{"z":1.5,"n":2}}},
+         "experts":{"bayes":-0.2,"ftrl":-1.5,"rules":-0.1,"advisor":-0.7},
+         "tau":0.9,"advisorKept":1,"advisorCorrected":0}
+        """
+        let model = try #require(SpaceRouter.decode(Data(json.utf8), now: Date()))
+        #expect(model.salt == 42)
+        #expect(model.counts["abc"]?.c[space] == 3)
+        #expect(model.tau == 0.9)
+        #expect(Set(model.experts.keys) == ["bayes", "rules", "advisor"])
+        #expect(model.experts["bayes"] == -0.2)
+        // 書き直したものに FTRL は残らない
+        let written = String(decoding: try JSONEncoder.routing.encode(model), as: UTF8.self)
+        #expect(!written.contains("ftrl"))
     }
 }
 

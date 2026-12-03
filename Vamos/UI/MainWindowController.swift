@@ -884,8 +884,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func selectPreviousSpace(_ sender: Any?) { browser.switchSpace(offset: -1) }
     @objc func selectSpaceAtIndex(_ sender: NSMenuItem) { browser.switchSpace(atIndex: sender.tag) }
 
-    // MARK: - ライブラリ
-
     // MARK: - はじめの案内
 
     /// 窓いっぱいに重ねる。終わったら印を付け、ページへ戻す
@@ -965,16 +963,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func showSpaceCard(_ id: UUID?) {
         spaceCard?.close()
         if !browser.state.settings.sidebarPinned { showFloatingSidebar() }
-        if id == nil {
+        guard let spaceID = id else {
             browser.createSpace(name: "Space \(browser.state.spaces.count + 1)",
                                 color: SpaceColor.swatches[browser.state.spaces.count % SpaceColor.swatches.count],
                                 profileID: browser.activeSpace.profileID)
             DispatchQueue.main.async { [weak self] in self?.sidebar.beginRenamingSpace() }
             return
         }
-        let spaceID = id ?? browser.createSpace(name: "Space \(browser.state.spaces.count + 1)",
-                                                color: SpaceColor.swatches[browser.state.spaces.count % SpaceColor.swatches.count],
-                                                profileID: browser.activeSpace.profileID)
         if browser.state.activeSpaceID != spaceID { browser.switchSpace(spaceID) }
         hideURLBar()
         let card = SpaceThemeOverlay(browser: browser, spaceID: spaceID)

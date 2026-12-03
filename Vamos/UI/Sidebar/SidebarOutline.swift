@@ -45,7 +45,7 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     var audioState: ((UUID) -> PageAudio.State)?
     var onToggleMute: ((UUID) -> Void)?
 
-    private static let headerID = UUID(), dividerID = UUID(), newTabID = UUID()
+    private static let dividerID = UUID(), newTabID = UUID()
 
     init(browser: WindowBrowser, favicons: FaviconStore) {
         self.browser = browser

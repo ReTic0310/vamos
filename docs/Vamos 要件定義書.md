@@ -99,7 +99,7 @@ Roa（Chrome 拡張、ストア公開中）は公開を一旦止め、新規開�
 | FairPlay DRM | 利用可能。Spotify は再生できたがラグがあった【実測】 | 採用。ラグは v0.2 で再確認 |
 | Widevine、PlayReady | 非対応【実測】 | 対応しない（4.2） |
 | 通知（WebKit 非公開の委譲先） | 許可は通るが、表示の依頼が来ない【実測】 | 不採用。ページの `Notification` を差し替える（9.8） |
-| 位置情報（WebKit 非公開の委譲先） | 許可の問い合わせは来るが、タイムアウトする【実測】 | v0.3 で再確認（9.9） |
+| 位置情報（WebKit 非公開の委譲先） | 許可の問い合わせは来るが、タイムアウトする【実測】。位置情報の権限を持たない今のアプリでは、委譲先は呼ばれず、ページの `getCurrentPosition` は成功も失敗も返さない【実測 2026-12-04】 | 不採用。ページには権限のエラーを返す（9.9） |
 
 ### 4.2 互換性の限界
 
@@ -121,14 +121,15 @@ F-09「Chrome で開く」は、今のページを Chrome に渡すだけの操�
 
 ### 4.3 使用する非公開 API
 
-P-6 により、次のものだけを認める。これ以外を足すときは本書を改訂する。
+P-6 により、次のものだけを認める。これ以外を足すときは本書を改訂する。位置情報の委譲先（`_webView:requestGeolocationPermissionForOrigin:…`）は、位置情報を持たないので使わない（9.9、2026-12-04 に外した）。
 
 | 非公開 API | 用途 | 壊れたときの代替 |
 | --- | --- | --- |
 | `_handleInsertFromPasswordsCommand:`（AppKit） | Apple パスワードの自動入力パネルを出す | パスワードアプリからコピーして貼る |
-| `_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:`（WebKit） | 位置情報の許可 | 位置情報を使わない。macOS 27 では公開 API に置き換える【文献】 |
 | `_webView:printFrame:pdfFirstPageSize:completionHandler:`・`_webView:printFrame:`（WebKit の UI の委譲） | ページの `window.print()`（9.0） | 呼ばれなくなるだけ。⌘P とファイルメニューの「印刷…」は公開 API で動く |
-| `_webView:contextMenuDidCreateDownload:`（WebKit の UI の委譲） | 右クリックの「画像をダウンロード」「リンク先のファイルをダウンロード」（9.11） | 呼ばれなくなると、その項目は保存先を決められずに止まる（ほかのダウンロードには響かない） |
+| `_webView:contextMenuDidCreateDownload:`（WebKit の移動の委譲。WKNavigationDelegatePrivate） | 右クリックの「画像をダウンロード」「リンク先のファイルをダウンロード」（9.11） | 呼ばれなくなると、その項目は保存先を決められずに止まる（ほかのダウンロードには響かない） |
+| `_isPlayingAudio`・`_mediaMutedState`・`_setPageMuted:`（`WKWebView`）と `_isPlayingAudio` の KVO | サイドバーの音の印と、タブごとのミュート（利用者の求め。ISSUES #37） | 起動時に型の符号を照合し、合わなければ印もボタンも出さない |
+| `-[WKWebView _inspector]`・`-[_WKInspector show]` | Web インスペクタを開く ⌥⌘I（利用者の求め。ISSUES #39） | 型の符号を照合し、合わなければ ⌥⌘I を押せなくする。右クリックの「要素の詳細を表示」（公開の `isInspectable`）は使える |
 
 実装では、呼ぶ前にその API があるかを確かめる（`responds(to:)`、`NSApp.target(forAction:)` など）。なければ呼ばず、該当するメニューの項目を押せなくする。macOS の更新で消えても、アプリが落ちたり止まったりしないようにするためである。WebKit の UI の委譲は WebKit が呼ぶ側なので、セレクタが WebKit にあることを単体テスト（WebKitDelegateTests、ReviewRound5Tests）で確かめる（macOS 26.3 の WebKit は `window.print()` で完了つきの方を呼ぶ【実測 2026-12-04】）。
 
@@ -200,20 +201,23 @@ P-6 により、次のものだけを認める。これ以外を足すときは�
 
 ### 6.6 ページとの橋渡し
 
-ページからアプリへ知らせる経路（`WKScriptMessageHandler`）は、次のものだけとする。
+ページからアプリへ知らせる経路（`WKScriptMessageHandler`）は、次のものだけとする。受け口はその世界のすべての枠から呼べるので、一番上の枠に限るものは Swift の側で `frameInfo.isMainFrame` を確かめる。
 
 | 名前 | 用途 | 置き場所 |
 | --- | --- | --- |
-| `passkey` | パスキーの作成と認証の依頼 | ページと同じ世界、一番上の枠のみ |
-| `notify` | 通知の許可の問い合わせと依頼、通知の表示の依頼 | ページと同じ世界、一番上の枠のみ |
+| `vamosPasskey` | パスキーの作成と認証の依頼 | ページと同じ世界、一番上の枠のみ |
+| `vamosNotify` | 通知の許可の問い合わせと依頼、通知の表示の依頼 | ページと同じ世界、一番上の枠のみ |
 | `vamosPassword` | ログインの欄へのフォーカスと、ログインの送信の知らせ（9.7） | 専用の隔離した世界（`vamos-passwords`）、すべての枠 |
 | `vamosInput` | 入力欄に打ち込んだ・送った（自動アンロードで外さない。9.4） | 専用の隔離した世界（`VamosInput`）、すべての枠 |
+| `vamosHover` | ポインタの下のリンクの行き先（左下の札。10.2） | 隔離した世界（`.defaultClient`）、すべての枠 |
+| `vamosTranslate` | 翻訳の続き・原文に戻した（9.14） | 専用の隔離した世界（`vamos-translate`）、一番上の枠のみ |
+| `vamos` | はじめの案内の色・取り込み・既定のブラウザ・終わり（10.5） | 案内の専用の WebView（ほかへ移動しない）のページの世界 |
 
-`passkey` と `notify` はページのスクリプトから自由に呼べるため、届いた内容はすべて攻撃者が作れるものとして扱う。守るべき規則は N-03 に定める。`vamosPassword` はページの世界からは見えないが、欄の中身や DOM はページが作れるので、同じく信用しない（9.7）。
+`vamosPasskey` と `vamosNotify` はページのスクリプトから自由に呼べるため、届いた内容はすべて攻撃者が作れるものとして扱う。守るべき規則は N-03 に定める。`vamosPassword` はページの世界からは見えないが、欄の中身や DOM はページが作れるので、同じく信用しない（9.7）。
 
 ファビコンの URL の取得、翻訳の文の収集と書き戻しは、アプリ側から `callAsyncJavaScript` で隔離された世界に問い合わせる。ページから呼べる経路は増やさない。
 
-アプリ自身の画面（空の表示、エラーの表示など）は AppKit のビューで作る。アプリ内部の HTML ページは持たない。
+アプリ自身の画面（空の表示、エラーの表示など）は AppKit のビューで作る。アプリ内部の HTML ページは、はじめの案内（10.5。専用の WebView で、ほかのページへは移動しない）だけとする。
 
 ---
 
@@ -278,7 +282,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 
 | 項目 | 内容 |
 | --- | --- |
-| パスキー | `Passkey { credentialID, profileID, rpID, userHandle, userName, createdAt, keyBlob }`。`keyBlob` は Secure Enclave の鍵の参照。iCloud には同期しない |
+| パスキー | 記録 `Passkey { credentialID, profileID, rpID, userHandle, userName, createdAt, keyBlob }` はキーチェーンではなく `passkeys.json`（と `backups/passkeys-*.json`）に置く。Secure Enclave のある Mac では、`keyBlob` は Secure Enclave の鍵の表現（`dataRepresentation`。チップの外では使えず、使うたびに本人確認が要る）で、この記録の中にしかない。記録を失うと鍵も使えなくなるので、書けなければ鍵を捨てて作成を失敗にする。Secure Enclave のない Mac だけ、鍵をキーチェーン「Vamos Passkeys」に置く。iCloud には同期しない |
 | パスワード | 汎用パスワードの項目。サービス名「Vamos Passwords」、アカウントは記録の ID、`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`。`kSecAttrGeneric` に秘密でない手がかり（プロファイル、オリジン、ユーザー名、作成日時）を添え、記録を失っても戻せるようにする（13 章）。秘密でない情報（サイト・ユーザー名など）は `passwords.json`（9.7） |
 
 ---
@@ -310,7 +314,7 @@ urls (id, profile_id, url, host, title, score, last_ts)   UNIQUE(profile_id, url
 | F-19 | 既定のブラウザ | macOS の既定のブラウザとして登録でき、他のアプリが開いた `http`・`https` の URL を新しいタブで開く（開く Space は F-23）。登録は設定ウィンドウのボタンから `NSWorkspace.setDefaultApplication` で行う。一度に届いた URL は 20 件まで開き、最後のものを選ぶ | v0.1（前倒し） |
 | F-20 | 分割 | 2 つのタブを左右に並べて表示する（9.13） | v0.3 |
 | F-21 | 翻訳 | ページを端末内で日本語に翻訳し、原文に戻せる（9.14） | v0.3 |
-| F-22 | 位置情報 | 位置情報の許可を確認して保存する（9.9） | v0.3 |
+| F-22 | 位置情報 | 持たない。ページには権限のエラーを返す（9.9） | — |
 | F-23 | 外部リンクの振り分け | ほかのアプリで開いたリンクを、使い方から学んだ合う Space（ログインしているプロファイル）で黙って開く。はっきりしないときは今の Space（9.15） | v0.3 |
 | F-24 | 複数ウィンドウ | ウィンドウを複数開ける。サイドバーの中身は共通で、表示する Space・選んでいるタブ・分割・サイドバー・URL バー・位置はウィンドウごと。閉じてもタブは閉じず、終了時のウィンドウは次の起動で戻す（9.16） | v0.3 |
 | F-25 | プライベートウィンドウ | メモリだけのデータストアを使い、閉じたら捨てるウィンドウ。タブ・履歴・アイコン・拡大率をディスクに書かない（9.17） | v0.3 |
@@ -572,7 +576,7 @@ OS 標準のパスキーは使えないため、アプリが認証器になる�
 - Apple アカウントと、認証器の種類を限定するサイトでは使えない（4.2）。
 
 **ページ側**（文書の開始時に、一番上の枠へ入れるスクリプト）
-- `navigator.credentials.create` と `get` を差し替え、`publicKey` を伴う呼び出しを `passkey` の経路へ渡す。それ以外は元の関数に渡す。
+- `navigator.credentials.create` と `get` を差し替え、`publicKey` を伴う呼び出しを `vamosPasskey` の経路へ渡す。それ以外は元の関数に渡す。
 - 返す値は、`PublicKeyCredential`・`AuthenticatorAttestationResponse`・`AuthenticatorAssertionResponse` のプロトタイプを持つオブジェクトとし、`toJSON`、`getTransports`、`getPublicKey`、`getPublicKeyAlgorithm`、`getAuthenticatorData`、`getClientExtensionResults` を備える。
 - 失敗は `DOMException`（`NotAllowedError`、`InvalidStateError`、`NotSupportedError`、`SecurityError`）で返す。
 - `isUserVerifyingPlatformAuthenticatorAvailable` は `true`、`isConditionalMediationAvailable` は `false` を返す。`mediation: 'conditional'` の `get` は、中止されるまで保留する。
@@ -663,7 +667,7 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 
 - 文書の開始時に、一番上の枠で `window.Notification` を差し替える。
 - `Notification.permission` と `requestPermission()` は、アプリが持つ許可の状態（9.9）を返す。`permission` は同期で読まれるため、文書の開始時にアプリへ状態を問い合わせ、返事が届くまでは `default` を返す。
-- `new Notification(title, { body, tag })` は `notify` の経路でアプリへ渡し、アプリが `UNUserNotificationCenter` で出す。副題にサイトのホスト名を入れる。ページから呼ぶ `registration.showNotification()` も同じ経路へ渡す。
+- `new Notification(title, { body, tag })` は `vamosNotify` の経路でアプリへ渡し、アプリが `UNUserNotificationCenter` で出す。副題にサイトのホスト名を入れる。ページから呼ぶ `registration.showNotification()` も同じ経路へ渡す。
 - 許可済みのサイトの通知は、タブが裏にあっても出す。
 - 通知をクリックしたら、そのタブを表示し、ページ側の `onclick` を呼ぶ。
 - 同じ `tag` の通知は置き換える。
@@ -681,7 +685,7 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
 | カメラ、マイク | `requestMediaCapturePermissionFor`（公開 API） | v0.1（前倒し） |
 | 通知 | 9.8 の差し替え | v0.2 |
 | 画面共有 | 何も実装しない。macOS の選択画面が出る【実測】 | — |
-| 位置情報 | 4.3 の非公開の委譲先 | v0.3 |
+| 位置情報 | 持たない。ページには権限のエラーを返す | — |
 
 - 決定は（プロファイル、オリジン、権限の種類）ごとに、7.1 の `permissions` に保存する。保存して次から使うのは、要求元が一番上の枠で、一番上のページと同じオリジンのときだけとする（WebKit は `origin` に一番上のオリジンを渡すことがあるため、要求した枠（`frame.isMainFrame` と `frame.securityOrigin`）でも確かめる）。埋め込まれた別オリジンのページからの要求は毎回聞き、保存しない（ある埋め込みで許すと、別のサイトに埋め込まれた同じものにも許したことになるのを避ける）。
 - 確認を答えずに取り下げた（タブを閉じたなど）ときは、保存せずに断る。
@@ -692,7 +696,7 @@ Safari 以外のブラウザが Apple パスワードの項目を読む公開 AP
   - 表示中でないタブからの要求は、確認を出さずに断る。
   - 1 つのタブで同時に出す確認は 1 つまで。
 - 設定ウィンドウのプロファイルの欄に、保存した決定の一覧（サイトごとに 1 行）と取り消しを置く。
-- 位置情報は、検証では許可を返してもタイムアウトした【実測】。アプリ自身が macOS の位置情報の許可を得ていないことが原因と推測する。v0.3 で、アプリが `CLLocationManager` で許可を得たうえで再確認する。だめなら位置情報は対象外とする。
+- 位置情報（F-22）は持たない（2026-12-04 に決めた）。検証では許可を返してもタイムアウトした【実測】。位置情報の権限（`com.apple.security.personal-information.location`）と使用目的の文も外した。この状態の WebKit は、確認も出さず、委譲先も呼ばず、ページの `getCurrentPosition` に成功も失敗も返さない（地図などが待ち続ける）【実測 2026-12-04】。そこで、ページの世界で文書の始めに `navigator.geolocation` の `getCurrentPosition`・`watchPosition`・`clearWatch` を差し替え、いつも権限のエラー（`PERMISSION_DENIED`、1）を返す（`WebViewSettings.noGeolocationSource`、すべての枠）。地図などで現在地が要るときは Chrome で開く（F-09）。保存した値の種類 `geolocation` は、前の版の `state.json` を読むために残す。
 
 ### 9.10 広告ブロック（F-18）
 
@@ -833,7 +837,7 @@ Arc は、ほかのアプリで開いたリンクを、最後に使っていた�
 | 直せた（今の Space が違うときに正しく振り分けた） | 67.9% | 92.9% | 97.5% | 98.0% | 98.7% | 95.3% |
 | Apple Intelligence に聞いた | 8.0% | 0.3% | 0% | 0% | 0% | 0.6% |
 
-- 比べたもの（全体の正しい／誤り／直せた）：規則と L0 だけ 60.5／0.0／26.3%、NB 97.4／0.3／95.4%、FTRL-Proximal 93.0／0.0／87.0%、NB＋FTRL＋規則（Hedge）95.6／0.0／91.8%、L0 なし 94.4／0.0／89.6%、NB＋FTRL＋規則＋Apple Intelligence 96.0／0.0／92.5%。FTRL を足すと立ち上がりが遅く、NB を超えないので、既定では使わない（評価のために残す）。
+- 比べたもの（全体の正しい／誤り／直せた）：規則と L0 だけ 60.5／0.0／26.3%、NB 97.4／0.3／95.4%、FTRL-Proximal 93.0／0.0／87.0%、NB＋FTRL＋規則（Hedge）95.6／0.0／91.8%、L0 なし 94.4／0.0／89.6%、NB＋FTRL＋規則＋Apple Intelligence 96.0／0.0／92.5%。FTRL を足すと立ち上がりが遅く、NB を超えないので使わない。2026-12-04 にコードから外した（`routing.json` の `ftrl` の表と専門家の重みの `ftrl` は、読むときに捨てる）。外したあとも、既定（NB＋規則＋Apple Intelligence）の結果は外す前と同じ（2 つの種で 756 回開いて、正しく開いた 726・間違えて振り分けた 1）。
 - 判定 1 回は約 0.4 ms（特徴を作るところから）、記録は約 41 KB。τ は誤りが少ないので下限の 0.6 まで下がり、実際に効くのは差と手がかりの量の条件である。
 - 値は模擬の使い方で決めた。実際の使い方での誤りの率は【未検証】。
 
@@ -1019,7 +1023,7 @@ Roa の設定にあって Vamos にない項目（メンバーカード、表示
 | N-06 | **ページが開く窓。** 同じ Space・同じプロファイルのタブとして開く。ページが求める窓の大きさと位置は無視する。`javaScriptCanOpenWindowsAutomatically` を無効にし、利用者の操作を伴わない窓は WebKit に止めさせる。実際に止まるかは【未検証】で、v0.1 で確かめる |
 | N-07 | **外部への受け渡し。** `http`・`https`・`about`・`blob` 以外のスキームへの移動は、そのたびに要求元と渡す先のアプリを示して確認する。裏のタブからのものは確認を出さずに断る。ページからの `file:` と、一番上の枠での `data:` への移動は断る。JS のダイアログはタブの中に出し、先頭にオリジンを示す。裏のタブでは出さない |
 | N-08 | **プライバシー。** 閲覧に関するデータは端末内にだけ保存し、外部へ送らない。例外は検索候補の取得だけとし、設定で切れる（9.3）。このとき送るのはコマンドバーに入力中の文字だけで、Cookie は付けない。解析データやクラッシュレポートの送信機能を持たない。翻訳は端末内で行う |
-| N-09 | **サンドボックス。** App Sandbox を有効にし、権限はネットワーク（クライアント）、ダウンロードフォルダ、利用者が選んだファイル、カメラ、マイク、位置情報、カレンダー（9.15 の会議のリンク。設定で入れたときだけ求め、読むだけ）、印刷の 9 つに限る。Info.plist に、カメラ・マイク・位置情報・カレンダーの用途の説明を入れる。v0.1 の最初に、サンドボックス下で 9.6 と 9.7 が動くことを確かめる【未検証】。動かない場合は、サンドボックスを外して Hardened Runtime のみとし、その旨を本書に記す |
+| N-09 | **サンドボックス。** App Sandbox を有効にし、権限はネットワーク（クライアント）、ダウンロードフォルダ、利用者が選んだファイル、カメラ、マイク、カレンダー（9.15 の会議のリンク。設定で入れたときだけ求め、読むだけ）、印刷の 8 つに限る（位置情報は持たない。9.9）。Info.plist に、カメラ・マイク・カレンダーの用途の説明を入れる。v0.1 の最初に、サンドボックス下で 9.6 と 9.7 が動くことを確かめる【未検証】。動かない場合は、サンドボックスを外して Hardened Runtime のみとし、その旨を本書に記す |
 | N-10 | **エンジンの更新。** 脆弱性の修正は macOS の更新で届く。運用として macOS を最新に保つ |
 | N-11 | **証明書のエラー。** アプリの画面でエラーを示す。回避して開く手段は設けない |
 
@@ -1172,7 +1176,7 @@ SwiftData を使わない理由：同種の OSS の 1 つは、タブの木を S
 | v0.2 | `/Applications` に置いたアプリが、macOS の通知の許可を得られるか | 通知を取りやめる（9.8） |
 | v0.2 | 差し替えた `Notification` で、利用者が使うサイトの通知が出るか | 出ないサイトは、各サービスのアプリか Chrome で使う |
 | v0.2 | Spotify の再生のラグが、製品の構成でも出るか | 原因を調べ、解消しなければ Spotify は Chrome かアプリで使う |
-| v0.3 | アプリが位置情報の許可を得たうえで、ページに位置が渡るか | 位置情報を対象外とする（9.9） |
+| v0.3 | （位置情報は 2026-12-04 に対象外とした。9.9） | — |
 | v0.3 | 開発用署名のアプリを既定のブラウザに設定できるか | Developer ID での署名に切り替える |
 
 ---

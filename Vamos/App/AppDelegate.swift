@@ -252,8 +252,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.tab = .passwords
     }
 
-    /// 「Arc から取り込む…」（F-06、9.12）。ファイルを選ばせ、件数を見せて確かめてから追加する。
-    /// 読んだファイルは控えとしてデータの置き場へ写す
     /// 「はじめの案内を表示」（メニューと設定から）
     @objc func showWelcome(_ sender: Any?) {
         guard let controller = windows?.frontNormalController ?? windows?.newWindow() else { return }
@@ -429,7 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。そのサイトを使っている Space の新しいタブで開く（9.15）
+    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。そのサイトを使っている Space の新しいタブで開く（9.15）。
+    /// ふだんは起動前に入れる GetURL の受け口（handleGetURL）が先に受けるので、ここは呼ばれない。受け口を入れる前に届いたときの予備
     func application(_ application: NSApplication, open urls: [URL]) {
         // 送り元のアプリ（Slack など）。Apple Event を処理している間にしか読めない
         receive(urls, source: LinkSource.currentSender())

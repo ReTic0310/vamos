@@ -108,8 +108,7 @@ struct LocalizationTests {
 
     /// Info.plist の使用目的も両方の言語にある
     @Test func 使用目的の文が両方の言語にある() throws {
-        let keys = ["NSCalendarsFullAccessUsageDescription", "NSCameraUsageDescription", "NSLocationUsageDescription",
-                    "NSLocationWhenInUseUsageDescription", "NSMicrophoneUsageDescription"]
+        let keys = ["NSCalendarsFullAccessUsageDescription", "NSCameraUsageDescription", "NSMicrophoneUsageDescription"]
         let ja = try Self.table("ja", "InfoPlist")
         let en = try Self.table("en", "InfoPlist")
         for key in keys {

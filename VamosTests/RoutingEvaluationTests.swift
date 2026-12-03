@@ -242,12 +242,9 @@ struct RoutingEvaluationTests {
         var list = [
             Variant(name: "rules+L0", tuning: tuning([.rules]), advisor: false),
             Variant(name: "NB", tuning: tuning([.bayes]), advisor: false),
-            Variant(name: "FTRL", tuning: tuning([.ftrl]), advisor: false),
             Variant(name: "NB+rules", tuning: tuning([.bayes, .rules]), advisor: false),
-            Variant(name: "ensemble", tuning: tuning([.bayes, .ftrl, .rules]), advisor: false),
-            Variant(name: "ensemble-noL0", tuning: tuning([.bayes, .ftrl, .rules], anchors: false), advisor: false),
+            Variant(name: "NB+rules-noL0", tuning: tuning([.bayes, .rules], anchors: false), advisor: false),
             Variant(name: "NB+rules+LLM (standard)", tuning: .standard, advisor: true),
-            Variant(name: "ensemble+LLM", tuning: tuning(Set(RoutingModel.Expert.allCases)), advisor: true),
         ]
         if ProcessInfo.processInfo.environment["VAMOS_ROUTING_SWEEP"] != nil {
             for temper in [0.25, 0.35, 0.5] {
@@ -299,7 +296,7 @@ struct RoutingEvaluationTests {
             }
             totals[variant.name] = total
             let curve = merged.map { "\(percent($0.correct, $0.opens))/\(percent($0.wrong, $0.opens))/\(percent($0.abstain, $0.opens))/\(percent($0.fixed, $0.needed))/\(percent($0.advisorCalls, $0.opens))" }
-            lines.append("\(variant.name.padding(toLength: 24, withPad: " ", startingAt: 0)) | \(curve.joined(separator: " | ")) | \(percent(total.correct, total.opens)) \(percent(total.wrong, total.opens)) \(percent(total.abstain, total.opens)) \(percent(total.fixed, total.needed)) \(percent(total.advisorCalls, total.opens)) | \(String(format: "%.0f", micros)) | \(bytes) | \(String(format: "%.3f", tau)) | \(experts)")
+            lines.append("\(variant.name.padding(toLength: 24, withPad: " ", startingAt: 0)) | \(curve.joined(separator: " | ")) | \(percent(total.correct, total.opens)) \(percent(total.wrong, total.opens)) \(percent(total.abstain, total.opens)) \(percent(total.fixed, total.needed)) \(percent(total.advisorCalls, total.opens)) | \(String(format: "%.0f", micros)) | \(bytes) | \(String(format: "%.3f", tau)) | \(experts) | n=\(total.opens) ok=\(total.correct) wrong=\(total.wrong) abstain=\(total.abstain)")
         }
         let text = lines.joined(separator: "\n")
         print(text)

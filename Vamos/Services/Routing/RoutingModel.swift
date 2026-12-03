@@ -5,9 +5,10 @@ import Foundation
 /// - L0 確かな手がかり：URL のアカウントの印（authuser=N、/u/N/、テナント・組織）と会議の予定のカレンダーのうち、
 ///   これまで 1 つの Space でだけ使われてきたもの。ピン留め・お気に入りと同じ URL。あればそれで決める
 /// - L1 専門家：(a) 多項ナイーブベイズ（薄れる数と加算平滑。少ないデータに強い：Ng & Jordan 2002）、
-///   (b) Space ごとのロジスティック回帰を FTRL-Proximal で（座標ごとの学習率と L1 で疎に：McMahan et al. 2013。
-///   ハッシュの表は Space ごとに 2^14）、(c) ピン留め・お気に入り・保存したパスワード・ログインの Cookie からの事前の確率、
-///   (d) 聞いたときだけ Apple Intelligence の答え
+///   (b) ピン留め・お気に入り・保存したパスワード・ログインの Cookie からの事前の確率、
+///   (c) 聞いたときだけ Apple Intelligence の答え。
+///   FTRL-Proximal のロジスティック回帰も比べたが、NB＋規則＋Apple Intelligence を超えなかったので外した（要件定義書 9.15）。
+///   前の版の routing.json にある `ftrl` の表と重みは、読むときに捨てる
 /// - まとめ方：専門家の重みを対数損失で更新する Hedge に、fixed-share（Herbster & Warmuth）を足す（使い方が変わっても追える）。
 ///   情報のない専門家は寝かせる（混ぜない）
 /// - L2 振り分けない判断：確率がしきい値 τ 以上、今の Space との差が m 以上、手がかりの量が n 以上のときだけ振り分ける。
@@ -43,19 +44,13 @@ nonisolated struct RoutingModel: Codable, Equatable, Sendable {
 
     /// 専門家
     enum Expert: String, Codable, CaseIterable, Sendable {
-        case bayes, ftrl, rules, advisor
+        case bayes, rules, advisor
     }
 
     /// 薄れる数（`at` の時点の値）
     struct Counts: Codable, Equatable, Sendable {
         var c: [String: Double]
         var at: Date
-    }
-
-    /// FTRL の座標（z と n）
-    struct Coordinate: Codable, Equatable, Sendable {
-        var z: Double
-        var n: Double
     }
 
     var version = RoutingModel.currentVersion
@@ -69,8 +64,6 @@ nonisolated struct RoutingModel: Codable, Equatable, Sendable {
     var counts: [String: Counts] = [:]
     /// ナイーブベイズ：Space ごとの数の合計
     var totals: [String: Counts] = [:]
-    /// FTRL：Space → バケツの番号 → 座標
-    var ftrl: [String: [String: Coordinate]] = [:]
     /// Hedge：専門家ごとの重み（対数）
     var experts: [String: Double] = RoutingModel.initialExperts
     /// 振り分けるしきい値（オンラインで動く）
@@ -81,7 +74,7 @@ nonisolated struct RoutingModel: Codable, Equatable, Sendable {
 
     /// 始めは、少ないデータに強いナイーブベイズと事前の確率に寄せる
     static let initialExperts: [String: Double] = [
-        Expert.bayes.rawValue: 0, Expert.ftrl.rawValue: -1.5, Expert.rules.rawValue: 0, Expert.advisor.rawValue: -0.7,
+        Expert.bayes.rawValue: 0, Expert.rules.rawValue: 0, Expert.advisor.rawValue: -0.7,
     ]
 
     func theta(_ rule: Rule) -> Double { rule.prior }
@@ -92,13 +85,6 @@ nonisolated struct RoutingTuning: Equatable, Sendable {
     /// ナイーブベイズ：平滑と、数の半減期
     var bayesAlpha = 0.5
     var halfLife: TimeInterval = 45 * 86_400
-    /// FTRL-Proximal の値
-    var ftrlAlpha = 0.3
-    var ftrlBeta = 1.0
-    var ftrlL1 = 0.3
-    var ftrlL2 = 1.0
-    var maxWeight = 8.0
-    static let buckets = 1 << 14
     /// Hedge：学習率と fixed-share
     var hedgeRate = 0.4
     var share = 0.01
@@ -123,8 +109,7 @@ nonisolated struct RoutingTuning: Equatable, Sendable {
     /// L0：アカウントの印が確かとみなす数と割合
     var anchorMinCount = 2.0
     var anchorShare = 0.9
-    /// 使う専門家。模擬の評価で FTRL を足しても NB＋規則＋Apple Intelligence を超えなかったので、
-    /// 既定は単純なほうにする（FTRL は評価で比べるために残す。使わないときは学ばず、保存もしない）
+    /// 使う専門家
     var experts: Set<RoutingModel.Expert> = [.bayes, .rules, .advisor]
     var useAnchors = true
 
@@ -137,8 +122,6 @@ nonisolated struct RoutingExample: Sendable {
         var hash: String
         var group: RoutingFeatures.Group
         var value: Double
-        /// FTRL のバケツ
-        var bucket: Int
     }
 
     var items: [Item]
@@ -151,9 +134,7 @@ nonisolated struct RoutingExample: Sendable {
 
     init(features: [RoutingFeatures.Feature], salt: UInt64, spaces: [UUID], rules: [RoutingModel.Rule: Set<UUID>] = [:], exactSpace: UUID? = nil) {
         items = features.map { feature in
-            let hash = RoutingFeatures.hash(feature, salt: salt)
-            let bucket = Int(((UInt64(hash, radix: 16) ?? 0) >> 7) % UInt64(RoutingTuning.buckets))
-            return Item(hash: hash, group: feature.group, value: feature.value, bucket: bucket)
+            Item(hash: RoutingFeatures.hash(feature, salt: salt), group: feature.group, value: feature.value)
         }
         // 同じ Space が 2 回あっても 1 つに（壊れた state.json から来ても、Space をキーにした辞書で止まらないように）
         var seen = Set<UUID>()
@@ -218,36 +199,7 @@ nonisolated extension RoutingModel {
         return Self.softmax(scores.mapValues { $0 * temper })
     }
 
-    private func ftrlWeight(_ coordinate: Coordinate?, tuning: RoutingTuning) -> Double {
-        guard let coordinate, abs(coordinate.z) > tuning.ftrlL1 else { return 0 }
-        let sign: Double = coordinate.z < 0 ? -1 : 1
-        let w = -(coordinate.z - sign * tuning.ftrlL1) / ((tuning.ftrlBeta + coordinate.n.squareRoot()) / tuning.ftrlAlpha + tuning.ftrlL2)
-        return w.isFinite ? min(tuning.maxWeight, max(-tuning.maxWeight, w)) : 0
-    }
-
-    private func ftrlScores(_ example: RoutingExample, tuning: RoutingTuning) -> (scores: [UUID: Double], informative: Bool) {
-        var informative = false
-        var scores: [UUID: Double] = [:]
-        for space in example.spaces {
-            let table = ftrl[space.uuidString]
-            var score = 0.0
-            for item in example.items {
-                let w = ftrlWeight(table?[String(item.bucket)], tuning: tuning)
-                if w != 0 { informative = true }
-                score += w * item.value
-            }
-            scores[space] = score
-        }
-        return (scores, informative)
-    }
-
-    /// (b) FTRL。重みがみな 0 なら寝る
-    func ftrlOpinion(_ example: RoutingExample, tuning: RoutingTuning) -> [UUID: Double]? {
-        let (scores, informative) = ftrlScores(example, tuning: tuning)
-        return informative ? Self.softmax(scores) : nil
-    }
-
-    /// (c) 事前の確率。手がかりがなければ寝る
+    /// (b) 事前の確率。手がかりがなければ寝る
     func rulesOpinion(_ example: RoutingExample) -> [UUID: Double]? {
         let rules = example.rules.filter { $0.key != .advisor }
         guard !rules.isEmpty else { return nil }
@@ -258,7 +210,7 @@ nonisolated extension RoutingModel {
         return Self.softmax(scores)
     }
 
-    /// (d) Apple Intelligence の答え。聞いていなければ寝る
+    /// (c) Apple Intelligence の答え。聞いていなければ寝る
     func advisorOpinion(_ example: RoutingExample, tuning: RoutingTuning) -> [UUID: Double]? {
         guard let pick = example.rules[.advisor]?.first, example.spaces.contains(pick), example.spaces.count > 1 else { return nil }
         let rest = (1 - tuning.advisorConfidence) / Double(example.spaces.count - 1)
@@ -268,7 +220,6 @@ nonisolated extension RoutingModel {
     func opinions(_ example: RoutingExample, now: Date, tuning: RoutingTuning) -> [Expert: [UUID: Double]] {
         var result: [Expert: [UUID: Double]] = [:]
         if tuning.experts.contains(.bayes), let p = bayes(example, now: now, tuning: tuning) { result[.bayes] = p }
-        if tuning.experts.contains(.ftrl), let p = ftrlOpinion(example, tuning: tuning) { result[.ftrl] = p }
         if tuning.experts.contains(.rules), let p = rulesOpinion(example) { result[.rules] = p }
         if tuning.experts.contains(.advisor), let p = advisorOpinion(example, tuning: tuning) { result[.advisor] = p }
         return result
@@ -345,7 +296,7 @@ nonisolated extension RoutingModel {
 
     // MARK: 学ぶ
 
-    /// 1 歩学ぶ：`label` の Space で使った（重み `weight`）。専門家の重み、ナイーブベイズの数、FTRL を更新する
+    /// 1 歩学ぶ：`label` の Space で使った（重み `weight`）。専門家の重みと、ナイーブベイズの数を更新する
     mutating func train(_ example: RoutingExample, label: UUID, weight: Double, now: Date, tuning: RoutingTuning) {
         guard weight > 0, weight.isFinite, example.spaces.count >= 2, example.spaces.contains(label) else { return }
         // Hedge：起きていた専門家を、正解の確率の対数損失で更新し、fixed-share で少し均す
@@ -375,26 +326,6 @@ nonisolated extension RoutingModel {
         Self.age(&total, now: now, tuning: tuning)
         total.c[label.uuidString, default: 0] += weight * example.items.reduce(0) { $0 + $1.value }
         totals[label.uuidString] = total
-        // FTRL-Proximal（softmax の勾配）
-        guard tuning.experts.contains(.ftrl) else { return }
-        let (scores, _) = ftrlScores(example, tuning: tuning)
-        let p = Self.softmax(scores)
-        for space in example.spaces {
-            let gradientBase = weight * ((p[space] ?? 0) - (space == label ? 1 : 0))
-            guard abs(gradientBase) > 1e-9 else { continue }
-            var table = ftrl[space.uuidString] ?? [:]
-            for item in example.items {
-                let key = String(item.bucket)
-                var coordinate = table[key] ?? Coordinate(z: 0, n: 0)
-                let g = gradientBase * item.value
-                let w = ftrlWeight(coordinate, tuning: tuning)
-                let sigma = ((coordinate.n + g * g).squareRoot() - coordinate.n.squareRoot()) / tuning.ftrlAlpha
-                coordinate.z += g - sigma * w
-                coordinate.n += g * g
-                if coordinate.z.isFinite, coordinate.n.isFinite { table[key] = coordinate }
-            }
-            ftrl[space.uuidString] = table
-        }
     }
 
     private static func age(_ counts: inout Counts, now: Date, tuning: RoutingTuning) {
@@ -426,14 +357,12 @@ nonisolated extension RoutingModel {
             counts[hash] = filtered.isEmpty ? nil : Counts(c: filtered, at: entry.at)
         }
         let keptTotals = totals.filter { keep.contains($0.key) }
-        let keptFTRL = ftrl.filter { keep.contains($0.key) }
-        if keptTotals.count != totals.count || keptFTRL.count != ftrl.count { changed = true }
+        if keptTotals.count != totals.count { changed = true }
         totals = keptTotals
-        ftrl = keptFTRL
         return changed
     }
 
-    /// 大きさを抑える：薄れきった数を捨て、特徴の数に上限を置く（古いものから）。FTRL の 0 の座標を捨てる
+    /// 大きさを抑える：薄れきった数を捨て、特徴の数に上限を置く（古いものから）
     func pruned(now: Date, tuning: RoutingTuning) -> RoutingModel {
         var model = self
         var kept: [String: Counts] = [:]
@@ -447,7 +376,6 @@ nonisolated extension RoutingModel {
             kept = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
         }
         model.counts = kept
-        model.ftrl = ftrl.mapValues { table in table.filter { abs($0.value.z) > 1e-6 } }.filter { !$0.value.isEmpty }
         return model
     }
 
@@ -461,11 +389,6 @@ nonisolated extension RoutingModel {
         }
         model.counts = counts.compactMapValues(clean)
         model.totals = totals.filter { UUID(uuidString: $0.key) != nil }.compactMapValues(clean)
-        model.ftrl = ftrl.filter { UUID(uuidString: $0.key) != nil }.mapValues { table in
-            table.filter { key, value in
-                Int(key).map { (0..<RoutingTuning.buckets).contains($0) } == true && value.z.isFinite && value.n.isFinite && value.n >= 0
-            }
-        }
         var experts: [String: Double] = [:]
         for expert in Expert.allCases {
             let value = self.experts[expert.rawValue] ?? Self.initialExperts[expert.rawValue] ?? 0
