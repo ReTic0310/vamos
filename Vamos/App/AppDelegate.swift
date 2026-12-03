@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// 状態と保存の担い手。テストでは直接入れる
+    var session: AppSession?
     private var store: StateStore?
     private var browser: Browser?
     private var runtime: TabRuntime?
@@ -28,23 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.mainMenu = MainMenu.make()
 
-        // 状態ファイルからウィンドウとサイドバーを描いてから、選択中のタブの WebView を作る（11.1）
-        let store = StateStore(directory: StateStore.defaultDirectory())
-        let loaded = store.load()
-        let browser = Browser(state: loaded.state)
-        let runtime = TabRuntime(browser: browser, directory: store.directory)
+        let session = AppSession(directory: StateStore.defaultDirectory())
+        let store = session.store, browser = session.browser, runtime = session.runtime, history = session.history
         let favicons = FaviconStore(directory: store.directory)
-        let history = HistoryStore(file: store.directory.appending(path: "history.sqlite"))
         let windowController = MainWindowController(browser: browser, runtime: runtime, favicons: favicons, history: history)
-        // 履歴（F-13）：一番上の枠で確定したページと、その題名
-        runtime.onCommit = { [weak browser, weak history] id, url, weight in
-            guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
-            history.record(profileID: profileID, url: url, title: nil, weight: weight)
-        }
-        runtime.onTitleChange = { [weak browser, weak history] id, url, title in
-            guard let browser, let history, let profileID = browser.state.profileID(ofTab: id) else { return }
-            history.updateTitle(profileID: profileID, url: url, title: title)
-        }
         runtime.onPageFinish = { [weak favicons] in favicons?.pageDidFinish($0) }
         runtime.onFullscreenChange = { [weak windowController] in windowController?.pageFullscreenChanged($0, $1) }
         runtime.onNavigationStateChange = { [weak windowController] in windowController?.navigationStateChanged($0) }
@@ -56,31 +45,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             browser?.selectTab(id)
         }
         favicons.onUpdate = { [weak windowController] in windowController?.render() }
-
-        browser.persist = { [weak store] in store?.scheduleSave($0) }
-        browser.onEvent = { [weak self, weak runtime, weak windowController] event in
-            switch event {
-            case .changed:
-                runtime?.applyInspectable()
-                windowController?.render()
-                self?.settings?.model.refresh()
-            case .preload(let id): runtime?.preload(id)
-            case .load(let id, let url): runtime?.load(url, in: id)
-            case .discard(let ids, let remove): runtime?.discard(ids, removeSavedState: remove)
-            case .removeDataStore(let id): runtime?.removeDataStore(id)
-            case .profileRemoved(let id):
-                self?.history?.clear(profileID: id)
-                runtime?.passkeys.store.deleteAll(profileID: id)
-            case .blockerExceptionsChanged: runtime?.refreshBlocker()
-            }
+        session.onChanged = { [weak self, weak windowController] in
+            windowController?.render()
+            self?.settings?.model.refresh()
         }
         // 広告ブロック（F-18）：版が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない
         Task { await runtime.blocker.load() }
         // タブの自動アンロード（F-11）：メモリ逼迫と、読み込み済みが 12 を超えたとき
         runtime.startAutoUnload()
-        // 前回消せなかったデータストアを、起動直後にやり直す（9.2）
-        browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)
 
+        self.session = session
         self.store = store
         self.browser = browser
         self.runtime = runtime
@@ -106,28 +80,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pendingURLs = []
         }
 
-        if let notice = loaded.notice, let window = windowController.window {
+        if let notice = session.notice, let window = windowController.window {
             let alert = NSAlert()
             alert.messageText = notice
             alert.beginSheetModal(for: window)
         }
 
-        // スリープ前に同期で書き切る（13 章）
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveEverything() }
+        observeSleep()
+    }
+
+    /// スリープ前に同期で書き切る（13 章）
+    func observeSleep(center: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.saveEverything() }
         }
     }
 
     /// 終了時に同期で書き切る（13 章）
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        saveEverything()
+        session?.saveEverything()
         return .terminateNow
-    }
-
-    private func saveEverything() {
-        runtime?.saveAllInteractionStates()
-        history?.flush()
-        if let browser { store?.saveNow(browser.state) }
     }
 
     /// ⌘, とコマンドバーの「設定…」（10.4）

@@ -13,6 +13,7 @@ final class TabRuntime: NSObject {
     /// 音が鳴り始めた・止まったの知らせ（PageAudio。非公開のキーなので、使えるときだけ付ける）
     private var audioObservers: [UUID: KeyObserver] = [:]
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
+    private let dataStoreAccess: DataStoreAccess
     /// ページのプロセスが落ちた時刻。10 秒以内に再び落ちたら自動では読み込み直さない（9.4）
     private var lastCrash: [UUID: Date] = [:]
     private let logger = Logger(subsystem: "Vamos", category: "TabRuntime")
@@ -49,9 +50,24 @@ final class TabRuntime: NSObject {
     /// 音が鳴り始めた・止まった・消した（サイドバーの印を描き直す）
     var onAudioChange: ((UUID) -> Void)?
 
+    /// プロファイルのデータストアの作り方と消し方（テストではメモリだけのものにする）
+    struct DataStoreAccess {
+        var make: @MainActor (UUID) -> WKWebsiteDataStore
+        var remove: @MainActor (UUID) async throws -> Void
+
+        static var live: DataStoreAccess {
+            DataStoreAccess(
+                // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
+                make: { StateStore.isUITest ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: $0) },
+                remove: { try await WKWebsiteDataStore.remove(forIdentifier: $0) }
+            )
+        }
+    }
+
     /// - Parameter directory: 保存場所。`tabs/<タブ ID>.state` をこの下に置く
-    init(browser: Browser, directory: URL) {
+    init(browser: Browser, directory: URL, dataStores: DataStoreAccess = .live) {
         self.browser = browser
+        self.dataStoreAccess = dataStores
         self.stateDirectory = directory.appending(path: "tabs", directoryHint: .isDirectory)
         self.passkeys = PasskeyService(browser: browser, store: PasskeyStore(file: directory.appending(path: "passkeys.json")))
         self.notifications = NotificationService(browser: browser)
@@ -64,6 +80,7 @@ final class TabRuntime: NSObject {
         // 初回の起動でコンパイルを待つあいだに開いたタブにも、終わったら当てる（次の読み込みから効く）
         blocker.onReady = { [weak self] in self?.refreshBlocker(reload: false) }
         try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        removeOrphanedStates()
         // マウスをつなぐ・外すなどでスクロールバーの型が変わったら、開いているページにも当てる（10.3）
         NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -85,10 +102,15 @@ final class TabRuntime: NSObject {
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
         webView.isInspectable = browser.state.settings.webInspector
-        if let data = try? Data(contentsOf: stateURL(id)) {
+        let saved = stateURL(id)
+        if let data = try? Data(contentsOf: saved) {
             // 戻る・進むの履歴が復元され、今のページが読み込み直される
             webView.interactionState = data
-        } else {
+            // 戻したら消す。残すと、このあと異常終了したときに古い履歴へ戻ってしまう（9.4 の「異常終了のあと」）
+            try? FileManager.default.removeItem(at: saved)
+        }
+        // 状態ファイルがない、または壊れていて何も戻らなかった
+        if webView.backForwardList.currentItem == nil {
             // 未読み込みのお気に入りとピン留めは、登録した URL を開く（9.1）
             let place = browser.state.place(of: id)
             let url = (place?.isSaved == true ? tab.savedURL : nil) ?? tab.url
@@ -264,8 +286,7 @@ final class TabRuntime: NSObject {
     private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
-        // UI テストでは、利用者のコンテナにデータストアを増やさない（プロファイルごとに別の、メモリだけのもの）
-        let store = StateStore.isUITest ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
+        let store = dataStoreAccess.make(identifier)
         dataStores[profileID] = store
         return store
     }
@@ -345,9 +366,10 @@ final class TabRuntime: NSObject {
     /// 「使用中」で失敗したら削除待ちのまま残り、次回の起動直後にやり直す（9.2）
     func removeDataStore(_ dataStoreID: UUID) {
         dataStores = dataStores.filter { $0.value.identifier != dataStoreID }
+        let remove = dataStoreAccess.remove
         Task {
             do {
-                try await WKWebsiteDataStore.remove(forIdentifier: dataStoreID)
+                try await remove(dataStoreID)
                 browser.dataStoreRemoved(dataStoreID)
             } catch {
                 logger.error("データストアを消せない（次回の起動でやり直す）：\(String(describing: error), privacy: .public)")
@@ -371,6 +393,17 @@ final class TabRuntime: NSObject {
             try data.write(to: stateURL(id), options: .atomic)
         } catch {
             logger.error("タブの状態を保存できない：\(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// 状態にないタブの `tabs/<ID>.state` を消す。タブを閉じる前に落ちたときなどに残る
+    private func removeOrphanedStates() {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: stateDirectory.path) else { return }
+        let state = browser.state
+        for name in names where name.hasSuffix(".state") {
+            guard let id = UUID(uuidString: String(name.dropLast(".state".count))), state.tab(id) == nil else { continue }
+            try? fm.removeItem(at: stateDirectory.appending(path: name))
         }
     }
 
