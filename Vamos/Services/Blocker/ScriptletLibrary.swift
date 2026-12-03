@@ -576,8 +576,10 @@ enum ScriptletLibrary {
         function (name, value, path) {
           if (!name) return;
           const allowed = /^(?:true|false|yes|no|y|n|ok|on|off|accept|accepted|reject|rejected|allow|deny|necessary|essential|nonessential|hide|hidden|dismiss|dismissed|\d{1,5}|)$/i;
-          if (!allowed.test(value || '')) return;
-          const cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value || '')}; path=${path === 'none' ? '' : (path || '/')}`;
+          if (!allowed.test(value || '') || /;/.test(value || '')) return;
+          // path は `/` か `none` だけ（ほかの文字で `; domain=` などの属性を足させない）
+          if (path && path !== '/' && path !== 'none') return;
+          const cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value || '')}; path=${path === 'none' ? '' : '/'}`;
           if (document.cookie.split(/;\s*/).includes(`${encodeURIComponent(name)}=${encodeURIComponent(value || '')}`)) return;
           try { document.cookie = cookie; } catch (e) {}
         }

@@ -46,6 +46,8 @@ final class HistoryStore {
     /// 裏での読み込みを受け取った
     private var isLoaded = false
     private let database: HistoryDatabase?
+    /// プロファイルの履歴を消した（外部リンクの振り分けで学んだ内容も消す。9.15）
+    var onClear: ((UUID) -> Void)?
 
     /// - Parameter file: `nil` ならメモリの上だけ（テスト用）
     init(file: URL?, now: Date = Date()) {
@@ -137,6 +139,7 @@ final class HistoryStore {
         loadIfNeeded()
         entries[profileID] = nil
         database?.delete(profileID: profileID)
+        onClear?(profileID)
     }
 
     /// 書き込みを待つ（終了時）
@@ -184,6 +187,8 @@ private final class HistoryDatabase: @unchecked Sendable {
         }
         exec("PRAGMA journal_mode=WAL")
         exec("PRAGMA synchronous=NORMAL")
+        // 消した行を 0 で上書きする（消した URL がファイルの空きページに残らないように）
+        exec("PRAGMA secure_delete=ON")
         if userVersion() < Self.version {
             exec("""
             CREATE TABLE IF NOT EXISTS urls (
@@ -486,11 +491,14 @@ private final class HistoryDatabase: @unchecked Sendable {
     func delete(profileID: UUID) {
         let profile = profileID.uuidString
         queue.async { [self] in
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ?", -1, &statement, nil) == SQLITE_OK else { return }
-            sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
-            sqlite3_step(statement)
+            do {
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ?", -1, &statement, nil) == SQLITE_OK else { return }
+                sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
+                sqlite3_step(statement)
+            }
+            truncateWAL()
         }
     }
 
@@ -498,12 +506,15 @@ private final class HistoryDatabase: @unchecked Sendable {
         let profile = profileID.uuidString
         let key = url.absoluteString
         queue.async { [self] in
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ? AND url = ?", -1, &statement, nil) == SQLITE_OK else { return }
-            sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
-            sqlite3_bind_text(statement, 2, key, -1, Self.transient)
-            sqlite3_step(statement)
+            do {
+                var statement: OpaquePointer?
+                defer { sqlite3_finalize(statement) }
+                guard sqlite3_prepare_v2(db, "DELETE FROM urls WHERE profile_id = ? AND url = ?", -1, &statement, nil) == SQLITE_OK else { return }
+                sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
+                sqlite3_bind_text(statement, 2, key, -1, Self.transient)
+                sqlite3_step(statement)
+            }
+            truncateWAL()
         }
     }
 
@@ -515,6 +526,11 @@ private final class HistoryDatabase: @unchecked Sendable {
               sqlite3_step(statement) == SQLITE_ROW, sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
         let value = sqlite3_column_double(statement, 0)
         return value.isFinite ? Date(timeIntervalSince1970: value) : nil
+    }
+
+    /// 消したあと、-wal を本体へ書き戻して空にする（-wal に消す前のページが残らないように）。キューの上で呼ぶ
+    private func truncateWAL() {
+        exec("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     private func pruneOnQueue(before date: Date) {

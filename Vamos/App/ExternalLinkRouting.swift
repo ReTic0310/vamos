@@ -209,6 +209,14 @@ final class ExternalLinkRouting {
         for route in routes.values where date.timeIntervalSince(route.at) > Self.correctionWindow { settle(route) }
     }
 
+    /// 履歴を消した：学んだ内容（控えを含む）と、学ぶ途中のページ・見張っている振り分けを捨てる（9.15）
+    func forgetLearned() {
+        visits = [:]
+        routes = [:]
+        if let active { self.active = (active.tab, now()) }
+        router.clear()
+    }
+
     /// 表示していたタブの、ここまでの時間を足す
     private func credit(_ tabID: UUID, until date: Date) {
         guard let active, active.tab == tabID else { return }

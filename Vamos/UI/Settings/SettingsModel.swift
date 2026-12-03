@@ -211,7 +211,7 @@ final class SettingsModel {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "「\(profile.name)」の履歴を消しますか？")
-        alert.informativeText = String(localized: "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。元には戻せません。")
+        alert.informativeText = String(localized: "コマンドバーの候補に出る、このプロファイルで見たページの記録を消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。")
         alert.addButton(withTitle: String(localized: "消す"))
         alert.addButton(withTitle: String(localized: "キャンセル"))
         alert.buttons.first?.hasDestructiveAction = true

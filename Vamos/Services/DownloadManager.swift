@@ -22,6 +22,8 @@ final class DownloadManager: NSObject {
         var status: Status = .running
         var completed: Int64 = 0
         var total: Int64 = -1
+        /// プライベートウィンドウのもの（隔離の属性に、取得元の URL を書かない）
+        var isPrivate = false
         fileprivate var observation: NSKeyValueObservation?
 
         init(download: WKDownload, filename: String) {
@@ -60,10 +62,12 @@ final class DownloadManager: NSObject {
         return total > 0 ? Double(done) / Double(total) : nil
     }
 
-    func add(_ download: WKDownload) {
+    /// - Parameter isPrivate: プライベートウィンドウのもの（隔離の属性に、取得元とページの URL を残さない。9.17）
+    func add(_ download: WKDownload, isPrivate: Bool = false) {
         download.delegate = self
         let name = download.originalRequest?.url?.lastPathComponent ?? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名")
         let item = Item(download: download, filename: name.isEmpty ? String(localized: "download.untitled", defaultValue: "ダウンロード", comment: "名前の分からないダウンロードのファイル名") : name)
+        item.isPrivate = isPrivate
         let id = item.id
         item.observation = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] progress, _ in
             let completed = progress.completedUnitCount
@@ -180,7 +184,7 @@ extension DownloadManager: WKDownloadDelegate {
            let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? Int64 {
             item.completed = size
         }
-        if let destination = item.destination { Self.ensureQuarantine(destination, source: download.originalRequest?.url) }
+        if let destination = item.destination { Self.ensureQuarantine(destination, source: download.originalRequest?.url, isPrivate: item.isPrivate) }
         onNotice?(String(localized: "ダウンロードしました：\(item.filename)"))
         onChange?()
     }
@@ -194,18 +198,24 @@ extension DownloadManager: WKDownloadDelegate {
         onChange?()
     }
 
-    /// 保存したファイルに隔離の属性が付いていなければ付ける（9.11）
-    static func ensureQuarantine(_ url: URL, source: URL?) {
+    /// 保存したファイルに隔離の属性が付いていなければ付ける（9.11）。
+    /// プライベートウィンドウのものは、付いていても付け直し、取得元とページの URL を書かない（隔離のデータベースに見たサイトを残さない。9.17）
+    static func ensureQuarantine(_ url: URL, source: URL?, isPrivate: Bool = false) {
         let current = try? url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
-        guard current == nil else { return }
+        guard current == nil || isPrivate else { return }
         var values = URLResourceValues()
+        values.quarantineProperties = quarantineProperties(source: source, isPrivate: isPrivate)
+        var target = url
+        try? target.setResourceValues(values)
+    }
+
+    /// 隔離の属性の中身。プライベートのものは取得元（DataURL）もページ（OriginURL）も書かない。隔離の印（種類）は残す
+    static func quarantineProperties(source: URL?, isPrivate: Bool) -> [String: Any] {
         var properties: [String: Any] = [
             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
             kLSQuarantineAgentNameKey as String: "Vamos",
         ]
-        if let source { properties[kLSQuarantineDataURLKey as String] = source }
-        values.quarantineProperties = properties
-        var target = url
-        try? target.setResourceValues(values)
+        if let source, !isPrivate { properties[kLSQuarantineDataURLKey as String] = source }
+        return properties
     }
 }
