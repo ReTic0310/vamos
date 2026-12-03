@@ -176,12 +176,12 @@ final class WindowManagerTests {
 
     // MARK: - 外から開くリンク
 
-    @Test func ほかのアプリのリンクはプライベートでない前のウィンドウに開く() {
+    @Test func ほかのアプリのリンクはプライベートでない前のウィンドウに開く() async {
         let normal = manager.controllers[0]
         let privateWindow = manager.newPrivateWindow()
         #expect(manager.frontController === privateWindow)
         #expect(manager.windowForExternalLinks() === normal)
-        manager.openExternal([URL(string: "https://external.example/")!])
+        await manager.openExternal([URL(string: "https://external.example/")!])
         #expect(normal.model.selectedTab?.url.host() == "external.example")
         #expect(manager.privateSession(of: privateWindow)?.browser.state.spaces.flatMap(\.tabs).isEmpty == true)
         // ふだんのウィンドウがなければ、新しく開く（プライベートには開かない）
@@ -189,6 +189,23 @@ final class WindowManagerTests {
         let opened = manager.windowForExternalLinks()
         #expect(!opened.isPrivate)
         #expect(opened !== privateWindow)
+    }
+
+    @Test func ほかのアプリのリンクは前のウィンドウの今のSpaceに開き_ほかのウィンドウを変えない() async {
+        let a = manager.controllers[0]
+        let other = browser.createSpace(name: "仕事", color: SpaceColor.swatches[1], profileID: browser.state.profiles[0].id)
+        a.model.switchSpace(browser.state.spaces[0].id)
+        let b = manager.newWindow()
+        b.model.switchSpace(other)
+        #expect(manager.windowForExternalLinks() === b)
+        // Browser の今のウィンドウが A でも、開くのは前のウィンドウ（B）
+        a.model.focus()
+        await manager.openExternal([URL(string: "https://one.example/")!, URL(string: "https://two.example/")!])
+        #expect(b.model.selectedTab?.url.host() == "two.example")
+        #expect(b.model.activeSpace.id == other)
+        #expect(b.model.activeSpace.tabs.count == 2)
+        #expect(a.model.selectedTabID == nil)
+        #expect(a.model.activeSpace.id == browser.state.spaces[0].id)
     }
 
     // MARK: - プライベートウィンドウ（9.16）

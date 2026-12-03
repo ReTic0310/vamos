@@ -36,6 +36,16 @@ final class WindowManager {
         runtime.downloads.onNotice = { [weak self] text in self?.keyController?.showNotice(text) }
         // 通知を押したら、そのタブを表示しているウィンドウ（なければ前のウィンドウ）で表示する（9.8）
         runtime.notifications.onActivateTab = { [weak self] id in self?.activateTab(id) }
+        // 外部リンクを別の Space で開いたら、そのタブに小さく知らせる（9.15）。
+        // 知らせはタブの TabView に載せるので、そのタブを表示しているウィンドウに出る
+        session.routing.showNotice = { [weak runtime = session.runtime] tabID, name, undo in
+            guard let view = runtime?.view(for: tabID) else { return }
+            view.showRouteNotice(RouteNoticeView(message: "「\(name)」で開きました", actionTitle: "今のSpaceで開き直す", action: undo))
+        }
+        // プライベートのタブは使い方として覚えない（9.16）。プライベートのタブはふだんの Browser に入らないが、念のため見る
+        session.routing.isPrivateTab = { [weak self] id in
+            self?.privateSessions.values.contains { $0.browser.state.tab(id) != nil } ?? false
+        }
     }
 
     /// あるタブの実行環境からの知らせを、そのタブを持つウィンドウへ配る
@@ -176,14 +186,15 @@ final class WindowManager {
         frontNormalController ?? newWindow()
     }
 
-    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。そのウィンドウの今の Space の新しいタブで開く
-    func openExternal(_ urls: [URL]) {
+    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。前のふだんのウィンドウで、外部リンクの振り分け（9.15）が決めた Space の
+    /// 新しいタブで開く。振り分けないときは、そのウィンドウの今の Space
+    func openExternal(_ urls: [URL], source: String? = nil) async {
         let controller = windowForExternalLinks()
-        // 一度に開くのは 20 件まで。最後のものを選ぶ
-        let urls = Array(urls.prefix(20))
-        for (index, url) in urls.enumerated() {
-            controller.model.openTab(url: url, origin: .user, select: index == urls.count - 1)
-        }
+        let routing = session.routing
+        // Cookie を待つ間にほかのウィンドウが前に来ても、開くのはこのウィンドウ
+        routing.beforeOpen = { [weak controller] in controller?.model.focus() }
+        defer { routing.beforeOpen = {} }
+        await routing.open(urls, source: source, current: controller.model.activeSpace.id)
         show(controller)
     }
 

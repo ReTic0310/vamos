@@ -321,18 +321,18 @@ final class PasswordServiceTests {
         webView.navigationDelegate = waiter
         webView.loadHTMLString(PasswordScriptTests.loginHTML, baseURL: URL(string: "https://example.com/login"))
         try await waiter.wait()
-        func submit() async throws {
+        func submit(_ password: String) async throws {
             _ = try await webView.callAsyncJavaScript("""
                 document.getElementById('user').value = 'tao';
-                document.getElementById('pw').value = 'secret';
+                document.getElementById('pw').value = pw;
                 document.getElementById('pw').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-                """, contentWorld: .page)
+                """, arguments: ["pw": password], contentWorld: .page)
         }
-        try await submit()
+        try await submit("private")
         // 届いた知らせを捌き終えるまでの間に、尋ねが出ないこと
         #expect(await !wait(.seconds(1)) { !decisions.isEmpty })
         passwords.isPrivate = false
-        try await submit()
+        try await submit("normal")
         #expect(await wait { decisions.count >= 1 })
         #expect(decisions == [.save])
         #expect(store.entries.isEmpty)

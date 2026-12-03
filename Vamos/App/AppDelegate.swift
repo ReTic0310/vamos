@@ -21,12 +21,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var instanceLock: InstanceLock?
     /// 起動の途中で届いた、ほかのアプリからの URL（F-19）
     private var pendingURLs: [URL] = []
+    private var pendingSource: String?
 
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.run()
+    }
+
+    /// ほかのアプリからの「URL を開く」は、送り元のアプリが分かるよう自分で受ける（9.15）。
+    /// AppKit の受け口（`application(_:open:)`）では送り元を確かに読めないため
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReplyEvent:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        receive(LinkSource.urls(of: event), source: LinkSource.bundleID(of: event))
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -90,8 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !browser.state.settings.welcomed, !StateStore.isUITest { windows.frontNormalController?.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）
         if !pendingURLs.isEmpty {
-            openExternal(pendingURLs)
+            openExternal(pendingURLs, source: pendingSource)
             pendingURLs = []
+            pendingSource = nil
         }
 
         if let notice = session.notice, let window = windows.frontNormalController?.window {
@@ -165,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettings(_ sender: Any?) {
         guard let browser, let runtime, let store else { return }
         if settings == nil {
-            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory))
+            settings = SettingsWindowController(model: SettingsModel(browser: browser, runtime: runtime, history: history, dataDirectory: store.directory, router: session?.routing.router))
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
@@ -288,21 +302,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。今の Space の新しいタブで開く
+    /// ほかのアプリが開いた `http`・`https` の URL（F-19）。そのサイトを使っている Space の新しいタブで開く（9.15）
     func application(_ application: NSApplication, open urls: [URL]) {
+        // 送り元のアプリ（Slack など）。Apple Event を処理している間にしか読めない
+        receive(urls, source: LinkSource.currentSender())
+    }
+
+    private func receive(_ urls: [URL], source: String?) {
         let web = urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
         guard !web.isEmpty else { return }
         if browser == nil {
             pendingURLs += web
+            pendingSource = source
         } else {
-            openExternal(web)
+            openExternal(web, source: source)
         }
     }
 
-    /// 開く先のウィンドウは WindowManager.windowForExternalLinks の 1 か所で決める（プライベートには開かない）
-    private func openExternal(_ urls: [URL]) {
-        windows?.openExternal(urls)
-        NSApp.activate()
+    /// 開く先のウィンドウは WindowManager.windowForExternalLinks の 1 か所で決める（プライベートには開かない）。
+    /// Space は外部リンクの振り分け（9.15）が決める
+    private func openExternal(_ urls: [URL], source: String? = nil) {
+        guard let windows else { return }
+        Task {
+            await windows.openExternal(urls, source: source)
+            NSApp.activate()
+        }
     }
 
     /// Dock のアイコン：隠したウィンドウを再び出す。ウィンドウを閉じて 1 つもなければ開く（10.1、9.15）

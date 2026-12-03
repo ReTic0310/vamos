@@ -428,6 +428,11 @@ final class TabRuntime: NSObject {
         view.webView.load(URLRequest(url: url))
     }
 
+    /// そのプロファイルの Cookie（外部リンクの振り分けで、ログインしているかの手がかりに使う。9.15）
+    func cookies(profileID: UUID) async -> [HTTPCookie] {
+        await dataStore(for: profileID).httpCookieStore.allCookies()
+    }
+
     private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
