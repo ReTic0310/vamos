@@ -188,7 +188,7 @@ struct RedTeamWebTests {
         webView.navigationDelegate = waiter
         webView.loadHTMLString("<script>window.appConfig = { apiBase: 'https://bank.test/api' }; window.r = appConfig.apiBase;</script>",
                                baseURL: URL(string: "https://bank.test/"))
-        try await waiter.wait()
+        try await waiter.wait(timeout: .seconds(45)) // ほかの試験と同時に新しい WebContent を起こすので、長めに待つ
         let apiBase = try await runJS(webView, "return String(window.r)") as? String
         #expect(apiBase == "https://bank.test/api", "trusted でないリストの 1 行で、ページの設定が \(apiBase ?? "nil") に書き換わった")
     }
@@ -205,7 +205,7 @@ struct RedTeamWebTests {
         webView.navigationDelegate = waiter
         webView.loadHTMLString("<script>window.appConfig = { flag: null }; window.r = JSON.stringify(appConfig.flag);</script>",
                                baseURL: URL(string: "https://bank.test/"))
-        try await waiter.wait()
+        try await waiter.wait(timeout: .seconds(45)) // ほかの試験と同時に新しい WebContent を起こすので、長めに待つ
         #expect(try await runJS(webView, "return String(window.r)") as? String == #"{"on":true}"#)
     }
 

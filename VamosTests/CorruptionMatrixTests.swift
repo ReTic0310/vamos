@@ -223,7 +223,8 @@ extension HeavyDataTests {
             var out: [String: Data] = [:]
             guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey]) else { return out }
             for case let url as URL in enumerator where (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
-                out[url.path] = try Data(contentsOf: url)
+                // 読めない権限のものは、読めないことだけを記す
+                out[url.path] = (try? Data(contentsOf: url)) ?? Data("<読めない>".utf8)
             }
             return out
         }
