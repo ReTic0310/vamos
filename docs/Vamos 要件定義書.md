@@ -253,7 +253,7 @@ Split  { leftTabID, rightTabID, ratio, activeSide }
 
 | ファイル | 内容 | 書く時機 |
 | --- | --- | --- |
-| `tabs/<タブ ID>.state` | `WKWebView.interactionState`（戻る・進むの履歴、スクロール位置） | アンロード時、終了時。タブを閉じたとき・アーカイブしたときに消す |
+| `tabs/<タブ ID>.state` | `WKWebView.interactionState`（戻る・進むの履歴、スクロール位置） | アンロード時、終了時。タブを閉じたとき・アーカイブしたとき・戻したときに消す。起動時に、状態にないタブのものも消す |
 | `icons/<ホスト名>.png` | ファビコン（表示サイズに縮小） | 取得時 |
 
 ### 7.3 履歴（`history.sqlite`）
