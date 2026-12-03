@@ -103,6 +103,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.delegate = self
         window.onUserEvent = { [weak self] in self?.focusModel() }
         buildContent()
+        setUpSwitcher()
         render()
     }
 
@@ -281,6 +282,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.render()
         // 選んでいたタブがほかのウィンドウで閉じられて空になったら、サイドバーを出す（Arc と同じ。【実測 2026-12-03】）
         let selected = browser.selectedTabID
+        // 離れるタブの絵を、まだウィンドウに載っているうちに撮る（⌃Tab の一覧。9.18）
+        if let outgoing = lastSelectedTabID, outgoing != selected { captureThumbnail(outgoing) }
         if selected == nil, let previous = lastSelectedTabID, browser.state.tab(previous) == nil, !browser.state.settings.sidebarPinned {
             showFloatingSidebar()
         }
@@ -348,6 +351,91 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func windowDidResize(_ notification: Notification) {
         alignToast()
+    }
+
+    // MARK: - ⌃Tab の切り替え（9.18）
+
+    let switcher = TabSwitchController()
+    private var switcherPanel: TabSwitcherPanel?
+    private var thumbnailObserver: NSObjectProtocol?
+
+    private func setUpSwitcher() {
+        (window as? VamosWindow)?.keyInterceptor = { [weak self] event in
+            guard let self, self.window?.attachedSheet == nil else { return false }
+            return self.switcher.handle(event)
+        }
+        switcher.recent = { [weak self] in
+            guard let self else { return ([], false) }
+            let ids = self.browser.recentTabs()
+            return (ids, self.browser.selectedTabID != nil)
+        }
+        switcher.willPresent = { [weak self] in
+            guard let self, let id = self.browser.selectedTabID else { return }
+            self.captureThumbnail(id)
+        }
+        switcher.present = { [weak self] session in self?.presentSwitcher(session) }
+        switcher.dismiss = { [weak self] in self?.dismissSwitcher() }
+        switcher.commit = { [weak self] id in
+            guard let self else { return }
+            self.browser.reveal(id)
+            if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
+        }
+    }
+
+    /// そのタブがこのウィンドウに載っていれば、縮小画像を撮る
+    private func captureThumbnail(_ id: UUID) {
+        guard let webView = runtime.webView(for: id), webView.window === window else { return }
+        runtime.thumbnails.capture(id, from: webView)
+    }
+
+    private func presentSwitcher(_ session: TabSwitcherSession) {
+        let items = session.items.map { id -> TabSwitcherPanel.Item in
+            let tab = browser.state.tab(id)
+            return TabSwitcherPanel.Item(id: id, title: tab.map { $0.customTitle ?? $0.title } ?? "",
+                                         icon: favicons.image(for: tab?.url), thumbnail: runtime.thumbnails.image(for: id))
+        }
+        let panel: TabSwitcherPanel
+        if let switcherPanel {
+            panel = switcherPanel
+        } else {
+            panel = TabSwitcherPanel()
+            panel.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(panel, positioned: .above, relativeTo: nil)
+            NSLayoutConstraint.activate([
+                panel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+                panel.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+                panel.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -24),
+            ])
+            panel.onHover = { [weak self] index in self?.switcher.hover(index) }
+            panel.onClick = { [weak self] index in self?.switcher.click(index) }
+            switcherPanel = panel
+            let thumbnails = runtime.thumbnails
+            thumbnailObserver = NotificationCenter.default.addObserver(forName: TabThumbnails.didChange, object: thumbnails, queue: .main) { [weak self] note in
+                guard let id = note.userInfo?["id"] as? UUID else { return }
+                MainActor.assumeIsolated {
+                    guard let image = thumbnails.image(for: id) else { return }
+                    self?.switcherPanel?.setThumbnail(image, for: id)
+                }
+            }
+        }
+        panel.update(items: items, selection: session.selection, accent: NSColor(hex: palette.solid) ?? .controlAccentColor)
+    }
+
+    private func dismissSwitcher() {
+        if let thumbnailObserver { NotificationCenter.default.removeObserver(thumbnailObserver) }
+        thumbnailObserver = nil
+        switcherPanel?.removeFromSuperview()
+        switcherPanel = nil
+    }
+
+    /// 出している一覧（テスト用）
+    var switcherPanelView: TabSwitcherPanel? { switcherPanel }
+
+    /// メニューの「直前のタブ」（キーは ⌃Tab を短く押したときと同じ）
+    @objc func selectRecentTab(_ sender: Any?) {
+        let ids = browser.recentTabs(limit: 2)
+        guard browser.selectedTabID != nil, ids.count == 2 else { return }
+        switcher.commit(ids[1])
     }
 
     // MARK: - ほかのウィンドウが本物を持つタブの写し（9.16）
@@ -982,6 +1070,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// 閉じてもアプリは終了しない（10.1）。タブはすべてのウィンドウで共通なので、閉じない（9.16）
     func windowWillClose(_ notification: Notification) {
         recordFrame()
+        switcher.cancel()
         commandBar?.close()
         library?.close()
         spaceCard?.close()
@@ -989,6 +1078,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hideTask?.cancel()
         urlBarHideTask?.cancel()
         onClose?(self)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        switcher.cancel()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -1021,6 +1114,8 @@ final class VamosWindow: NSWindow {
     private(set) var themeColors: ThemeColors?
     /// クリックやキーを渡す前（このウィンドウを Browser の今のウィンドウにする）
     var onUserEvent: (() -> Void)?
+    /// ⌃Tab の切り替え（9.18）。メニューと Web 表示より先にキーを見る。受け取ったら true
+    var keyInterceptor: ((NSEvent) -> Bool)?
 
     private func applyPalette() {
         if let palette { Theme.apply(palette) }
@@ -1055,6 +1150,7 @@ final class VamosWindow: NSWindow {
         default:
             break
         }
+        if event.type == .keyDown || event.type == .flagsChanged, keyInterceptor?(event) == true { return }
         switch event.type {
         case .mouseMoved, .mouseEntered, .mouseExited, .leftMouseUp, .scrollWheel:
             VamosWebView.updateCoverage(in: self, event: event)
@@ -1109,6 +1205,7 @@ final class VamosWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, keyInterceptor?(event) == true { return true }
         if event.type == .keyDown, let action = MainMenu.splitShortcut(event), NSApp.sendAction(action, to: nil, from: self) {
             return true
         }

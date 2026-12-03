@@ -28,6 +28,8 @@ final class TabRuntime: NSObject {
     /// パスワードの保存と自動入力（9.7）
     let passwords: PasswordService
     let notifications: NotificationService
+    /// ⌃Tab の一覧に出す縮小画像（9.18）。メモリだけ。プライベートのウィンドウは自分の実行環境に別に持つ
+    let thumbnails = TabThumbnails()
     /// 翻訳（F-21）
     let translator = PageTranslator()
     /// 広告ブロック（F-18）。`load()` と自動更新は起動時に AppDelegate が始める。リストは保存場所の Blocker/ に置く
@@ -494,6 +496,8 @@ final class TabRuntime: NSObject {
 
     /// WebView を破棄する。`removeSavedState` でなければ、先に `interactionState` を保存する（9.4 の手順）
     func discard(_ ids: [UUID], removeSavedState: Bool) {
+        // 閉じたタブの縮小画像は捨てる（アンロードだけなら、一覧で使えるよう残す）
+        if removeSavedState { thumbnails.remove(ids) }
         for id in ids {
             if isPrivate {
                 // 何も書かない・消すものもない

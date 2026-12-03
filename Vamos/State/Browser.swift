@@ -121,10 +121,29 @@ final class Browser {
         state.updateTab(id) { $0.lastActiveAt = date }
         state.spaces[activeSpaceIndex].selectedTabID = id
         claimDisplayedTabs()
+        noteVisited(id)
+        if notify { commit() }
+    }
+
+    private func noteVisited(_ id: UUID) {
         visited.removeAll { $0 == id }
         visited.append(id)
         if visited.count > 100 { visited.removeFirst(visited.count - 100) }
-        if notify { commit() }
+    }
+
+    /// ⌃Tab の並び（9.18）：今のタブを先頭に、このウィンドウで最近使った順。Space をまたぐ。
+    /// 閉じたタブと、どの Space からも選べなくなったタブは除く
+    func recentTabs(limit: Int = TabSwitcherSession.limit) -> [UUID] {
+        var result: [UUID] = []
+        if let current = selectedTabID { result.append(current) }
+        var reachable: Set<UUID>?
+        for id in visited.reversed() where result.count < limit {
+            guard !result.contains(id), state.tab(id) != nil else { continue }
+            if reachable == nil { reachable = state.spaces.reduce(into: Set<UUID>()) { $0.formUnion(state.reachableTabIDs(in: $1)) } }
+            guard reachable?.contains(id) == true else { continue }
+            result.append(id)
+        }
+        return result
     }
 
     /// そのタブを今のウィンドウで表示する。今の Space から選べなければ、そのタブのある Space へ移ってから選ぶ（通知を押したときなど）
@@ -485,6 +504,8 @@ extension Browser {
     func switchSpace(_ id: UUID) {
         guard id != state.activeSpaceID, state.space(id) != nil else { return }
         state.activeSpaceID = id
+        // 移った先の Space で選んでいるタブも「使った」に数える（⌃Tab の並びは Space をまたぐ。9.18）
+        if let selected = activeSpace.selectedTabID { noteVisited(selected) }
         commit()
     }
 

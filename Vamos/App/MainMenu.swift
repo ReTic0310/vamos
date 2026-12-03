@@ -135,8 +135,10 @@ enum MainMenu {
         menu.addItem(item("戻る", "goBack:", "["))                                          // F-01
         menu.addItem(item("進む", "goForward:", "]"))
         menu.addItem(.separator())
-        menu.addItem(item("次のタブ", "selectNextTab:", "\t", [.control]))                  // F-02
-        menu.addItem(item("前のタブ", "selectPreviousTab:", "\t", [.control, .shift]))
+        // ⌃Tab・⌃⇧Tab は最近使った順の切り替え（9.18）。キーはウィンドウが先に受け取り、ここは表示とメニューから選んだとき用
+        menu.addItem(item("直前のタブ", "selectRecentTab:", "\t", [.control]))              // F-02
+        menu.addItem(item("次のタブ", "selectNextTab:", arrow(NSDownArrowFunctionKey), [.command, .option]))
+        menu.addItem(item("前のタブ", "selectPreviousTab:", arrow(NSUpArrowFunctionKey), [.command, .option]))
         for n in 1...9 {
             let tab = item("\(n) 番目のタブ", "selectTabAtIndex:", "\(n)")
             tab.tag = n

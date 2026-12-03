@@ -60,6 +60,10 @@ final class WindowBrowser {
         focus().openTab(id: id, url: url, origin: origin, select: select)
     }
     func selectTab(_ id: UUID) { focus().selectTab(id) }
+    /// そのタブを表示する。ほかの Space のタブなら、その Space へ移る
+    func reveal(_ id: UUID) { focus().reveal(id) }
+    /// ⌃Tab の並び（9.18）
+    func recentTabs(limit: Int = TabSwitcherSession.limit) -> [UUID] { focus().recentTabs(limit: limit) }
     func selectAdjacentTab(offset: Int) { focus().selectAdjacentTab(offset: offset) }
     func selectTab(atIndex n: Int) { focus().selectTab(atIndex: n) }
     func closeSelectedTab() { focus().closeSelectedTab() }
