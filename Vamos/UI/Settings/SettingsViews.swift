@@ -280,7 +280,7 @@ struct GeneralSettingsView: View {
                 }
             }
             Panel {
-                SettingRow(title: String(localized: "Arc から引っ越す"), note: String(localized: "Arc の Space・ピン留め・お気に入り・プロファイルを、今の内容に足します。Arc の StorableSidebar.json を選んでください")) {
+                SettingRow(title: String(localized: "Arc から引っ越す"), note: String(localized: "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します。Arc のフォルダを選んでください")) {
                     Button("インポート…") { model.importFromArc() }
                 }
                 SettingRow(title: String(localized: "はじめの案内"), note: String(localized: "初めて起動したときの案内を、もう一度見ます")) {

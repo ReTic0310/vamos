@@ -397,7 +397,7 @@ final class SettingsModel {
     func importPasswordsCSV() {
         guard let id = selectedProfileID, let profile = state.profile(id) else { return }
         let panel = NSOpenPanel()
-        panel.message = String(localized: "パスワードアプリで書き出した CSV を選んでください")
+        panel.message = String(localized: "パスワードアプリや Arc・Chrome で書き出した CSV を選んでください")
         panel.prompt = String(localized: "読み込む")
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.canChooseDirectories = false

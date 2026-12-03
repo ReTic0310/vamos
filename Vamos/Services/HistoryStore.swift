@@ -41,7 +41,7 @@ enum HistoryWeight {
 @MainActor
 final class HistoryStore {
     /// 保持は最終訪問から 1 年
-    static let retention: TimeInterval = 365 * 24 * 3600
+    nonisolated static let retention: TimeInterval = 365 * 24 * 3600
     private var entries: [UUID: [String: HistoryEntry]] = [:]
     /// 裏での読み込みを受け取った
     private var isLoaded = false
@@ -76,6 +76,38 @@ final class HistoryStore {
         if let title, !title.isEmpty { entry.title = title }
         entries[profileID, default: [:]][key] = entry
         database?.upsert(profileID: profileID, entry: entry)
+    }
+
+    /// ほかのブラウザ（Arc）の履歴を混ぜる（9.12）。同じ URL は、新しい方の訪問日時と題名、大きい方の重みにする。
+    /// 何度取り込んでも重ならない
+    /// - Returns: 新しく加わった数
+    @discardableResult
+    func merge(profileID: UUID, entries imported: [HistoryEntry]) -> Int {
+        loadIfNeeded()
+        var added = 0
+        var changed: [HistoryEntry] = []
+        for entry in imported {
+            guard let scheme = entry.url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  entry.score.isFinite, entry.lastVisit.timeIntervalSince1970.isFinite else { continue }
+            let key = entry.url.absoluteString
+            guard var current = entries[profileID]?[key] else {
+                entries[profileID, default: [:]][key] = entry
+                changed.append(entry)
+                added += 1
+                continue
+            }
+            let before = current
+            let newer = entry.lastVisit > current.lastVisit
+            let at = max(entry.lastVisit, current.lastVisit)
+            current.score = max(current.decayedScore(at: at), entry.decayedScore(at: at))
+            current.lastVisit = at
+            if (newer || current.title.isEmpty), !entry.title.isEmpty { current.title = entry.title }
+            guard current != before else { continue }
+            entries[profileID]?[key] = current
+            changed.append(current)
+        }
+        database?.upsertAll(profileID: profileID, entries: changed)
+        return added
     }
 
     /// 題名は変わるたびに更新する
@@ -394,6 +426,36 @@ private final class HistoryDatabase: @unchecked Sendable {
                 result.append((profile, entry))
             }
             return result
+        }
+    }
+
+    /// まとめて書く（1 つのトランザクション）
+    func upsertAll(profileID: UUID, entries: [HistoryEntry]) {
+        guard !entries.isEmpty else { return }
+        let profile = profileID.uuidString
+        queue.async { [self] in
+            exec("BEGIN")
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let sql = """
+            INSERT INTO urls (profile_id, url, host, title, score, last_ts) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(profile_id, url) DO UPDATE SET host = excluded.host, title = excluded.title, score = excluded.score, last_ts = excluded.last_ts
+            """
+            if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
+                for entry in entries {
+                    sqlite3_reset(statement)
+                    sqlite3_bind_text(statement, 1, profile, -1, Self.transient)
+                    sqlite3_bind_text(statement, 2, entry.url.absoluteString, -1, Self.transient)
+                    sqlite3_bind_text(statement, 3, entry.host, -1, Self.transient)
+                    sqlite3_bind_text(statement, 4, entry.title, -1, Self.transient)
+                    sqlite3_bind_double(statement, 5, entry.score)
+                    sqlite3_bind_double(statement, 6, entry.lastVisit.timeIntervalSince1970)
+                    sqlite3_step(statement)
+                }
+            } else {
+                logger.error("履歴をまとめて書けない：\(String(cString: sqlite3_errmsg(self.db)), privacy: .public)")
+            }
+            exec("COMMIT")
         }
     }
 

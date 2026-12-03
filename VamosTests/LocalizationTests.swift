@@ -138,7 +138,10 @@ struct LocalizationTests {
         }
         #expect(format("%lld 日前", 1) == "1 day ago")
         #expect(format("%lld 日前", 3) == "3 days ago")
-        #expect(format("Space %lld 個、ピン留め %lld 件、お気に入り %lld 件", 1, 2, 1) == "1 Space, 2 pinned tabs, 1 favorite")
+        #expect(format("Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）、お気に入り %lld 件", 1, 2, 1, 1) == "1 Space, 2 pinned items (1 folder), 1 favorite")
+        #expect(format("Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）、お気に入り %lld 件", 6, 1, 0, 32) == "6 Spaces, 1 pinned item (0 folders), 32 favorites")
+        #expect(format("履歴 %lld 件", 1) == "1 history item")
+        #expect(format("前に取り込んだ Space %lld 個は飛ばします。", 2) == "2 Spaces imported before will be skipped.")
         #expect(format("「%@」に %lld 件を読み込みました", "Work", 1) == "Imported 1 password into “Work”")
         #expect(format("「%@」に %lld 件を読み込みました", "Work", 5) == "Imported 5 passwords into “Work”")
     }
