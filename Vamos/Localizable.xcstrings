@@ -844,6 +844,16 @@
         }
       }
     },
+    "Let's go Vamos!!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let's go Vamos!!"
+          }
+        }
+      }
+    },
     "Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）、お気に入り %lld 件" : {
       "localizations" : {
         "en" : {
@@ -1108,16 +1118,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Passwords saved in Vamos. Click a sign-in field to see suggestions for that site. Passwords live in this Mac's keychain, and Vamos asks for Touch ID or your password before filling, showing, or copying one. Press ⌘⇧P to fill from Apple Passwords."
-          }
-        }
-      }
-    },
-    "Vamos は、Mac のためにつくった静かなブラウザです。タブはサイドバーに、ページは画面いっぱいに。毎日のウェブを、もっと自分らしく。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vamos is a calm browser made for the Mac. Tabs live in the sidebar, pages fill the screen. Make the web yours, every day."
           }
         }
       }
@@ -2919,16 +2919,6 @@
         }
       }
     },
-    "ブラウザを、もっと自由に。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A browser that sets you free."
-          }
-        }
-      }
-    },
     "プライベート" : {
       "localizations" : {
         "en" : {
@@ -4349,6 +4339,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Recent tabs"
+          }
+        }
+      }
+    },
+    "最高のブラウジング体験を今ここから始めましょう。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The best browsing experience starts right here, right now."
           }
         }
       }

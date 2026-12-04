@@ -406,6 +406,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Chrome からの取り込み（9.12）
+
+    /// 利用者の本当のホームの `Library/Application Support/Google/Chrome`
+    nonisolated static var chromeDirectory: URL? {
+        arcDirectory?.deletingLastPathComponent().appending(path: "Google/Chrome", directoryHint: .isDirectory)
+    }
+
+    @objc func importFromChrome(_ sender: Any?) {
+        guard let browser else { return }
+        // Chrome の置き場は読み取り専用の権限で読める。読めればフォルダを選ばせず、すぐ確認を出す
+        if let chrome = Self.chromeDirectory, FileManager.default.isReadableFile(atPath: chrome.appending(path: "Local State").path(percentEncoded: false)) {
+            Task { await confirmChromeImport(chrome, browser: browser) }
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.message = String(localized: "Chrome のフォルダ（Google の中の Chrome）を選んでください")
+        panel.prompt = String(localized: "選ぶ")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = Self.chromeDirectory?.deletingLastPathComponent()
+        let window = windows?.frontNormalController?.window
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { await self?.confirmChromeImport(url, browser: browser) }
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// Chrome のフォルダから、プロファイルごとの `Bookmarks`・`Preferences` と履歴を読む（裏で）
+    nonisolated static func readChrome(_ folder: URL, since: Date) -> (ChromeImport.Result, [String: [HistoryEntry]]) {
+        let localState = try? Data(contentsOf: folder.appending(path: "Local State"))
+        var directories = Set(ArcImport.profileNames(localState ?? Data()).keys)
+        directories.insert("Default")
+        var files: [String: (bookmarks: Data?, preferences: Data?)] = [:]
+        for directory in directories where !directory.contains("/") && !directory.hasPrefix(".") {
+            let base = folder.appending(path: directory, directoryHint: .isDirectory)
+            let bookmarks = try? Data(contentsOf: base.appending(path: "Bookmarks"))
+            let preferences = try? Data(contentsOf: base.appending(path: "Preferences"))
+            if bookmarks != nil || preferences != nil { files[directory] = (bookmarks, preferences) }
+        }
+        let result = ChromeImport.parse(localState: localState, files: files)
+        var histories: [String: [HistoryEntry]] = [:]
+        for profile in result.profiles {
+            let file = folder.appending(path: profile.directory).appending(path: "History")
+            if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { histories[profile.directory] = ArcHistory.read(file, since: since) }
+        }
+        return (result, histories)
+    }
+
+    private func confirmChromeImport(_ folder: URL, browser: Browser) async {
+        let since = Date().addingTimeInterval(-HistoryStore.retention)
+        let (result, histories) = await Task.detached { Self.readChrome(folder, since: since) }.value
+        let alert = NSAlert()
+        let fresh = result.profiles.filter { !browser.alreadyImported($0) }
+        guard !fresh.isEmpty else {
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "取り込めるものがありません")
+            alert.informativeText = result.profiles.isEmpty
+                ? String(localized: "Chrome のプロファイルが見つかりません。Chrome のフォルダを選んでください。")
+                : String(localized: "Chrome のプロファイルは、すべて前に取り込んであります。")
+            present(alert) { _ in }
+            return
+        }
+        let subset = ChromeImport.Result(profiles: fresh)
+        let historyCount = fresh.reduce(0) { $0 + (histories[$1.directory]?.count ?? 0) }
+        alert.messageText = String(localized: "Chrome から取り込みますか？")
+        alert.informativeText = [
+            String(localized: "プロファイル：\(L10n.list(fresh.map(\.name)))（それぞれ Space を 1 つ作り、テーマカラーを移します）"),
+            String(localized: "ブックマーク \(subset.bookmarkCount) 件（フォルダ \(subset.folderCount) 個）、サイトの拡大率 \(subset.zoomCount) 件、履歴 \(historyCount) 件"),
+            "",
+            String(localized: "ブックマークバーの先頭 \(ChromeImport.pinnedLimit) 件をピン留めにし、残りはフォルダ「ブックマークバー」に入れます。パスワード・サイトの許可・ログインの状態・拡張機能は移しません。"),
+        ].joined(separator: "\n")
+        alert.addButton(withTitle: String(localized: "取り込む"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
+        present(alert) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            browser.importChrome(subset)
+            for profile in fresh {
+                guard let entries = histories[profile.directory] else { continue }
+                self.history?.merge(profileID: browser.chromeProfileID(profile), entries: entries)
+            }
+            self.prefetchIcons()
+        }
+    }
+
     /// パスワードは Arc のファイルからは読まない（Arc のキーチェーンの鍵で暗号化されている）。書き出して読み込む手順を示す
     private func showPasswordGuide() {
         let alert = NSAlert()

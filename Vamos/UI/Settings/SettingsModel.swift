@@ -104,6 +104,11 @@ final class SettingsModel {
         NSApp.sendAction(#selector(AppDelegate.importFromArc(_:)), to: nil, from: nil)
     }
 
+    /// メニューの「Chrome から取り込む…」と同じ処理（AppDelegate）へ送る
+    func importFromChrome() {
+        NSApp.sendAction(#selector(AppDelegate.importFromChrome(_:)), to: nil, from: nil)
+    }
+
     // MARK: プロファイル（全プロファイルで共通の設定）
 
     var searchEngine: SearchEngine {

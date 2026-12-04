@@ -798,6 +798,64 @@ extension Browser {
     }
 }
 
+// MARK: - Chrome からの取り込み（9.12）
+
+extension Browser {
+    /// Chrome のプロファイルごとに Space を 1 つ足す（追加だけ。既存は変えない）。色はプロファイルのテーマカラー、
+    /// ピン留めはブックマーク（`ChromeImport.ImportedProfile.pinned`）。既定のプロファイル（`Default`）は先頭のプロファイルへ、
+    /// ほかは表示名と同じ名前のプロファイルへ（なければ作る）。拡大率は、まだ覚えていないサイトだけ足す。
+    /// 前に取り込んだプロファイル（`chrome:<フォルダ名>`）は飛ばす
+    /// - Returns: 作った Space
+    @discardableResult
+    func importChrome(_ result: ChromeImport.Result) -> [UUID] {
+        let date = now()
+        func nodes(_ items: [ChromeImport.Item]) -> [Node] {
+            items.map { item in
+                switch item.kind {
+                case .tab(let url, let title, let customTitle):
+                    .tab(Tab(id: UUID(), url: url.storable, title: title, customTitle: customTitle, savedURL: url.storable, lastActiveAt: date))
+                case .folder(let name, let children): .folder(Folder(id: UUID(), name: name, isOpen: false, children: nodes(children)))
+                }
+            }
+        }
+        var created: [UUID] = []
+        for profile in result.profiles where !alreadyImported(profile) {
+            let profileID = chromeProfileID(profile)
+            let name = result.profiles.count == 1 ? "Chrome" : profile.name
+            var space = Space(id: UUID(), name: name, color: profile.color ?? ArcImport.fallbackColor, profileID: profileID,
+                              pinned: nodes(profile.pinned), tabs: [], selectedTabID: nil, split: nil)
+            space.arcID = Self.chromeImportID(profile)
+            state.spaces.append(space)
+            created.append(space.id)
+            if let p = state.profiles.firstIndex(where: { $0.id == profileID }), !profile.zoom.isEmpty {
+                var zoom = state.profiles[p].zoom ?? [:]
+                for (host, value) in profile.zoom where zoom[host] == nil { zoom[host] = value }
+                state.profiles[p].zoom = zoom.isEmpty ? nil : zoom
+            }
+        }
+        if let first = created.first { state.activeSpaceID = first }
+        commit()
+        return created
+    }
+
+    /// 取り込んだ Space に残す印（Arc の ID と同じ欄。Arc の ID は UUID なので重ならない）
+    static func chromeImportID(_ profile: ChromeImport.ImportedProfile) -> String { "chrome:" + profile.directory }
+
+    func alreadyImported(_ profile: ChromeImport.ImportedProfile) -> Bool {
+        state.spaces.contains { $0.arcID == Self.chromeImportID(profile) }
+    }
+
+    /// Chrome のプロファイルに当たる Vamos のプロファイル。`Default` は先頭、ほかは同じ名前のもの（なければ作る）
+    @discardableResult
+    func chromeProfileID(_ profile: ChromeImport.ImportedProfile) -> UUID {
+        if profile.directory == "Default" { return state.profiles[0].id }
+        if let id = state.profiles.first(where: { $0.name == profile.name })?.id { return id }
+        let new = Profile(id: UUID(), name: profile.name, dataStoreID: UUID(), favorites: [])
+        state.profiles.append(new)
+        return new.id
+    }
+}
+
 // MARK: - プロファイル（9.2）
 
 extension Browser {

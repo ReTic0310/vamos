@@ -80,6 +80,7 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Chrome で開く"), "openInChrome:", "o", [.command, .option]))       // F-09
         menu.addItem(item(String(localized: "Arc から取り込む…"), "importFromArc:"))                            // F-06
+        menu.addItem(item(String(localized: "Chrome から取り込む…"), "importFromChrome:"))                      // F-06
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "印刷…"), "printPage:", "p"))                                      // F-01
         return menu

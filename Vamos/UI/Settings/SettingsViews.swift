@@ -291,8 +291,11 @@ struct GeneralSettingsView: View {
                 }
             }
             Panel {
-                SettingRow(title: String(localized: "Arc から引っ越す"), note: String(localized: "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します。Arc のフォルダを選んでください")) {
+                SettingRow(title: String(localized: "Arc から引っ越す"), note: String(localized: "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します")) {
                     Button("インポート…") { model.importFromArc() }
+                }
+                SettingRow(title: String(localized: "Chrome から引っ越す"), note: String(localized: "Chrome のプロファイルごとに Space を作り、テーマカラー・ブックマーク・サイトの拡大率・履歴を足します。パスワードとサイトの許可は移しません")) {
+                    Button(String(localized: "settings.import.chrome", defaultValue: "インポート…")) { model.importFromChrome() }
                 }
                 SettingRow(title: String(localized: "はじめの案内"), note: String(localized: "初めて起動したときの案内を、もう一度見ます")) {
                     Button(String(localized: "settings.welcome.show", defaultValue: "表示")) { NSApp.sendAction(#selector(AppDelegate.showWelcome(_:)), to: nil, from: nil) }
