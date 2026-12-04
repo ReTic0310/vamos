@@ -238,6 +238,12 @@ final class URLBar: NSView {
     private let translate = IconButton("translate", String(localized: "日本語に翻訳"), size: 22)
     /// 拡大率（100% でないときだけ出す。押すと 100% に戻す。9.0）
     private let zoomBadge = ZoomBadge()
+    /// 拡張機能（拡張機能の設計書 3.2・9.1）：固定したボタンと、右端のパズルのアイコン（押すと一覧）
+    let extensionsButton = IconButton("puzzlepiece.extension", String(localized: "拡張機能"), size: 22)
+    private let pinnedExtensions = NSStackView()
+    var onExtensionsMenu: ((NSView) -> Void)?
+    var onExtensionAction: ((UUID, NSView) -> Void)?
+    var extensionMenu: ((UUID) -> NSMenu?)?
     private let right = NSStackView()
     private let urlField = URLLabel()
     private let left = NSStackView()
@@ -260,6 +266,23 @@ final class URLBar: NSView {
     func showZoom(_ value: Double) {
         zoomBadge.isHidden = SiteZoom.isDefault(value)
         zoomBadge.text = SiteZoom.percent(value)
+    }
+
+    /// 拡張機能の並び。`hasAny` が偽ならパズルのアイコンも隠す
+    func showExtensions(pinned: [ExtensionItem], hasAny: Bool) {
+        extensionsButton.isHidden = !hasAny
+        let current = pinnedExtensions.arrangedSubviews.compactMap { $0 as? ExtensionIconButton }
+        if current.map(\.itemID) == pinned.map(\.id) {
+            for (button, item) in zip(current, pinned) { button.update(item) }
+            return
+        }
+        current.forEach { $0.removeFromSuperview() }
+        for item in pinned {
+            let button = ExtensionIconButton(item)
+            button.onClick = { [weak self] button in self?.onExtensionAction?(button.itemID, button) }
+            button.menuProvider = { [weak self, id = item.id] in self?.extensionMenu?(id) }
+            pinnedExtensions.addArrangedSubview(button)
+        }
     }
 
     /// 翻訳のボタン。訳している間は押すと原文に戻す
@@ -298,6 +321,18 @@ final class URLBar: NSView {
         right.translatesAutoresizingMaskIntoConstraints = false
         right.addArrangedSubview(zoomBadge)
         right.addArrangedSubview(translate)
+        pinnedExtensions.orientation = .horizontal
+        pinnedExtensions.spacing = 1
+        right.addArrangedSubview(pinnedExtensions)
+        extensionsButton.symbolSize = 12
+        extensionsButton.isHidden = true
+        extensionsButton.onClick = { [weak self] in
+            guard let self else { return }
+            self.onExtensionsMenu?(self.extensionsButton)
+        }
+        right.addArrangedSubview(extensionsButton)
+        // 長い URL のときは真ん中を縮める（右の列は縮めない。9.1）
+        right.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(right)
         controls.attach(to: self, group: left)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
@@ -361,6 +396,8 @@ final class URLBar: NSView {
         toggle.needsDisplay = true
         copy.needsDisplay = true
         zoomBadge.needsDisplay = true
+        extensionsButton.needsDisplay = true
+        pinnedExtensions.arrangedSubviews.forEach { $0.needsDisplay = true }
         navigation.redraw()
     }
 }

@@ -188,6 +188,7 @@ sequenceDiagram
 | DownloadManager | Services/DownloadManager.swift | TabRuntime（共有） | ダウンロード（F-16） |
 | PageTranslator・TranslationDownload | Services/PageTranslator.swift、Services/TranslationDownload.swift | TabRuntime | 翻訳（F-21） |
 | TabThumbnails | Services/TabThumbnails.swift | TabRuntime | ⌃Tab の縮小画像（F-26。メモリだけ） |
+| ExtensionService・ExtensionStore・ExtensionTab・ExtensionWindow | Services/Extensions/ | AppSession（ふだんの TabRuntime だけが使う） | 拡張機能（F-27）。プロファイルごとの WKWebExtensionController、入れる・外す、タブとウインドウを拡張機能に見せる殻。UI は UI/ExtensionsMenu.swift（URL バーと一覧）・UI/ExtensionsManager.swift（管理の画面） |
 | UnloadPolicy・CrashPolicy・PlaybackQuery | Services/UnloadPolicy.swift | TabRuntime が呼ぶ | 自動アンロード（F-11） |
 | WebKitUpdateWatcher | Services/WebKitUpdateWatcher.swift | AppDelegate | Web エンジンの更新の見張り |
 | CommandInput・CommandBarModel・SearchSuggestions | Services/ | CommandBarView | コマンドバー（F-04） |
@@ -208,6 +209,7 @@ sequenceDiagram
 | Web のページ（窓） | `createWebViewWith`（:1225-1242） | WebKit の利用者の操作の判定（`javaScriptCanOpenWindowsAutomatically = false`、Web/VamosWebView.swift:179）。確定まで URL を出さない | Browser.openTab |
 | Web のページ（ダイアログ・権限・Basic 認証・印刷） | :1179-1202、1252-1273、1278-1311、1327-1360 | 表示中のタブだけ、オリジンを示す、埋め込みの決定は保存しない | TabView.ask、Browser.setPermission |
 | Web のページ（スクリプトの知らせ） | 4.2 の 7 つの受け口 | 4.2 を参照 | 各サービス |
+| 拡張機能（WKWebExtension） | `ExtensionService` の委譲（Services/Extensions/ExtensionService.swift）と `ExtensionTab`（Services/Extensions/ExtensionAdapters.swift） | タブの移動は http・https だけ。あとから求める権限は直前 5 秒の利用者の操作のあとだけ尋ねる。native messaging は断る。`webkit-extension:` へはタブを移さない（`decidePolicyFor action`） | WebKit、Browser |
 | 利用者のキー・クリック | メインメニュー（App/MainMenu.swift）、`VamosWindow.performKeyEquivalent`、`VamosWebView.performKeyEquivalent`（Web/VamosWebView.swift:151-160） | メニューを先に通す | MainWindowController の `@objc` メソッド |
 | 利用者の入力（コマンドバー） | `CommandInput.url(for:engine:)`（Services/CommandInput.swift:8-23） | 読み込まないスキーム・ローカルのパスは開かず検索もしない（:27-29） | TabRuntime.load（`URLSchemePolicy.isLoadable` をもう一度。Services/TabRuntime.swift:537-546） |
 | ほかのアプリ（Apple Event） | `handleGetURL`（App/AppDelegate.swift:43-45）、`application(_:open:)`（:424-427） | http・https だけ（:430）、20 件まで（App/ExternalLinkRouting.swift:267）、送り元は `keySenderPIDAttr`（App/ExternalLinkRouting.swift:429-441 の `LinkSource`） | WindowManager.openExternal → ExternalLinkRouting.open |
@@ -246,6 +248,7 @@ sequenceDiagram
 | `icons/<ホスト>.png` | FaviconStore | 読み込みの完了時（7 日に 1 回まで）、ピン留め・お気に入りの先取り | メイン（画像の変換だけ `Task.detached`） | `Data.write(.atomic)`。プロファイルで分けない。履歴を消したとき・プロファイルを消したとき（`AppSession.forgetTraces`）に、どこにも使われないホストのものを消す。起動時に 60 日より古く、サイドバー・アーカイブに出ていないものを裏で消す（`FaviconStore.pruneUnused`） | 書かない（`persistent: false`） |
 | 履歴の検索の索引 | HistorySearch（CommandBarModel が候補・補完に使う） | 履歴を読み込んだときに裏で作る。消したとき（`replaceAll`）は残りからメインでその場で作り直す。記録・1 件の削除は差分（`upsert`・`remove`）として重ね、差分が 2000 件を超えたら作り直す | 読み込み時は `Task.detached`、使うのはメイン | メモリだけ。結果は全件を探すときと同じ（できるまでは全件を探す） | 使わない（プライベートは履歴がない） |
 | 縮小画像 | TabThumbnails | タブを離れるとき・一覧を出す直前 | メイン | メモリだけ 12 枚 | 自分の TabRuntime の中だけ |
+| `extensions.json`・`Extensions/<ID>/` | ExtensionStore | 入れる・外す・設定を変えたとき | メイン（写しと確かめは `Task.detached`） | `DurableFile.write`。入れるものは `Extensions/.staging-<ID>/` に写して確かめてから置く。途中の写しは次の起動で消す。読めない記録は脇へ移す | 使わない |
 | 広告ブロック `Blocker/state.json`・`raw/`・`current/`・WKContentRuleListStore | BlockerUpdater、ContentBlocker | 1 日 1 回の取り直し・初回のコンパイル | メイン（変換は `Task.detached`。Services/Blocker/BlockerUpdater.swift:197） | `.atomic`（:122、243）。新しい一式は `next/` に作ってから `current/` と入れ替える（:231-239）。コンパイル済みの規則は WebKit の `WKContentRuleListStore.default()`（Services/Blocker/ContentBlocker.swift:65） | 共有（読むだけ） |
 | サイトの権限 `permissions` | Browser.setPermission | 確認の答え | メイン → StateStore | `state.json` の一部（State/Browser.swift:808-813） | プライベートの Browser の中だけ（保存しない） |
 | サイトごとの拡大率 `Profile.zoom` | Browser.setZoom | ⌘+・⌘-・⌘0 | メイン → StateStore | `state.json` の一部（State/Browser.swift:857-875） | `transientZoom` にだけ（Services/TabRuntime.swift:498-501） |
@@ -347,7 +350,8 @@ flowchart LR
 3. **WebKit の委譲**：移動・応答・窓・ダウンロード・ダイアログ・権限・Basic 認証・印刷。すべて表示中のタブか、利用者の操作の印で絞る（3.1）。Basic 認証は要求元が一番上のページと同じオリジンのときだけ（Services/TabRuntime.swift:1173-1192）。
 4. **ほかのアプリ**：GetURL の URL は http・https だけ、20 件まで。送り元のバンドル ID は振り分けの特徴にしか使わない。
 5. **ネットワーク**：広告ブロックのリスト（20 MB まで・`trusted-` は同梱のドメインだけ）、ファビコン（1 MB・画素数の上限）、oEmbed（64 KB）、検索候補（Services/SearchSuggestions.swift）。どれも Cookie を持たない一時のセッション。
-6. **利用者が選んだファイル**：Arc のフォルダ（JSON と SQLite の履歴）、パスワードの CSV。サンドボックスの「利用者が選んだもの」の権限で読む。
+6. **利用者が選んだファイル**：Arc のフォルダ（JSON と SQLite の履歴）、Chrome のプロファイル（ブックマーク・履歴・拡張機能）、拡張機能のフォルダ、パスワードの CSV。Arc と Chrome のフォルダは読むだけの一時的な例外の権限で、ほかは「利用者が選んだもの」の権限で読む。拡張機能は写してから確かめる（リンク・大きさ・数・深さ。Services/Extensions/ExtensionStore.swift）。
+10. **拡張機能**：入れた拡張機能は、許したサイトのページを読み書きでき、WebKit の API でタブを操作できる。ふだんのタブだけに付け（プライベートには付けない）、プロファイルごとにコントローラとデータを分ける。拡張機能のスクリプトは自分の世界で動き、Vamos の受け口は見えない（VamosTests/ExtensionServiceTests.swift）。
 7. **保存したファイル自身**：state.json などは壊れていることを前提に読む（拾い読み・控え。Services/StateStore.swift:76-132、State/StateSalvage.swift）。
 8. **ページが開くほかのアプリ**：http・https・about・blob 以外は、表示中のタブで渡す先のアプリを示して確認する（Services/TabRuntime.swift:1205-1216）。
 9. **起動の引数**：`-VamosUITest` があると、状態を一時フォルダに置き、データストアをメモリだけにし、`tmp/VamosBlockerOverride/` の規則を読む（Services/StateStore.swift:46、59-63、Services/TabRuntime.swift:110、Services/Blocker/ContentBlocker.swift:147）。`StateStore.isUITest` は `#if DEBUG` の中だけで引数を見るので、Release では効かない（UI テストの scheme は Debug で動かす）。

@@ -10,6 +10,10 @@ final class AppSession {
     let history: HistoryStore
     /// 外部リンクの振り分け（9.15）
     let routing: ExternalLinkRouting
+    /// 拡張機能（拡張機能の設計書）
+    let extensions: ExtensionService
+    /// 拡張機能の後始末のため、前に見たプロファイル（ID → データストアの ID）
+    private var knownProfiles: [UUID: UUID]
     /// 起動時に画面へ出す知らせ（控えから読んだなど）
     let notice: String?
     /// 新しい版の Vamos が書いた状態だった（読まず、何も書かない。アプリは知らせて終わる）
@@ -35,6 +39,11 @@ final class AppSession {
         self.runtime = runtime
         self.history = history
         routing = ExternalLinkRouting(router: SpaceRouter(file: store.directory.appending(path: "routing.json")), browser: browser, runtime: runtime)
+        extensions = ExtensionService(store: ExtensionStore(stateDirectory: store.directory), browser: browser)
+        knownProfiles = Dictionary(loaded.state.profiles.map { ($0.id, $0.dataStoreID) }, uniquingKeysWith: { a, _ in a })
+        extensions.runtime = runtime
+        extensions.dataStore = { [weak runtime] id in runtime?.dataStoreForExtensions(id) ?? .nonPersistent() }
+        runtime.extensions = extensions
         let notices = [loaded.notice, runtime.passkeys.store.notice, runtime.passwords.store.notice].compactMap { $0 }
         notice = notices.isEmpty ? nil : notices.joined(separator: "\n")
         newerVersion = loaded.newerVersion
@@ -89,6 +98,12 @@ final class AppSession {
         case .changed:
             runtime.applyInspectable()
             applyContentBlockerSetting()
+            // プロファイルが増えた：「すべてのプロファイル」の拡張機能を入れる（拡張機能の設計書 7.5）
+            let profiles = Dictionary(browser.state.profiles.map { ($0.id, $0.dataStoreID) }, uniquingKeysWith: { a, _ in a })
+            if Set(profiles.keys) != Set(knownProfiles.keys.filter { profiles[$0] != nil }) || profiles.count != knownProfiles.count {
+                knownProfiles = profiles
+                extensions.syncAll()
+            }
             routing.stateChanged()
             onChanged?()
         case .preload(let id): runtime.preload(id)
@@ -99,6 +114,8 @@ final class AppSession {
             history.clear(profileID: id, source: .profileRemoved)
             runtime.passkeys.store.deleteAll(profileID: id)
             runtime.passwords.store.deleteAll(profileID: id)
+            let dataStoreID = knownProfiles.removeValue(forKey: id)
+            Task { [extensions] in await extensions.profileRemoved(id, dataStoreID: dataStoreID) }
         case .blockerExceptionsChanged: runtime.refreshBlocker()
         case .zoomChanged(let profileID, let host): runtime.applyZoom(profileID: profileID, host: host)
         }

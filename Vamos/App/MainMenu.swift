@@ -175,6 +175,8 @@ enum MainMenu {
         menu.addItem(standard(String(localized: "しまう"), #selector(NSWindow.performMiniaturize(_:)), "m"))
         menu.addItem(standard(String(localized: "拡大／縮小"), #selector(NSWindow.performZoom(_:))))
         menu.addItem(.separator())
+        menu.addItem(item(String(localized: "拡張機能"), "showExtensions:", "e", [.command, .shift]))       // F-27
+        menu.addItem(.separator())
         menu.addItem(standard(String(localized: "すべてを手前に移動"), #selector(NSApplication.arrangeInFront(_:))))
         return menu
     }

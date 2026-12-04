@@ -24,6 +24,16 @@
         }
       }
     },
+    "%@ から外しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from %@?"
+          }
+        }
+      }
+    },
     "%@ がファイル「%@」をダウンロードしようとしています。" : {
       "localizations" : {
         "en" : {
@@ -244,12 +254,38 @@
         }
       }
     },
+    "%@ のページを読み、書き換える" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and change pages on %@"
+          }
+        }
+      }
+    },
     "%@ の埋め込みページ" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Embedded page from %@"
+          }
+        }
+      }
+    },
+    "%@ ほか %lld 件のページを読み、書き換える" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and change pages on %1$@ and %2$lld more"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ほか %2$lld 件のページを読み、書き換える"
           }
         }
       }
@@ -402,6 +438,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@・%2$@ に作成"
+          }
+        }
+      }
+    },
+    "%@・すべてのプロファイル" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · All profiles"
           }
         }
       }
@@ -724,6 +770,16 @@
         }
       }
     },
+    "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adds Arc's Spaces, pinned tabs, today's tabs, favorites, profiles and history to what you have now"
+          }
+        }
+      }
+    },
     "Arc の Space・ピン留め・今日のタブ・お気に入り・プロファイル・履歴を、今の内容に足します。Arc のフォルダを選んでください" : {
       "localizations" : {
         "en" : {
@@ -754,12 +810,122 @@
         }
       }
     },
+    "Chrome から" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From Chrome"
+          }
+        }
+      }
+    },
+    "Chrome から取り込みますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Chrome?"
+          }
+        }
+      }
+    },
+    "Chrome から取り込む" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Chrome"
+          }
+        }
+      }
+    },
+    "Chrome から取り込む…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from Chrome…"
+          }
+        }
+      }
+    },
+    "Chrome から引っ越す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move from Chrome"
+          }
+        }
+      }
+    },
     "Chrome で開く" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open in Chrome"
+          }
+        }
+      }
+    },
+    "Chrome に入っている拡張機能が見つかりません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No extensions were found in Chrome."
+          }
+        }
+      }
+    },
+    "Chrome のフォルダ（Google の中の Chrome）を選んでください" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Chrome's folder (Chrome inside Google)"
+          }
+        }
+      }
+    },
+    "Chrome のプロファイルが見つかりません。Chrome のフォルダを選んでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Chrome profiles were found. Choose Chrome's folder."
+          }
+        }
+      }
+    },
+    "Chrome のプロファイルごとに Space を作り、テーマカラー・ブックマーク・サイトの拡大率・履歴を足します。パスワードとサイトの許可は移しません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creates a Space for each Chrome profile and adds its theme color, bookmarks, site zoom and history. Passwords and site permissions are not moved"
+          }
+        }
+      }
+    },
+    "Chrome のプロファイルは、すべて前に取り込んであります。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Chrome profiles have already been imported."
+          }
+        }
+      }
+    },
+    "Cookie を読み書きする" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and change cookies"
           }
         }
       }
@@ -1082,6 +1248,26 @@
         }
       }
     },
+    "URL バーから外す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin from URL Bar"
+          }
+        }
+      }
+    },
+    "URL バーに固定する" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin to URL Bar"
+          }
+        }
+      }
+    },
     "URL バーを常に表示" : {
       "localizations" : {
         "en" : {
@@ -1240,6 +1426,26 @@
         }
       }
     },
+    "manifest.json がありません。拡張機能のフォルダ（manifest.json のあるフォルダ）を選んでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no manifest.json. Choose the extension's folder (the one containing manifest.json)."
+          }
+        }
+      }
+    },
+    "manifest.json が大きすぎます（1 MB まで）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "manifest.json is too large (1 MB max)."
+          }
+        }
+      }
+    },
     "settings.welcome.show" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -1293,6 +1499,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "⌘Y opens the Library: history, downloads, and archive together"
+          }
+        }
+      }
+    },
+    "「%@」から「%@」を外しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove “%2$@” from “%1$@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」から「%2$@」を外しますか？"
+          }
+        }
+      }
+    },
+    "「%@」から外しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from “%@”?"
+          }
+        }
+      }
+    },
+    "「%@」が次を求めています" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is asking for the following"
           }
         }
       }
@@ -1409,6 +1651,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@” is a type of file that can run commands or apps on your Mac when opened. Don’t save it unless it comes from a site you trust."
+          }
+        }
+      }
+    },
+    "「%@」を使うプロファイル" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiles that use “%@”"
+          }
+        }
+      }
+    },
+    "「%@」を入れますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add “%@”?"
+          }
+        }
+      }
+    },
+    "「%@」を読み込み直しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload “%@”?"
+          }
+        }
+      }
+    },
+    "「Chrome から取り込む…」か「フォルダから読み込む…」で入れます。プライベートウインドウでは拡張機能は動きません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add one with “Import from Chrome…” or “Load from Folder…”. Extensions don't run in private windows."
           }
         }
       }
@@ -1553,6 +1835,16 @@
         }
       }
     },
+    "このサイトで動いているもの" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running on This Site"
+          }
+        }
+      }
+    },
     "このサイトで広告ブロックを入れる" : {
       "localizations" : {
         "en" : {
@@ -1623,12 +1915,32 @@
         }
       }
     },
+    "このプロファイルでの設定と保存したデータも消えます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its settings and saved data in this profile will also be deleted."
+          }
+        }
+      }
+    },
     "このプロファイルで見たページの記録と、閉じたタブ（アーカイブ）、サイトごとの拡大率を消します。ほかで使っていないサイトのアイコン、Arc から取り込んだときの写し、状態の古い控えも消します。外部リンクの振り分けで学習した内容もリセットします。元には戻せません。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deletes the pages you visited in this profile, its closed tabs (Archive) and its per-site zoom levels. Site icons no longer used elsewhere, the copy kept from an Arc import and older backups of the browser state are deleted too. What external link routing has learned is also reset. This can't be undone."
+          }
+        }
+      }
+    },
+    "このプロファイルには拡張機能がありません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This profile has no extensions"
           }
         }
       }
@@ -1843,12 +2155,42 @@
         }
       }
     },
+    "すべてのサイトのページを読み、書き換える（入力したパスワードも読めます）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and change pages on all sites (including passwords you type)"
+          }
+        }
+      }
+    },
+    "すべてのプロファイル" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All profiles"
+          }
+        }
+      }
+    },
     "すべてのプロファイルに共通" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shared by All Profiles"
+          }
+        }
+      }
+    },
+    "すべてのプロファイル（あとで作るものにも入る）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All profiles (including ones you create later)"
           }
         }
       }
@@ -1889,6 +2231,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear All…"
+          }
+        }
+      }
+    },
+    "その他のブックマーク" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other Bookmarks"
+          }
+        }
+      }
+    },
+    "できること" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What It Can Do"
+          }
+        }
+      }
+    },
+    "できること：" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It will be able to:"
           }
         }
       }
@@ -1943,6 +2315,16 @@
         }
       }
     },
+    "ふつうのファイルでないものを含んでいます（%@）。安全のため入れません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It contains something that isn't a regular file (%@). It won't be added, for safety."
+          }
+        }
+      }
+    },
     "ほかのアプリでリンクを開いたとき、Vamos で開くようにします。macOS が確かめの画面を出します。" : {
       "localizations" : {
         "en" : {
@@ -1973,12 +2355,42 @@
         }
       }
     },
+    "ほかのアプリとの連携を使うため、Vamos では動かない部分があります" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses communication with other apps, so some parts won't work in Vamos"
+          }
+        }
+      }
+    },
+    "ほかのアプリと連携する（Vamos では使えません）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Communicate with other apps (not available in Vamos)"
+          }
+        }
+      }
+    },
     "ほかのウィンドウで表示中のページ" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Page shown in another window"
+          }
+        }
+      }
+    },
+    "ほかの拡張機能" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other Extensions"
           }
         }
       }
@@ -2163,6 +2575,16 @@
         }
       }
     },
+    "オプション…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Options…"
+          }
+        }
+      }
+    },
     "カット" : {
       "localizations" : {
         "en" : {
@@ -2209,6 +2631,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear"
+          }
+        }
+      }
+    },
+    "クリップボードに書く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write to the clipboard"
+          }
+        }
+      }
+    },
+    "クリップボードを読む" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read the clipboard"
           }
         }
       }
@@ -2299,6 +2741,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Site Permissions"
+          }
+        }
+      }
+    },
+    "サイトへのアクセス" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Site Access"
           }
         }
       }
@@ -2409,6 +2861,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shortcuts"
+          }
+        }
+      }
+    },
+    "シンボリックリンクかエイリアスを含んでいます（%@）。安全のため入れません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It contains a symbolic link or alias (%@). It won't be added, for safety."
           }
         }
       }
@@ -2569,6 +3031,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Data Location"
+          }
+        }
+      }
+    },
+    "データを保存する" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Store data"
           }
         }
       }
@@ -2829,6 +3301,16 @@
         }
       }
     },
+    "ファイルが多すぎます（20,000 個まで）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many files (20,000 max)."
+          }
+        }
+      }
+    },
     "ファイルだけを選んだため、プロファイルの名前と履歴は読めません。Arc のフォルダを選ぶと読めます。" : {
       "localizations" : {
         "en" : {
@@ -2889,6 +3371,36 @@
         }
       }
     },
+    "フォルダから" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From a folder"
+          }
+        }
+      }
+    },
+    "フォルダから読み込む…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load from Folder…"
+          }
+        }
+      }
+    },
+    "フォルダの入れ子が深すぎます（32 段まで）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folders are nested too deeply (32 levels max)."
+          }
+        }
+      }
+    },
     "フォルダを削除" : {
       "localizations" : {
         "en" : {
@@ -2919,12 +3431,58 @@
         }
       }
     },
+    "ブックマーク %lld 件（フォルダ %lld 個）、サイトの拡大率 %lld 件、履歴 %lld 件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld bookmarks (%2$lld folders), %3$lld site zoom levels, %4$lld history items"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブックマーク %1$lld 件（フォルダ %2$lld 個）、サイトの拡大率 %3$lld 件、履歴 %4$lld 件"
+          }
+        }
+      }
+    },
+    "ブックマークバー" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bookmarks Bar"
+          }
+        }
+      }
+    },
+    "ブックマークバーの先頭 %lld 件をピン留めにし、残りはフォルダ「ブックマークバー」に入れます。パスワード・サイトの許可・ログインの状態・拡張機能は移しません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The first %lld items on the bookmarks bar become pinned tabs; the rest go into a “Bookmarks Bar” folder. Passwords, site permissions, sign-ins and extensions are not moved."
+          }
+        }
+      }
+    },
     "プライベート" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Private"
+          }
+        }
+      }
+    },
+    "プライベートウインドウでは動きません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doesn't run in private windows."
           }
         }
       }
@@ -2945,6 +3503,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete the profile “%@”?"
+          }
+        }
+      }
+    },
+    "プロファイルごとに入れ、オン・オフ・外すを選びます（⌘⇧E）。プライベートウインドウでは動きません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add extensions per profile and turn them on, off or remove them (⌘⇧E). They don't run in private windows"
           }
         }
       }
@@ -2979,12 +3547,32 @@
         }
       }
     },
+    "プロファイル：%@（それぞれ Space を 1 つ作り、テーマカラーを移します）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiles: %@ (creates one Space for each and brings over its theme color)"
+          }
+        }
+      }
+    },
     "ページで ⌘+ / ⌘- を押すと、そのサイトの拡大率を覚えます。⌘0 で 100% に戻します" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Press ⌘+ or ⌘- on a page and Vamos remembers the zoom for that site. ⌘0 resets it to 100%"
+          }
+        }
+      }
+    },
+    "ページにスクリプトを入れる" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inject scripts into pages"
           }
         }
       }
@@ -3075,6 +3663,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The language of menus, settings, and other text. Takes effect the next time you open Vamos"
+          }
+        }
+      }
+    },
+    "モバイルのブックマーク" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mobile Bookmarks"
           }
         }
       }
@@ -3329,6 +3927,36 @@
         }
       }
     },
+    "使うプロファイル" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiles"
+          }
+        }
+      }
+    },
+    "使うプロファイル…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiles…"
+          }
+        }
+      }
+    },
+    "使うプロファイル：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profiles: %@"
+          }
+        }
+      }
+    },
     "使っている Space なし" : {
       "localizations" : {
         "en" : {
@@ -3429,6 +4057,36 @@
         }
       }
     },
+    "信頼できる拡張機能だけを入れてください。許したサイトのページでは、拡張機能は何でもできます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only add extensions you trust. On sites you allow, an extension can do anything on the page."
+          }
+        }
+      }
+    },
+    "元のフォルダ：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source folder: %@"
+          }
+        }
+      }
+    },
+    "入れてあります" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added"
+          }
+        }
+      }
+    },
     "入れない" : {
       "localizations" : {
         "en" : {
@@ -3439,12 +4097,32 @@
         }
       }
     },
+    "入れられる拡張機能は 200 個までです。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can add up to 200 extensions."
+          }
+        }
+      }
+    },
     "入れる" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fill"
+          }
+        }
+      }
+    },
+    "入れるものにチェックを付けてください。それぞれ、下に書いたことができるようになります。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the ones to add. Each will be able to do what's listed below it."
           }
         }
       }
@@ -3495,6 +4173,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close Split View"
+          }
+        }
+      }
+    },
+    "切ると、どのサイトでも広告を止めません。拡張機能の広告ブロックだけを使うときに" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, ads aren't blocked on any site. Use this when you rely on an ad-blocking extension instead"
           }
         }
       }
@@ -3721,6 +4409,16 @@
         }
       }
     },
+    "取り込めるものがありません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing to Import"
+          }
+        }
+      }
+    },
     "取れなかったリスト：%@" : {
       "localizations" : {
         "en" : {
@@ -3737,6 +4435,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open it with “Inspect Element” in the context menu or “Open Web Inspector” in the View menu (⌥⌘I)"
+          }
+        }
+      }
+    },
+    "右クリックのメニューに項目を足す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add items to the right-click menu"
           }
         }
       }
@@ -3817,6 +4525,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rename"
+          }
+        }
+      }
+    },
+    "外したプロファイルでの設定と保存したデータが消えます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings and saved data in the removed profiles will be deleted."
+          }
+        }
+      }
+    },
+    "外す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove"
+          }
+        }
+      }
+    },
+    "外す…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove…"
           }
         }
       }
@@ -4013,6 +4751,16 @@
         }
       }
     },
+    "広告ブロックを使う" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Ad Blocking"
+          }
+        }
+      }
+    },
     "広告ブロックを入れ直す" : {
       "localizations" : {
         "en" : {
@@ -4063,6 +4811,26 @@
         }
       }
     },
+    "押したときだけ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On click"
+          }
+        }
+      }
+    },
+    "押したときに、そのタブのページを読み書きする" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and change the current tab's page when you click it"
+          }
+        }
+      }
+    },
     "拡大" : {
       "localizations" : {
         "en" : {
@@ -4099,6 +4867,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zoom"
+          }
+        }
+      }
+    },
+    "拡張機能" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extensions"
+          }
+        }
+      }
+    },
+    "拡張機能が大きすぎます（200 MB まで）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The extension is too large (200 MB max)."
+          }
+        }
+      }
+    },
+    "拡張機能として読めません：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't read this as an extension: %@"
+          }
+        }
+      }
+    },
+    "拡張機能のファイルを写せませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't copy the extension's files."
+          }
+        }
+      }
+    },
+    "拡張機能のフォルダ（manifest.json のあるフォルダ）を選んでください" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the extension's folder (the one containing manifest.json)"
+          }
+        }
+      }
+    },
+    "拡張機能の記録を読めなかったため、拡張機能を外した状態で始めました。ファイルは残してあります。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the extension records, so Vamos started without extensions. The file has been kept."
+          }
+        }
+      }
+    },
+    "拡張機能を管理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Extensions"
+          }
+        }
+      }
+    },
+    "拡張機能を管理…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Extensions…"
           }
         }
       }
@@ -4189,6 +5037,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This data is from a newer version of Vamos"
+          }
+        }
+      }
+    },
+    "新しく入れたプロファイルでは、拡張機能の設定は引き継がず、はじめから始まります。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In newly added profiles, the extension starts fresh without carrying over settings."
           }
         }
       }
@@ -4463,6 +5321,26 @@
         }
       }
     },
+    "求めたサイトすべて" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On all requested sites"
+          }
+        }
+      }
+    },
+    "決まった時刻に動く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run at scheduled times"
+          }
+        }
+      }
+    },
     "消す" : {
       "localizations" : {
         "en" : {
@@ -4489,6 +5367,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You're all set"
+          }
+        }
+      }
+    },
+    "特別な権限はありません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No special permissions"
           }
         }
       }
@@ -4549,6 +5437,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear Finished"
+          }
+        }
+      }
+    },
+    "絞り込み" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter"
           }
         }
       }
@@ -4793,6 +5691,26 @@
         }
       }
     },
+    "読み込み直す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        }
+      }
+    },
+    "読み込み直す拡張機能のフォルダを選んでください" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the folder of the extension to reload"
+          }
+        }
+      }
+    },
     "読み込む" : {
       "localizations" : {
         "en" : {
@@ -4823,12 +5741,52 @@
         }
       }
     },
+    "警告：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warning: %@"
+          }
+        }
+      }
+    },
+    "通信を止める・書き換える" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Block or modify network requests"
+          }
+        }
+      }
+    },
+    "通信・ページの移動を見る" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See network requests and navigation"
+          }
+        }
+      }
+    },
     "通知" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "notifications"
+          }
+        }
+      }
+    },
+    "通知を出す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show notifications"
           }
         }
       }
@@ -4873,6 +5831,16 @@
         }
       }
     },
+    "選んだプロファイルだけ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only selected profiles"
+          }
+        }
+      }
+    },
     "選んだプロファイルを削除（使っている Space があると削除できません）" : {
       "localizations" : {
         "en" : {
@@ -4913,6 +5881,16 @@
         }
       }
     },
+    "開いているタブの URL と題名を見る" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See the URLs and titles of open tabs"
+          }
+        }
+      }
+    },
     "開いているタブは元に戻りますが、プライベートウィンドウは閉じて元に戻りません。" : {
       "localizations" : {
         "en" : {
@@ -4929,6 +5907,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open"
+          }
+        }
+      }
+    },
+    "開く…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open…"
           }
         }
       }

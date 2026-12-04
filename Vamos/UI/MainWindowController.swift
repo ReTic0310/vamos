@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 
 /// ウィンドウ 1 枚（10.1、9.16）。サイドバーの中身はすべてのウィンドウで共通で、表示する Space・選んでいるタブ・分割・
@@ -215,6 +216,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         findBar.isHidden = true
         sidebar.downloadsButton.downloads = runtime.downloads
         urlBar.onTranslate = { [weak self] in self?.translatePage(nil) }
+        urlBar.onExtensionsMenu = { [weak self] anchor in self?.showExtensionsMenu(anchor) }
+        urlBar.onExtensionAction = { [weak self] id, anchor in self?.runExtension(id, anchor: anchor) }
+        urlBar.extensionMenu = { [weak self] id in self?.extensionContextMenu(id) }
         urlBar.onResetZoom = { [weak self] in self?.actualSize(nil) }
         findBar.onClose = { [weak self] in self?.closeFindBar(focusPage: true) }
 
@@ -313,6 +317,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         urlBar.show(selected.flatMap { snapshots[$0]?.url } ?? browser.selectedTab?.url)
         updateTranslateButton()
         updateZoomBadge()
+        updateExtensions()
         findBar.render()
         // 選んでいるタブが変わったときに加え、同じタブでも Web 表示が替わった（アンロードして作り直した、ほかのウィンドウへ移った）ら閉じる。
         // 古い Web 表示を指したまま検索しない
@@ -651,6 +656,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             guard let self, !Task.isCancelled, NSEvent.pressedMouseButtons == 0, let window = self.window else { return }
             let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if self.urlBar.frame.union(self.topEdge.frame).contains(point) { return self.scheduleURLBarHide() }
+            // 拡張機能の一覧・ポップアップを出している間は隠さない（拡張機能の設計書 3.2）
+            if self.extensionsPopover?.isShown == true || self.runtime.extensions?.isPopupShown == true { return self.scheduleURLBarHide() }
             self.hideURLBar()
         }
     }
@@ -732,6 +739,128 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func changeZoom(_ change: TabRuntime.ZoomChange) {
         guard let id = browser.selectedTabID, runtime.webView(for: id) != nil else { return }
         runtime.changeZoom(id, change)
+    }
+
+    // MARK: - 拡張機能（拡張機能の設計書 3.2・9.1）
+
+    private var extensionsPopover: NSPopover?
+    private let extensionsMenu = ExtensionsMenuModel()
+    private var lastExtensionTab: UUID?
+
+    /// ポップアップを出す位置の既定（パズルのアイコン）
+    var extensionsAnchor: NSView? { urlBar.extensionsButton.isHidden || urlBar.isHidden ? nil : urlBar.extensionsButton }
+
+    /// 今のウインドウのプロファイル（選んでいるタブ、なければ表示中の Space）
+    var extensionProfileID: UUID {
+        browser.selectedTabID.flatMap(browser.state.profileID(ofTab:)) ?? browser.activeSpace.profileID
+    }
+
+    private func extensionItems() -> [ExtensionItem] {
+        guard !isPrivate, let service = runtime.extensions else { return [] }
+        let profileID = extensionProfileID
+        let tabID = browser.selectedTabID
+        return service.contexts(for: profileID).map { record, context in
+            let action = tabID.flatMap { service.action(record.id, tab: $0) } ?? context.action(for: nil)
+            let size = CGSize(width: 16, height: 16)
+            return ExtensionItem(
+                id: record.id, name: context.webExtension.displayShortName ?? context.webExtension.displayName ?? record.name,
+                icon: action?.icon(for: size) ?? context.webExtension.icon(for: size),
+                badge: action?.badgeText ?? "", enabled: action?.isEnabled ?? true,
+                pinned: record.settings(for: profileID)?.pinned ?? false,
+                active: service.isActive(record.id, tab: tabID), hasOptions: context.optionsPageURL != nil,
+                siteAccess: record.settings(for: profileID)?.siteAccess ?? .requested
+            )
+        }
+    }
+
+    func updateExtensions() {
+        guard !isPrivate, let service = runtime.extensions else {
+            urlBar.showExtensions(pinned: [], hasAny: false)
+            return
+        }
+        let items = extensionItems()
+        urlBar.showExtensions(pinned: items.filter(\.pinned), hasAny: !items.isEmpty)
+        if extensionsPopover?.isShown == true, extensionsMenu.items != items { extensionsMenu.items = items }
+        let selected = browser.selectedTabID
+        if selected != lastExtensionTab, window?.isKeyWindow == true || lastExtensionTab == nil {
+            if let selected { service.tabActivated(selected, previous: lastExtensionTab) }
+            lastExtensionTab = selected
+        }
+    }
+
+    private func showExtensionsMenu(_ anchor: NSView) {
+        if let popover = extensionsPopover, popover.isShown {
+            popover.close()
+            return
+        }
+        guard let service = runtime.extensions else { return }
+        let profileID = extensionProfileID
+        extensionsMenu.items = extensionItems()
+        extensionsMenu.onRun = { [weak self] id in
+            self?.extensionsPopover?.close()
+            self?.runExtension(id, anchor: self?.urlBar.extensionsButton)
+        }
+        extensionsMenu.onPin = { [weak service] id, pinned in service?.setPinned(id, pinned, profileID: profileID) }
+        extensionsMenu.onOptions = { [weak self, weak service] id in
+            self?.extensionsPopover?.close()
+            service?.openOptions(id, profileID: profileID)
+        }
+        extensionsMenu.onSiteAccess = { [weak service] id, access in service?.setSiteAccess(id, access, profileID: profileID) }
+        extensionsMenu.onRemove = { [weak self] id in
+            self?.extensionsPopover?.close()
+            self?.confirmRemoveExtension(id, profileID: profileID)
+        }
+        extensionsMenu.onManage = { [weak self] in
+            self?.extensionsPopover?.close()
+            NSApp.sendAction(#selector(AppDelegate.showExtensions(_:)), to: nil, from: nil)
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ExtensionsMenuView(model: extensionsMenu))
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        extensionsPopover = popover
+    }
+
+    private func runExtension(_ id: UUID, anchor: NSView?) {
+        runtime.extensions?.performAction(id, tab: browser.selectedTabID, anchor: anchor)
+    }
+
+    private func extensionContextMenu(_ id: UUID) -> NSMenu? {
+        guard let service = runtime.extensions, let item = extensionItems().first(where: { $0.id == id }) else { return nil }
+        let profileID = extensionProfileID
+        let menu = NSMenu()
+        if item.hasOptions {
+            menu.addItem(ClosureMenuItem(String(localized: "オプション…")) { [weak service] in service?.openOptions(id, profileID: profileID) })
+        }
+        let access = NSMenu()
+        let requested = ClosureMenuItem(String(localized: "求めたサイトすべて")) { [weak service] in service?.setSiteAccess(id, .requested, profileID: profileID) }
+        requested.state = item.siteAccess == .requested ? .on : .off
+        let onClick = ClosureMenuItem(String(localized: "押したときだけ")) { [weak service] in service?.setSiteAccess(id, .onClick, profileID: profileID) }
+        onClick.state = item.siteAccess == .onClick ? .on : .off
+        access.addItem(requested)
+        access.addItem(onClick)
+        let accessItem = NSMenuItem(title: String(localized: "サイトへのアクセス"), action: nil, keyEquivalent: "")
+        accessItem.submenu = access
+        menu.addItem(accessItem)
+        menu.addItem(ClosureMenuItem(String(localized: "URL バーから外す")) { [weak service] in service?.setPinned(id, false, profileID: profileID) })
+        menu.addItem(ClosureMenuItem(String(localized: "拡張機能を管理…")) { NSApp.sendAction(#selector(AppDelegate.showExtensions(_:)), to: nil, from: nil) })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem(String(localized: "外す…")) { [weak self] in self?.confirmRemoveExtension(id, profileID: profileID) })
+        return menu
+    }
+
+    private func confirmRemoveExtension(_ id: UUID, profileID: UUID) {
+        guard let service = runtime.extensions, let record = service.store.record(id), let window else { return }
+        let alert = NSAlert()
+        let profile = browser.state.profile(profileID)?.name ?? ""
+        alert.messageText = String(localized: "「\(profile)」から「\(record.name)」を外しますか？")
+        alert.informativeText = String(localized: "このプロファイルでの設定と保存したデータも消えます。")
+        alert.addButton(withTitle: String(localized: "外す"))
+        alert.addButton(withTitle: String(localized: "キャンセル"))
+        alert.beginSheetModal(for: window) { [weak service] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { await service?.remove(id, from: profileID) }
+        }
     }
 
     private func updateZoomBadge() {

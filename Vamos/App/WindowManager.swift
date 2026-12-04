@@ -17,6 +17,8 @@ final class WindowManager {
     var isTerminating = false
     /// 状態が変わった（設定のウィンドウを描き直す）
     var onChanged: (() -> Void)?
+    /// 拡張機能が変わった（管理の画面を描き直す）
+    var onExtensionsChanged: (() -> Void)?
 
     private var browser: Browser { session.browser }
     private var runtime: TabRuntime { session.runtime }
@@ -32,6 +34,12 @@ final class WindowManager {
             self?.onChanged?()
         }
         // ふだんのダウンロードの一覧（プライベートウィンドウは自分の一覧を持つ。9.17）
+        // 拡張機能が変わったら、URL バーのボタンを描き直す（拡張機能の設計書 3.2）
+        session.extensions.windows = self
+        session.extensions.onChange = { [weak self] in
+            self?.normalControllers.forEach { $0.updateExtensions() }
+            self?.onExtensionsChanged?()
+        }
         runtime.downloads.onChange = { [weak self] in self?.normalControllers.forEach { $0.downloadsChanged() } }
         runtime.downloads.onNotice = { [weak self] text in
             let key = self?.keyController
@@ -150,6 +158,7 @@ final class WindowManager {
             let id = ObjectIdentifier(controller)
             self.keyOrder.removeAll { $0 == id }
             self.keyOrder.append(id)
+            if !controller.isPrivate { self.session.extensions.windowFocused(controller.windowID) }
         }
         controllers.append(controller)
         keyOrder.append(ObjectIdentifier(controller))
@@ -166,6 +175,7 @@ final class WindowManager {
         keyOrder.removeAll { $0 == ObjectIdentifier(controller) }
         controller.onClose = nil
         controller.onBecomeKey = nil
+        if !controller.isPrivate { session.extensions.windowClosed(controller.windowID) }
         if controller.isPrivate {
             privateSessions.removeValue(forKey: ObjectIdentifier(controller))?.close()
         } else if !isTerminating {

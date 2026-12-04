@@ -586,6 +586,13 @@ struct AdvancedSettingsView: View {
                     SmallToggle(isOn: Binding(get: { model.webInspector }, set: { model.webInspector = $0 }))
                 }
             }
+            BoxHead(text: String(localized: "拡張機能"))
+            Panel {
+                SettingRow(title: String(localized: "拡張機能を管理"), note: String(localized: "プロファイルごとに入れ、オン・オフ・外すを選びます（⌘⇧E）。プライベートウインドウでは動きません"),
+                           tile: ("puzzlepiece.extension.fill", Color(red: 0.965, green: 0.584, blue: 0.184))) {
+                    Button(String(localized: "開く…")) { NSApp.sendAction(#selector(AppDelegate.showExtensions(_:)), to: nil, from: nil) }
+                }
+            }
             BoxHead(text: String(localized: "広告ブロック"))
             Panel {
                 SettingRow(title: String(localized: "広告ブロックを使う"), note: String(localized: "切ると、どのサイトでも広告を止めません。拡張機能の広告ブロックだけを使うときに"),

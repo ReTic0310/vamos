@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 開いているウィンドウ（9.16、9.17）
     private(set) var windows: WindowManager?
     private var settings: SettingsWindowController?
+    private var extensionsManager: ExtensionsManagerWindowController?
     private var archiveTask: Task<Void, Never>?
     /// 起動のあとの、通知を許可したタブの先読み（9.4）
     private var notificationPreload: Task<Void, Never>?
@@ -114,7 +115,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 60 日開いていないサイトのアイコンを消す（サイドバー・アーカイブに出ているものは残す。7.4）
         if session.newerVersion == nil { favicons.pruneUnused(keeping: browser.state.iconFileNames) }
         let windows = WindowManager(session: session, favicons: favicons)
-        windows.onChanged = { [weak self] in self?.settings?.model.refresh() }
+        windows.onChanged = { [weak self] in
+            self?.settings?.model.refresh()
+            self?.extensionsManager?.model.refresh()
+        }
+        windows.onExtensionsChanged = { [weak self] in self?.extensionsManager?.model.refresh() }
+        // 拡張機能（F-27）：入れたものを読み、プロファイルごとに動かす。UI テストでは読まない
+        session.extensions.promptWindow = { [weak windows] in NSApp.keyWindow ?? windows?.frontNormalController?.window }
+        if !StateStore.isUITest { Task { await session.extensions.start() } }
         // 外部リンクの振り分け（9.15）：動画の題名・チャンネルと会議の予定を手がかりにし、決めかねたら Apple Intelligence に聞く。何も知らせない
         let router = session.routing.router
         let fetcher = RoutingContentFetcher(calendarEnabled: { [weak router] in router?.calendarEnabled ?? false })
@@ -257,6 +265,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
+    }
+
+    /// 「拡張機能を管理…」（拡張機能の設計書 3.3）。今のタブのプロファイルで開く
+    @objc func showExtensions(_ sender: Any?) {
+        guard let session, let browser else { return }
+        let profileID = windows?.frontNormalController?.extensionProfileID ?? browser.state.profiles[0].id
+        if extensionsManager == nil {
+            extensionsManager = ExtensionsManagerWindowController(model: ExtensionsManagerModel(service: session.extensions, browser: browser, profileID: profileID))
+        } else if extensionsManager?.window?.isVisible != true {
+            extensionsManager?.model.profileID = profileID
+        }
+        extensionsManager?.model.refresh()
+        extensionsManager?.showWindow(nil)
+        NSApp.activate()
     }
 
     /// 「パスワードを管理…」（9.7）。設定のパスワードのタブを、今のタブのプロファイルで開く

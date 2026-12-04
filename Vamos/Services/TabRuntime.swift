@@ -48,6 +48,8 @@ final class TabRuntime: NSObject {
     private lazy var linkHover = LinkHoverHandler { [weak self] webView, href in
         self?.tabView(of: webView)?.showLink(href)
     }
+    /// 拡張機能（拡張機能の設計書）。ふだんの実行環境だけ（プライベートは nil のまま。6.6）
+    weak var extensions: ExtensionService?
     /// 一番上の枠でページが確定した（履歴に記録する。重みは 9.3）
     var onCommit: ((UUID, URL, Double) -> Void)?
     /// ページの題名が変わった（履歴の題名を更新する）
@@ -251,7 +253,10 @@ final class TabRuntime: NSObject {
         let configuration = WebViewSettings.configuration(dataStore: dataStore(for: profileID), passkeys: isPrivate ? nil : passkeys, passwords: passwords,
                                                           notifications: isPrivate ? nil : notifications, linkHover: linkHover, translator: translator)
         for (scheme, handler) in testSchemeHandlers { configuration.setURLSchemeHandler(handler, forURLScheme: scheme) }
+        // 拡張機能：そのプロファイルのコントローラを付ける（プライベートは付けない。拡張機能の設計書 6.6）
+        if !isPrivate, let controller = extensions?.controller(for: profileID) { configuration.webExtensionController = controller }
         let view = register(VamosWebView(tabID: id, configuration: configuration))
+        extensions?.tabOpened(id)
         let webView = view.webView
         applyBlocker(to: webView, url: tab.url)
         // 読み込む前に当てる（描いてから大きさが変わらないように）
@@ -648,6 +653,9 @@ final class TabRuntime: NSObject {
         await dataStore(for: profileID).httpCookieStore.allCookies()
     }
 
+    /// 拡張機能のコントローラの既定のデータストア（そのプロファイルのもの）
+    func dataStoreForExtensions(_ profileID: UUID) -> WKWebsiteDataStore { dataStore(for: profileID) }
+
     private func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
         let identifier = browser.state.profile(profileID)?.dataStoreID ?? profileID
@@ -671,13 +679,16 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated {
                     guard let self, let title = webView.title else { return }
                     self.browser.pageTitleChanged(id, title: title)
+                    self.extensions?.tabChanged(id, .title)
                     if let url = webView.url { self.onTitleChange?(id, url, title) }
                 }
             },
             // 同じ文書の中の移動（pushState など）は didCommit が来ないので、読み込み中でないときの URL の変化で拾う
             webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
                 MainActor.assumeIsolated {
-                    guard let self, !webView.isLoading, let url = webView.url, !self.uncommittedPopups.contains(id) else { return }
+                    guard let self else { return }
+                    self.extensions?.tabChanged(id, .URL)
+                    guard !webView.isLoading, let url = webView.url, !self.uncommittedPopups.contains(id) else { return }
                     self.browser.pageCommitted(id, url: url)
                     self.recordVisit(id, url, weight: HistoryWeight.link)
                 }
@@ -694,7 +705,10 @@ final class TabRuntime: NSObject {
                 MainActor.assumeIsolated { self?.onNavigationStateChange?(id) }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.onNavigationStateChange?(id) }
+                MainActor.assumeIsolated {
+                    self?.onNavigationStateChange?(id)
+                    self?.extensions?.tabChanged(id, .loading)
+                }
             },
             webView.observe(\.themeColor, options: [.new]) { webView, _ in
                 MainActor.assumeIsolated {
@@ -714,6 +728,7 @@ final class TabRuntime: NSObject {
         if removeSavedState { unpromptedPrintUsed.subtract(ids) }
         if removeSavedState { restoreByURL.subtract(ids) }
         for id in ids {
+            if removeSavedState { extensions?.tabClosed(id) }
             if isPrivate {
                 // 何も書かない・消すものもない
             } else if removeSavedState {
@@ -1123,6 +1138,11 @@ extension TabRuntime: WKNavigationDelegate {
             return .cancel
         case let scheme? where testSchemeHandlers[scheme] != nil:
             break
+        case "webkit-extension":
+            // 拡張機能のページ（拡張機能の設計書 8.4）：一番上の枠は断る。枠の中は、このタブのコントローラに読み込んだ拡張機能のものだけ許す。
+            // 外のアプリの確認には回さない
+            guard !isMainFrame, webView.configuration.webExtensionController?.extensionContext(for: url) != nil else { return .cancel }
+            return .allow
         default:
             await confirmExternal(url, from: Self.sourceFrame(of: action), in: webView, tabID: id, byBrowserNavigation: marked != nil)
             return .cancel
@@ -1551,6 +1571,7 @@ extension TabRuntime: WKUIDelegate {
         uncommittedPopups.insert(id)
         // ページが開いた窓にも「ブラウザが始めた移動」の印は付けない（9.11。表に出ていればダウンロードはそのまま、裏なら預かる）
         browser.openTab(id: id, url: URLSchemePolicy.blank, origin: .page(opener: opener), select: !background)
+        extensions?.tabOpened(id)
         return newView.webView
     }
 
