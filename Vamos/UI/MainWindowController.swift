@@ -1043,7 +1043,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             theme.grain = 0.25
             self.browser.updateSpace(self.browser.activeSpace.id, color: main, theme: theme)
         }
-        view.onImportArc = { NSApp.sendAction(#selector(AppDelegate.importFromArc(_:)), to: nil, from: nil) }
+        // Arc から：読む → 何を取り込むか選ぶ → 取り込んだものを見せる（案内の中で続けて）
+        view.onImportArc = { [weak view] in
+            guard let view else { return }
+            (NSApp.delegate as? AppDelegate)?.welcomeArcPreview(view)
+        }
+        view.onArcImport = { [weak view] choice in
+            guard let view else { return }
+            (NSApp.delegate as? AppDelegate)?.welcomeArcImport(choice, view: view)
+        }
         view.onFinish = { [weak self, weak view] in
             guard let self, let view else { return }
             self.browser.updateSettings { $0.welcomed = true }

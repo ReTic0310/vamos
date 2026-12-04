@@ -318,11 +318,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func importFromArc(_ sender: Any?) {
-        guard let browser, let store else { return }
-        // Arc の置き場は読み取り専用の権限で読める（エンタイトルメント）。読めればフォルダを選ばせず、すぐ確認を出す
+        locateArc { [weak self] source in
+            guard let self, let source else { return }
+            Task { await self.confirmArcImport(source) }
+        }
+    }
+
+    /// Arc の置き場。読み取り専用の権限で読めれば、フォルダを選ばせない。読めなければ選んでもらう（キャンセルなら nil）
+    func locateArc(_ completion: @escaping @MainActor (ArcSource?) -> Void) {
         if let arc = Self.arcDirectory, FileManager.default.isReadableFile(atPath: arc.appending(path: "StorableSidebar.json").path(percentEncoded: false)) {
-            Task { await confirmArcImport(ArcSource(arc), browser: browser, directory: store.directory) }
-            return
+            return completion(ArcSource(arc))
         }
         let panel = NSOpenPanel()
         panel.message = String(localized: "Arc のフォルダ（Arc）を選んでください。プロファイルの名前と履歴も読めます")
@@ -339,9 +344,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.nameFieldStringValue = "Arc"
         }
         let window = windows?.frontNormalController?.window
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { await self?.confirmArcImport(ArcSource(url), browser: browser, directory: store.directory) }
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            completion(response == .OK ? panel.url.map(ArcSource.init) : nil)
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
@@ -371,68 +375,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func history(_ directory: String) -> URL? { userData?.appending(path: directory).appending(path: "History") }
     }
 
-    private func confirmArcImport(_ source: ArcSource, browser: Browser, directory: URL) async {
+    /// メニュー・設定からの取り込み：何を取り込むかを選んで確かめ、終わったら取り込んだものを知らせる
+    private func confirmArcImport(_ source: ArcSource) async {
+        guard let browser, let store else { return }
         let alert = NSAlert()
-        let result: ArcImport.Result
-        do {
-            let localState = source.userData.flatMap { try? Data(contentsOf: $0.appending(path: "Local State")) }
-            result = try ArcImport.parse(Data(contentsOf: source.sidebar), localState: localState)
-        } catch {
+        let plan: ArcImportFlow.Plan
+        switch await ArcImportFlow.load(source) {
+        case .failure(let failure):
             alert.alertStyle = .warning
             alert.messageText = String(localized: "取り込めませんでした")
-            alert.informativeText = (error as? ArcImport.Failure) == .notSidebar
-                ? String(localized: "Space の一覧が見つかりません。Arc のフォルダか、その中の StorableSidebar.json を選んでください。")
-                : String(localized: "StorableSidebar.json を読めません。Arc のフォルダを選んでください。")
+            alert.informativeText = failure.message
             present(alert) { _ in }
             return
+        case .success(let loaded): plan = loaded
         }
-        // 履歴は裏で読む（Arc の使っているファイルを一時フォルダへ写して読む）
-        let directories = ["Default"] + result.customProfiles
-        let since = Date().addingTimeInterval(-HistoryStore.retention)
-        let histories: [String: [HistoryEntry]] = await Task.detached {
-            var found: [String: [HistoryEntry]] = [:]
-            for directory in directories {
-                guard let file = source.history(directory), FileManager.default.fileExists(atPath: file.path) else { continue }
-                found[directory] = ArcHistory.read(file, since: since)
-            }
-            return found
-        }.value
-        let historyCount = histories.values.reduce(0) { $0 + $1.count }
-        let skipped = result.spaces.filter(browser.alreadyImported).count
-
+        var choice = ArcImportFlow.defaultChoice(plan, browser: browser)
+        let result = plan.result
+        let skipped = result.spaces.count - choice.spaces.count
         alert.messageText = String(localized: "Arc から取り込みますか？")
-        var lines = [
-            String(localized: "Space \(result.spaces.count - skipped) 個、ピン留め \(result.pinnedCount) 件（フォルダ \(result.folderCount) 個）、お気に入り \(result.favoriteCount) 件"),
-        ]
+        var lines = [String(localized: "Space \(result.spaces.count - skipped) 個、ピン留め \(result.pinnedCount) 件（フォルダ \(result.folderCount) 個）")]
         if !result.customProfiles.isEmpty {
             lines.append(String(localized: "プロファイル：\(L10n.list(result.customProfiles.map(result.displayName)))"))
         }
-        if source.userData != nil {
-            lines.append(String(localized: "履歴 \(historyCount) 件"))
-        } else {
-            lines.append(String(localized: "ファイルだけを選んだため、プロファイルの名前と履歴は読めません。Arc のフォルダを選ぶと読めます。"))
-        }
         if skipped > 0 { lines.append(String(localized: "前に取り込んだ Space \(skipped) 個は飛ばします。")) }
         lines.append("")
-        lines.append(String(localized: "いまの Space と項目は残したまま、後ろに追加します。ログインの状態は移せないので、各サイトにログインし直してください。"))
+        lines.append(String(localized: "いまの Space と項目は残したまま、後ろに追加します。"))
         alert.informativeText = lines.joined(separator: "\n")
-        let today = NSButton(checkboxWithTitle: String(localized: "今日のタブも取り込む（\(result.todayCount) 件）"), target: nil, action: nil)
-        today.state = .on
+        // いっしょに取り込むもの
+        let today = NSButton(checkboxWithTitle: String(localized: "今日のタブ（\(result.todayCount) 件）"), target: nil, action: nil)
+        today.state = choice.today ? .on : .off
         today.isEnabled = result.todayCount > 0
-        alert.accessoryView = today
+        let favorites = NSButton(checkboxWithTitle: String(localized: "お気に入り（\(result.favoriteCount) 件）"), target: nil, action: nil)
+        favorites.state = choice.favorites ? .on : .off
+        favorites.isEnabled = result.favoriteCount > 0
+        let historyBox = NSButton(checkboxWithTitle: plan.hasHistory ? String(localized: "履歴（\(plan.historyCount) 件）")
+                                  : String(localized: "履歴（ファイルだけを選んだため読めません）"), target: nil, action: nil)
+        historyBox.state = choice.history ? .on : .off
+        historyBox.isEnabled = plan.hasHistory && plan.historyCount > 0
+        let stack = NSStackView(views: [today, favorites, historyBox])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: stack.fittingSize.height)
+        alert.accessoryView = stack
         alert.addButton(withTitle: String(localized: "取り込む"))
         alert.addButton(withTitle: String(localized: "キャンセル"))
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            ImportCopies.keep(source.sidebar, in: directory)
-            browser.importArc(result, includeToday: today.state == .on)
-            for (directory, profileID) in browser.arcProfileDirectories(result) {
-                guard let entries = histories[directory] else { continue }
-                self.history?.merge(profileID: profileID, entries: entries)
-            }
+            choice.today = today.state == .on
+            choice.favorites = favorites.state == .on
+            choice.history = historyBox.state == .on
+            ArcImportFlow.apply(plan, choice, browser: browser, history: self.history, directory: store.directory)
             self.prefetchIcons()
-            self.showPasswordGuide()
         }
+    }
+
+    // MARK: はじめの案内からの取り込み（10.5）
+
+    /// 案内で読んだもの（選んで「取り込む」を押すまで持っておく）
+    private var welcomeArcPlan: ArcImportFlow.Plan?
+
+    /// 案内の「Arc から取り込む…」：読んで、選ぶ画面に渡す
+    func welcomeArcPreview(_ view: WelcomeView) {
+        guard let browser else { return }
+        locateArc { [weak self, weak view] source in
+            guard let source else { view?.showArcError(nil); return }
+            Task {
+                switch await ArcImportFlow.load(source) {
+                case .failure(let failure): view?.showArcError(failure.message)
+                case .success(let plan):
+                    self?.welcomeArcPlan = plan
+                    view?.showArcPreview(plan, choice: ArcImportFlow.defaultChoice(plan, browser: browser), browser: browser)
+                }
+            }
+        }
+    }
+
+    /// 案内で選んだものを取り込み、次の画面へ進める
+    func welcomeArcImport(_ choice: ArcImportFlow.Choice, view: WelcomeView) {
+        guard let browser, let store, let plan = welcomeArcPlan else { return }
+        ArcImportFlow.apply(plan, choice, browser: browser, history: history, directory: store.directory)
+        welcomeArcPlan = nil
+        prefetchIcons()
+        view.showArcDone()
     }
 
     // MARK: Chrome からの取り込み（9.12）
@@ -521,20 +546,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.history?.merge(profileID: browser.chromeProfileID(profile), entries: entries)
             }
             self.prefetchIcons()
-        }
-    }
-
-    /// パスワードは Arc のファイルからは読まない（Arc のキーチェーンの鍵で暗号化されている）。書き出して読み込む手順を示す
-    private func showPasswordGuide() {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "パスワードも移すには")
-        alert.informativeText = String(localized: "1. Arc の設定 → パスワード（chrome://password-manager/settings）で「パスワードをエクスポート」を選び、CSV を保存します。\n2. Vamos の設定 → パスワードで「CSV を読み込む…」を選びます。\n3. 読み込んだら、CSV は削除してください（パスワードがそのまま書かれています）。")
-        alert.addButton(withTitle: String(localized: "パスワードの設定を開く"))
-        alert.addButton(withTitle: String(localized: "あとで"))
-        present(alert) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            self?.showSettings(nil)
-            self?.settings?.model.tab = .passwords
         }
     }
 

@@ -504,6 +504,16 @@
         }
       }
     },
+    "%lld 件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld"
+          }
+        }
+      }
+    },
     "%lld 年前" : {
       "localizations" : {
         "en" : {
@@ -720,6 +730,16 @@
         }
       }
     },
+    "Arc から取り込みました" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imported from Arc"
+          }
+        }
+      }
+    },
     "Arc から取り込みますか？" : {
       "localizations" : {
         "en" : {
@@ -796,6 +816,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Choose the Arc folder. Profile names and history can be read from it too"
+          }
+        }
+      }
+    },
+    "Arc を読んでいます…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading Arc…"
           }
         }
       }
@@ -1020,6 +1050,22 @@
         }
       }
     },
+    "Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld Spaces, %2$lld pinned tabs (%3$lld folders)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space %1$lld 個、ピン留め %2$lld 件（フォルダ %3$lld 個）"
+          }
+        }
+      }
+    },
     "Space %lld 個、ピン留め %lld 件（フォルダ %lld 個）、お気に入り %lld 件" : {
       "localizations" : {
         "en" : {
@@ -1194,6 +1240,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Delete Space “%@”?"
+          }
+        }
+      }
+    },
+    "Space（ピン留めとフォルダもいっしょに）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spaces (with their pinned tabs and folders)"
           }
         }
       }
@@ -1725,6 +1781,16 @@
         }
       }
     },
+    "いっしょに取り込むもの" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also Import"
+          }
+        }
+      }
+    },
     "いつものブラウザにしますか？" : {
       "localizations" : {
         "en" : {
@@ -1735,12 +1801,32 @@
         }
       }
     },
+    "いまの Space と項目は残したまま、後ろに追加します。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your current Spaces and items stay as they are; the imported ones are added after them."
+          }
+        }
+      }
+    },
     "いまの Space と項目は残したまま、後ろに追加します。ログインの状態は移せないので、各サイトにログインし直してください。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your current Spaces and items stay; these are added after them. Sign-ins can't be moved, so sign in to each site again."
+          }
+        }
+      }
+    },
+    "お気に入り" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorites"
           }
         }
       }
@@ -1771,6 +1857,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add to Favorites"
+          }
+        }
+      }
+    },
+    "お気に入り（%lld 件）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorites (%lld)"
           }
         }
       }
@@ -2225,12 +2321,32 @@
         }
       }
     },
+    "すべて外す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deselect All"
+          }
+        }
+      }
+    },
     "すべて消す…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear All…"
+          }
+        }
+      }
+    },
+    "すべて選ぶ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select All"
           }
         }
       }
@@ -3241,6 +3357,32 @@
         }
       }
     },
+    "ピン留め %lld 件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pinned"
+          }
+        }
+      }
+    },
+    "ピン留め %lld 件・%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld pinned · %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ピン留め %1$lld 件・%2$@"
+          }
+        }
+      }
+    },
     "ピン留めする" : {
       "localizations" : {
         "en" : {
@@ -3767,6 +3909,16 @@
         }
       }
     },
+    "ログインの状態は移せないので、各サイトにはログインし直してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-ins can't be moved, so you'll need to sign in to each site again."
+          }
+        }
+      }
+    },
     "一般" : {
       "localizations" : {
         "en" : {
@@ -3887,12 +4039,32 @@
         }
       }
     },
+    "今日のタブ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's tabs"
+          }
+        }
+      }
+    },
     "今日のタブも取り込む（%lld 件）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Also import Today tabs (%lld)"
+          }
+        }
+      }
+    },
+    "今日のタブ（%lld 件）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's tabs (%lld)"
           }
         }
       }
@@ -3913,6 +4085,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "location"
+          }
+        }
+      }
+    },
+    "何を取り込みますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What would you like to import?"
           }
         }
       }
@@ -4389,6 +4571,16 @@
         }
       }
     },
+    "取り込み済み" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already imported"
+          }
+        }
+      }
+    },
     "取り込む" : {
       "localizations" : {
         "en" : {
@@ -4707,6 +4899,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show History"
+          }
+        }
+      }
+    },
+    "履歴（%lld 件）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History (%lld)"
+          }
+        }
+      }
+    },
+    "履歴（ファイルだけを選んだため読めません）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History (unavailable because only the file was chosen)"
           }
         }
       }
@@ -5741,6 +5953,16 @@
         }
       }
     },
+    "読めません" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unavailable"
+          }
+        }
+      }
+    },
     "警告：%@" : {
       "localizations" : {
         "en" : {
@@ -5827,6 +6049,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Choose"
+          }
+        }
+      }
+    },
+    "選んだものだけを、今の Vamos に足します。あとからメニューの「Arc から取り込む…」でも取り込めます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only what you choose is added to Vamos. You can import more later with “Import from Arc…” in the menu."
           }
         }
       }

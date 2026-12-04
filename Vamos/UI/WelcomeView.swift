@@ -3,14 +3,17 @@ import WebKit
 
 /// はじめの案内（初めて起動したとき。メニューの「はじめの案内を表示」からも出せる）。Roa の案内と同じ体験：
 /// 選んだ色のメッシュグラデーションの中を、ラバランプのように色のかたまりがゆっくり上下する。
-/// 幕開け → 色 → Arc から引っ越し → 既定のブラウザ → 覚えておく 3 つ → 準備完了。
+/// 幕開け → 色 → Arc から引っ越し（→ 何を取り込むか選ぶ）→ 既定のブラウザ → 覚えておく 3 つ → 準備完了。
 /// 背景のぼかし・溶け合い・すりガラスは CSS がいちばん素直に書けるので、窓いっぱいに重ねた WKWebView に描く。
 /// 通信はせず、データも残さない（非永続のデータストア）。ページからの知らせは `vamos` の窓口で受ける
 @MainActor
 final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     /// 色を選び直して先へ進んだとき（最初の色、ほかの色）
     var onColor: (([String]) -> Void)?
+    /// 「Arc から取り込む…」：Arc を読んで `showArcPreview` か `showArcError` を呼ぶ
     var onImportArc: (() -> Void)?
+    /// 選ぶ画面の「取り込む」：取り込んで `showArcDone` を呼ぶ
+    var onArcImport: ((ArcImportFlow.Choice) -> Void)?
     /// 終わったとき（「Vamos をはじめる」）
     var onFinish: (() -> Void)?
 
@@ -66,6 +69,41 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         webView.evaluateJavaScript("window.vamosDefault && window.vamosDefault(\(isDefault))")
     }
 
+    /// 読んだ Arc の中身を、選ぶ画面に出す。名前はページ側で文字として入れる（HTML にしない）
+    func showArcPreview(_ plan: ArcImportFlow.Plan, choice: ArcImportFlow.Choice, browser: Browser) {
+        let result = plan.result
+        let spaces: [[String: Any]] = result.spaces.indices.map { i in
+            let space = result.spaces[i]
+            let imported = browser.alreadyImported(space)
+            let pinned = ArcImport.countTabs(space.pinned)
+            let detail = space.profile.map { String(localized: "ピン留め \(pinned) 件・\(result.displayName($0))") }
+                ?? String(localized: "ピン留め \(pinned) 件")
+            return ["i": i, "name": space.name.isEmpty ? "Space" : space.name, "color": space.color,
+                    "detail": imported ? String(localized: "取り込み済み") : detail, "imported": imported, "on": choice.spaces.contains(i)]
+        }
+        func option(_ key: String, _ title: String, _ detail: String, enabled: Bool, on: Bool) -> [String: Any] {
+            ["key": key, "title": title, "detail": detail, "enabled": enabled, "on": on && enabled]
+        }
+        let options = [
+            option("today", String(localized: "今日のタブ"), String(localized: "\(result.todayCount) 件"), enabled: result.todayCount > 0, on: choice.today),
+            option("favorites", String(localized: "お気に入り"), String(localized: "\(result.favoriteCount) 件"), enabled: result.favoriteCount > 0, on: choice.favorites),
+            option("history", String(localized: "履歴"), plan.hasHistory ? String(localized: "\(plan.historyCount) 件") : String(localized: "読めません"),
+                   enabled: plan.hasHistory && plan.historyCount > 0, on: choice.history),
+        ]
+        let data: [String: Any] = ["spaces": spaces, "options": options]
+        webView.callAsyncJavaScript("window.vamosArcPreview && window.vamosArcPreview(data)", arguments: ["data": data], in: nil, in: .page)
+    }
+
+    /// 読めなかった（`message` が nil ならキャンセル：何も言わずにボタンを戻す）
+    func showArcError(_ message: String?) {
+        webView.callAsyncJavaScript("window.vamosArcError && window.vamosArcError(message)", arguments: ["message": message ?? NSNull()], in: nil, in: .page)
+    }
+
+    /// 取り込み終わった：次の画面へ進める
+    func showArcDone() {
+        webView.callAsyncJavaScript("window.vamosArcDone && window.vamosArcDone()", arguments: [:], in: nil, in: .page)
+    }
+
     /// 消えていく（終わったとき）
     func dismiss(completion: @escaping @MainActor () -> Void) {
         guard !Theme.reduceMotion else { removeFromSuperview(); completion(); return }
@@ -99,6 +137,10 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
             let colors = (body["colors"] as? [String] ?? []).filter { $0.hasPrefix("#") && $0.count == 7 }
             if !colors.isEmpty { onColor?(colors) }
         case "importArc": onImportArc?()
+        case "arcImport":
+            let spaces = Set((body["spaces"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue })
+            onArcImport?(ArcImportFlow.Choice(spaces: spaces, today: body["today"] as? Bool ?? false,
+                                              favorites: body["favorites"] as? Bool ?? false, history: body["history"] as? Bool ?? false))
         case "makeDefault":
             DefaultBrowser.make { [weak self] isDefault in self?.setDefaultBrowser(isDefault) }
         case "finish": onFinish?()
@@ -150,6 +192,16 @@ extension WelcomeView {
             "arc.item2": String(localized: "ピン留めとフォルダ"),
             "arc.item3": String(localized: "お気に入りとプロファイル"),
             "arc.import": String(localized: "Arc から取り込む…"),
+            "arc.loading": String(localized: "Arc を読んでいます…"),
+            "arc.imported": String(localized: "Arc から取り込みました"),
+            "pick.title": String(localized: "何を取り込みますか？"),
+            "pick.lead": String(localized: "選んだものだけを、今の Vamos に足します。あとからメニューの「Arc から取り込む…」でも取り込めます。"),
+            "pick.spaces": String(localized: "Space（ピン留めとフォルダもいっしょに）"),
+            "pick.all": String(localized: "すべて選ぶ"),
+            "pick.none": String(localized: "すべて外す"),
+            "pick.more": String(localized: "いっしょに取り込むもの"),
+            "pick.import": String(localized: "取り込む"),
+            "pick.note": String(localized: "ログインの状態は移せないので、各サイトにはログインし直してください。"),
             "browser.title": String(localized: "いつものブラウザにしますか？"),
             "browser.lead": String(localized: "ほかのアプリでリンクを開いたとき、Vamos で開くようにします。macOS が確かめの画面を出します。"),
             "browser.make": String(localized: "既定のブラウザにする"),
@@ -308,6 +360,26 @@ section[data-step="intro"] .lead { margin-top: 18px; font-size: 16px; max-width:
 .state { display: none; margin-top: 18px; height: 22px; font-size: 13.5px; font-weight: 600; }
 .state.on { display: block; }
 
+/* ---- 何を取り込むか選ぶ ---- */
+.pick { margin-top: 26px; width: min(560px, 88vw); padding: 16px 18px; border-radius: 22px; text-align: left; background: rgba(255, 255, 255, 0.1); }
+.pick-head { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 2px 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: rgba(255, 255, 255, 0.8); }
+.pick-head + .spaces-list + .pick-head { margin-top: 14px; }
+.spaces-list { display: flex; flex-direction: column; gap: 4px; max-height: 30vh; overflow-y: auto; }
+.options-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; font-size: 14px; background: rgba(255, 255, 255, 0.06); }
+.item:hover { background: rgba(255, 255, 255, 0.12); }
+.item.off { opacity: 0.5; }
+.item input { width: 16px; height: 16px; margin: 0; accent-color: #fff; }
+.item .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5) inset; }
+.item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item small { color: rgba(255, 255, 255, 0.72); font-size: 12px; white-space: nowrap; }
+.options-list .item { flex: 1 1 140px; }
+.link { border: 0; padding: 0; background: none; color: #fff; font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.note { margin: 14px 0 0; font-size: 12px; color: rgba(255, 255, 255, 0.75); }
+.go:disabled { opacity: 0.5; transform: none; }
+.import:disabled { opacity: 0.7; }
+.arc-state { font-weight: 500; }
+
 /* ---- 使い方：すりガラスの 3 枚 ---- */
 .tips { display: flex; gap: 14px; margin-top: 32px; }
 .tip {
@@ -354,10 +426,28 @@ section[data-step="done"] h2 { font-size: 40px; }
       <ul><li>{{arc.item1}}</li><li>{{arc.item2}}</li><li>{{arc.item3}}</li></ul>
     </div>
     <div class="row">
-      <button class="ghost glass import" type="button">{{arc.import}}</button>
+      <button class="ghost glass import" type="button" data-label="{{arc.import}}" data-loading="{{arc.loading}}" data-done="{{arc.imported}}">{{arc.import}}</button>
       <button class="go glass" type="button" data-next>{{next}}</button>
     </div>
+    <div class="state arc-state" role="status"></div>
   </section>
+
+  <section class="step" data-step="arcpick" hidden>
+    <h2>{{pick.title}}</h2>
+    <p class="lead">{{pick.lead}}</p>
+    <div class="pick glass">
+      <div class="pick-head"><span>{{pick.spaces}}</span>
+        <button class="link pick-all" type="button" data-all="{{pick.all}}" data-none="{{pick.none}}">{{pick.none}}</button></div>
+      <div class="spaces-list" role="group"></div>
+      <div class="pick-head"><span>{{pick.more}}</span></div>
+      <div class="options-list" role="group"></div>
+    </div>
+    <div class="row">
+      <button class="go do-import" type="button">{{pick.import}}</button>
+    </div>
+    <p class="note">{{pick.note}}</p>
+  </section>
+
 
   <section class="step" data-step="browser" hidden>
     <h2>{{browser.title}}</h2>
@@ -392,7 +482,11 @@ section[data-step="done"] h2 { font-size: 40px; }
   const $$ = (s) => [...document.querySelectorAll(s)];
   const post = (m) => window.webkit?.messageHandlers?.vamos?.postMessage(m);
   const boot = window.VAMOS || { color: '', isDefault: false };
-  const STEPS = ['intro', 'color', 'arc', 'browser', 'tips', 'done'];
+  const STEPS = ['intro', 'color', 'arc', 'arcpick', 'browser', 'tips', 'done'];
+  // 選ぶ画面は Arc の画面の続き（点は増やさない。「次へ」では通らない）
+  const SUB = { arcpick: 'arc' };
+  const DOTS = STEPS.filter((s) => s !== 'intro' && s !== 'done' && !SUB[s]);
+  const at = (name) => STEPS.indexOf(name);
 
   // ---- 色（HSL と #RRGGBB の行き来） ----
   const hexToHsl = (hex) => {
@@ -429,7 +523,7 @@ section[data-step="done"] h2 { font-size: 40px; }
 
   // ---- 画面の切り替え ----
   let step = 0;
-  $('.dots').innerHTML = STEPS.slice(1, -1).map(() => '<i></i>').join('');
+  $('.dots').innerHTML = DOTS.map(() => '<i></i>').join('');
   // 切り替えは最後の操作だけを生かす。古い予約は番号が変わっていたら何もしない（連打しても画面が消えない）
   let turn = 0;
   let pending = null;
@@ -441,7 +535,8 @@ section[data-step="done"] h2 { font-size: 40px; }
     if (i > 0) document.body.classList.add('introduced');
     step = i;
     document.body.dataset.step = STEPS[i];
-    $$('.dots i').forEach((d, k) => d.classList.toggle('on', k === i - 1));
+    const dot = DOTS.indexOf(SUB[STEPS[i]] || STEPS[i]);
+    $$('.dots i').forEach((d, k) => d.classList.toggle('on', k === dot));
     // 見えているほかの画面を薄れさせる。薄れているあいだは押せない
     const visible = $$('.step').filter((s) => !s.hidden && s !== target);
     visible.forEach((s) => { s.classList.remove('enter'); s.classList.add('leave'); s.inert = true; });
@@ -463,15 +558,22 @@ section[data-step="done"] h2 { font-size: 40px; }
   }
   function next() {
     if (STEPS[step] === 'color' && chosen) post({ type: 'color', colors: chosen === 'mix' ? MIX.slice(0, 3) : [chosen, lighter(chosen)] });
+    if (STEPS[step] === 'arc' || SUB[STEPS[step]]) return show(at('browser'));
     if (step < STEPS.length - 1) show(step + 1);
   }
   $$('[data-next]').forEach((b) => b.addEventListener('click', next));
-  $('.back').addEventListener('click', () => { if (step > 0) show(step - 1); });
+  $('.back').addEventListener('click', () => {
+    if (SUB[STEPS[step]]) return show(at(SUB[STEPS[step]]));
+    if (STEPS[step] === 'browser') return show(at('arc'));
+    if (step > 0) show(step - 1);
+  });
   $('[data-finish]').addEventListener('click', () => post({ type: 'finish' }));
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing || e.target.closest('button')) return;
     e.preventDefault();
-    if (STEPS[step] === 'done') post({ type: 'finish' }); else next();
+    if (STEPS[step] === 'done') post({ type: 'finish' });
+    else if (STEPS[step] === 'arcpick') $('.do-import').click();
+    else next();
   });
 
   // ---- 色：選び直したときだけ Space の色を変える（案内をもう一度見ただけで、今の色を変えない） ----
@@ -485,7 +587,82 @@ section[data-step="done"] h2 { font-size: 40px; }
   $('.swatches').addEventListener('click', (e) => { const b = e.target.closest('.swatch'); if (b) choose(b.dataset.c, true); });
 
   // ---- 引っ越しと既定のブラウザ ----
-  $('.import').addEventListener('click', () => post({ type: 'importArc' }));
+  const importButton = $('.import');
+  const arcState = $('.arc-state');
+  importButton.addEventListener('click', () => {
+    importButton.disabled = true;
+    importButton.textContent = importButton.dataset.loading;
+    arcState.classList.remove('on');
+    post({ type: 'importArc' });
+  });
+  const resetImport = () => { importButton.disabled = false; importButton.textContent = importButton.dataset.label; };
+  window.vamosArcError = (message) => {
+    resetImport();
+    arcState.textContent = message || '';
+    arcState.classList.toggle('on', !!message);
+  };
+  // 選ぶ画面を作る。名前は textContent で入れる（Arc の Space の名前を HTML として読まない）
+  const row = (checked, disabled, parts) => {
+    const label = document.createElement('label');
+    label.className = 'item' + (disabled ? ' off' : '');
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked, disabled });
+    label.append(box, ...parts);
+    return { label, box };
+  };
+  const text = (cls, t) => Object.assign(document.createElement(cls === 'small' ? 'small' : 'span'), { className: cls === 'small' ? '' : cls, textContent: t });
+  let spaceBoxes = [], optionBoxes = {};
+  const updatePick = () => {
+    const any = spaceBoxes.some(([, b]) => b.checked) || Object.values(optionBoxes).some((b) => b.checked && b.dataset.key !== 'today');
+    $('.do-import').disabled = !any;
+    const all = $('.pick-all');
+    const enabled = spaceBoxes.filter(([, b]) => !b.disabled);
+    all.hidden = enabled.length === 0;
+    all.textContent = enabled.every(([, b]) => b.checked) ? all.dataset.none : all.dataset.all;
+  };
+  window.vamosArcPreview = (data) => {
+    resetImport();
+    const list = $('.spaces-list');
+    list.replaceChildren();
+    spaceBoxes = data.spaces.map((s) => {
+      const dot = document.createElement('i');
+      dot.className = 'dot';
+      dot.style.background = /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#c9c9cc';
+      const { label, box } = row(s.on, s.imported, [dot, text('name', s.name), text('small', s.detail)]);
+      box.addEventListener('change', updatePick);
+      list.append(label);
+      return [s.i, box];
+    });
+    const options = $('.options-list');
+    options.replaceChildren();
+    optionBoxes = {};
+    for (const o of data.options) {
+      const { label, box } = row(o.on, !o.enabled, [text('name', o.title), text('small', o.detail)]);
+      box.dataset.key = o.key;
+      box.addEventListener('change', updatePick);
+      optionBoxes[o.key] = box;
+      options.append(label);
+    }
+    updatePick();
+    show(at('arcpick'));
+  };
+  $('.pick-all').addEventListener('click', () => {
+    const enabled = spaceBoxes.filter(([, b]) => !b.disabled);
+    const on = !enabled.every(([, b]) => b.checked);
+    enabled.forEach(([, b]) => { b.checked = on; });
+    updatePick();
+  });
+  $('.do-import').addEventListener('click', () => {
+    if ($('.do-import').disabled) return;
+    $('.do-import').disabled = true;
+    post({ type: 'arcImport', spaces: spaceBoxes.filter(([, b]) => b.checked && !b.disabled).map(([i]) => i),
+           today: !!optionBoxes.today?.checked, favorites: !!optionBoxes.favorites?.checked, history: !!optionBoxes.history?.checked });
+  });
+  // 取り込んだら次の画面へ（結果は案内のあとのサイドバーで見られる）。Arc の画面に戻ったときは済んだ印を出す
+  window.vamosArcDone = () => {
+    arcState.textContent = '✓ ' + importButton.dataset.done;
+    arcState.classList.add('on');
+    show(at('browser'));
+  };
   window.vamosDefault = (on) => {
     $('.state').classList.toggle('on', on);
     $('.make-default').hidden = on;
