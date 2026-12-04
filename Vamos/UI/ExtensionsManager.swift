@@ -67,7 +67,14 @@ final class ExtensionsManagerModel: ObservableObject {
     @Published var profileID: UUID
     @Published var query = ""
     @Published private(set) var cards: [Card] = []
-    @Published var pending: Pending?
+    /// 確認を閉じたら（キャンセル・シートの外し方を問わず）、入れなかった写しを消す。「入れる」で使ったものは消さない
+    @Published var pending: Pending? {
+        didSet {
+            guard let old = oldValue, old.id != pending?.id, !confirmed.contains(old.id) else { return }
+            old.candidates.forEach(service.cancel)
+        }
+    }
+    private var confirmed: Set<UUID> = []
     @Published var chrome: ChromeSheet?
     @Published var profilesSheet: ProfilesSheet?
     @Published var details: UUID?
@@ -164,6 +171,7 @@ final class ExtensionsManagerModel: ObservableObject {
     // MARK: 入れる
 
     func chooseFolder(replacing: UUID? = nil) {
+        guard !busy else { return }
         let panel = NSOpenPanel()
         panel.message = replacing == nil
             ? String(localized: "拡張機能のフォルダ（manifest.json のあるフォルダ）を選んでください")
@@ -192,12 +200,12 @@ final class ExtensionsManagerModel: ObservableObject {
     }
 
     func cancelPending() {
-        pending?.candidates.forEach(service.cancel)
         pending = nil
     }
 
     func confirmPending() {
         guard let pending else { return }
+        confirmed.insert(pending.id)
         self.pending = nil
         Task {
             busy = true
@@ -217,7 +225,7 @@ final class ExtensionsManagerModel: ObservableObject {
     }
 
     func openChrome() {
-        guard let chrome = AppDelegate.chromeDirectory else { return }
+        guard !busy, let chrome = AppDelegate.chromeDirectory else { return }
         Task {
             busy = true
             let items = await service.chromeExtensions(in: chrome)

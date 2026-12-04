@@ -21,6 +21,11 @@ struct ExtensionRecord: Codable, Equatable, Sendable, Identifiable {
         case all
         /// `profiles` にあるものだけ
         case selected
+
+        /// 知らない値（新しい版が書いたもの）は「選んだものだけ」として読む（記録ごと捨てない）
+        init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .selected
+        }
     }
 
     enum SiteAccess: String, Codable, Sendable {
@@ -28,6 +33,11 @@ struct ExtensionRecord: Codable, Equatable, Sendable, Identifiable {
         case requested
         /// 押したときだけ（そのタブのそのページの間だけ）
         case onClick
+
+        /// 知らない値は、狭いほう（押したときだけ）として読む
+        init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .onClick
+        }
     }
 
     struct ProfileSettings: Codable, Equatable, Sendable {
@@ -35,6 +45,22 @@ struct ExtensionRecord: Codable, Equatable, Sendable, Identifiable {
         var siteAccess: SiteAccess = .requested
         var pinned = false
         var addedAt: Date
+
+        init(enabled: Bool = true, siteAccess: SiteAccess = .requested, pinned: Bool = false, addedAt: Date) {
+            self.enabled = enabled
+            self.siteAccess = siteAccess
+            self.pinned = pinned
+            self.addedAt = addedAt
+        }
+
+        /// 欠けた項目は既定で埋める（前後の版の記録でも、拡張機能を失わない）
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+            siteAccess = try c.decodeIfPresent(SiteAccess.self, forKey: .siteAccess) ?? .requested
+            pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+            addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? .distantPast
+        }
     }
 
     var id: UUID
@@ -48,6 +74,33 @@ struct ExtensionRecord: Codable, Equatable, Sendable, Identifiable {
     var scope: Scope
     /// プロファイルの ID（文字列） → そのプロファイルでの設定
     var profiles: [String: ProfileSettings]
+
+    init(id: UUID, name: String, version: String, source: Source, installedAt: Date, grantedPermissions: [String], grantedHosts: [String],
+         scope: Scope, profiles: [String: ProfileSettings]) {
+        self.id = id
+        self.name = name
+        self.version = version
+        self.source = source
+        self.installedAt = installedAt
+        self.grantedPermissions = grantedPermissions
+        self.grantedHosts = grantedHosts
+        self.scope = scope
+        self.profiles = profiles
+    }
+
+    /// ID と元（source）のほかは、欠けていても既定で埋める
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        source = try c.decode(Source.self, forKey: .source)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        installedAt = try c.decodeIfPresent(Date.self, forKey: .installedAt) ?? .distantPast
+        grantedPermissions = try c.decodeIfPresent([String].self, forKey: .grantedPermissions) ?? []
+        grantedHosts = try c.decodeIfPresent([String].self, forKey: .grantedHosts) ?? []
+        scope = try c.decodeIfPresent(Scope.self, forKey: .scope) ?? .selected
+        profiles = try c.decodeIfPresent([String: ProfileSettings].self, forKey: .profiles) ?? [:]
+    }
 
     func settings(for profileID: UUID) -> ProfileSettings? { profiles[profileID.uuidString] }
     func isInstalled(in profileID: UUID) -> Bool { settings(for: profileID) != nil }
@@ -103,10 +156,35 @@ final class ExtensionStore {
 
     // MARK: - 記録
 
-    private struct FileBody: Codable {
+    static let fileVersion = 1
+
+    private struct FileBody: Encodable {
         var version: Int
         var extensions: [ExtensionRecord]
     }
+
+    /// 1 件が読めなくても、ほかの記録は残す
+    private struct LossyBody: Decodable {
+        var version: Int
+        var extensions: [ExtensionRecord]
+
+        private struct Skip: Decodable {}
+        private enum Keys: String, CodingKey { case version, extensions }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            var list = try c.nestedUnkeyedContainer(forKey: .extensions)
+            var records: [ExtensionRecord] = []
+            while !list.isAtEnd {
+                if let record = try? list.decode(ExtensionRecord.self) { records.append(record) } else { _ = try? list.decode(Skip.self) }
+            }
+            extensions = records
+        }
+    }
+
+    /// 新しい版の Vamos が書いた記録を読んだ（読むだけにして、書き換えない）
+    private(set) var isReadOnly = false
 
     private func load() {
         let fm = FileManager.default
@@ -116,12 +194,14 @@ final class ExtensionStore {
         }
         guard DurableFile.exists(file) else { return }
         do {
-            let body = try Self.decoder.decode(FileBody.self, from: Data(contentsOf: file))
+            let body = try Self.decoder.decode(LossyBody.self, from: Data(contentsOf: file))
+            isReadOnly = body.version > Self.fileVersion
             // ファイルのないもの・同じ ID の重なりは捨てる
             var seen = Set<UUID>()
             records = body.extensions.filter { record in
                 seen.insert(record.id).inserted && fm.fileExists(atPath: folder(of: record.id).appending(path: "manifest.json").path(percentEncoded: false))
             }
+            removeUnknownFolders()
         } catch {
             logger.error("extensions.json を読めない：\(String(describing: error), privacy: .public)")
             if DurableFile.moveAside(file) != nil {
@@ -130,10 +210,21 @@ final class ExtensionStore {
         }
     }
 
+    /// 記録にないフォルダ（記録を書く前に落ちた・記録から外した）を消す。記録を読めたときだけ呼ぶ
+    private func removeUnknownFolders() {
+        guard !isReadOnly else { return }
+        let known = Set(records.map(\.id.uuidString))
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        where UUID(uuidString: name) != nil && !known.contains(name) {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
+
     func save() {
+        guard !isReadOnly else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try DurableFile.write(Self.encoder.encode(FileBody(version: 1, extensions: records)), to: file)
+            try DurableFile.write(Self.encoder.encode(FileBody(version: Self.fileVersion, extensions: records)), to: file)
         } catch {
             logger.error("extensions.json を書けない：\(String(describing: error), privacy: .public)")
         }
@@ -152,13 +243,15 @@ final class ExtensionStore {
 
     /// プロファイルの一覧に合わせる：消したプロファイルの項目を捨て、「すべてのプロファイル」のものを新しいプロファイルに足す。
     /// どのプロファイルにも残らなくなったものは、記録とファイルを消す。変えたら真
+    /// `dropsMissing` が偽なら（控えや空の状態から始めたとき）、今ないプロファイルの項目も拡張機能も消さない
+    /// （利用者が元の state.json を戻せば、そのまま使える。AppSession の keepsOrphans と同じ考え）
     @discardableResult
-    func reconcile(profiles: [UUID]) -> Bool {
+    func reconcile(profiles: [UUID], dropsMissing: Bool = true) -> Bool {
         let keys = Set(profiles.map(\.uuidString))
         var changed = false
         for index in records.indices {
             let before = records[index].profiles
-            records[index].profiles = before.filter { keys.contains($0.key) }
+            if dropsMissing { records[index].profiles = before.filter { keys.contains($0.key) } }
             if records[index].scope == .all {
                 for key in keys where records[index].profiles[key] == nil {
                     records[index].profiles[key] = .init(addedAt: now())
@@ -166,7 +259,7 @@ final class ExtensionStore {
             }
             if records[index].profiles != before { changed = true }
         }
-        let empty = records.filter(\.profiles.isEmpty).map(\.id)
+        let empty = dropsMissing ? records.filter(\.profiles.isEmpty).map(\.id) : []
         for id in empty { removeFiles(id) }
         records.removeAll { empty.contains($0.id) }
         if changed || !empty.isEmpty { save() }
@@ -213,6 +306,8 @@ final class ExtensionStore {
 
     /// 元のフォルダを確かめて、一時フォルダへ写す。写した先を返す
     nonisolated static func stage(_ source: URL, into directory: URL) throws -> URL {
+        // 選んだフォルダそのものがリンクなら、リンク先を写す（リンクを写すと、元のフォルダを指したままになる）
+        let source = source.resolvingSymlinksInPath()
         try validate(source)
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -234,7 +329,10 @@ final class ExtensionStore {
     /// 10.2：manifest.json があり 1 MB 以下、全体で 200 MB・20,000 ファイル・32 段まで、リンクや特殊なファイルを含まない
     nonisolated static func validate(_ folder: URL) throws {
         let fm = FileManager.default
-        let root = folder.resolvingSymlinksInPath().standardizedFileURL
+        // 写した先はリンクを解かずに見る（写したものがリンクなら、中身でなくリンクとして断る）
+        let root = folder.standardizedFileURL
+        let rootValues = try? root.resourceValues(forKeys: [.isSymbolicLinkKey, .isAliasFileKey, .isDirectoryKey])
+        guard rootValues?.isSymbolicLink != true, rootValues?.isAliasFile != true, rootValues?.isDirectory == true else { throw Failure.link("") }
         let manifest = root.appending(path: "manifest.json")
         guard let attributes = try? fm.attributesOfItem(atPath: manifest.path(percentEncoded: false)),
               attributes[.type] as? FileAttributeType == .typeRegular else { throw Failure.noManifest }

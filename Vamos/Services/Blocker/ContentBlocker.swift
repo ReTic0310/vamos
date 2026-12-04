@@ -61,6 +61,8 @@ final class ContentBlocker {
         var generation = -1
         /// スクリプトを入れたホスト（新しい順）
         var hosts: [String] = []
+        /// このタブに付けた規則（拡張機能の規則は WebKit が同じところに付けるので、すべては外さない）
+        var lists: [WKContentRuleList] = []
         init(owner: UUID) { self.owner = owner }
     }
     private let id = UUID()
@@ -73,6 +75,9 @@ final class ContentBlocker {
 
     private func appliedCreating(_ controller: WKUserContentController) -> Applied {
         if let state = applied(controller) { return state }
+        // ほかの ContentBlocker が付けた規則は外してから引き継ぐ
+        let previous = withUnsafePointer(to: &Self.appliedKey) { objc_getAssociatedObject(controller, $0) } as? Applied
+        previous?.lists.forEach(controller.remove)
         let state = Applied(owner: id)
         withUnsafePointer(to: &Self.appliedKey) { objc_setAssociatedObject(controller, $0, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
         return state
@@ -227,8 +232,9 @@ final class ContentBlocker {
         if want, let host = host?.lowercased(), !host.isEmpty { hostsChanged = remember(host, in: state) }
         guard state.enabled != want || state.generation != generation || (want && hostsChanged) else { return }
         if state.enabled != want || state.generation != generation {
-            controller.removeAllContentRuleLists()
-            if want { ruleLists.forEach(controller.add) }
+            state.lists.forEach(controller.remove)
+            state.lists = want ? ruleLists : []
+            state.lists.forEach(controller.add)
         }
         state.enabled = want
         state.generation = generation

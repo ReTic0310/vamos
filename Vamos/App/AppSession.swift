@@ -39,7 +39,7 @@ final class AppSession {
         self.runtime = runtime
         self.history = history
         routing = ExternalLinkRouting(router: SpaceRouter(file: store.directory.appending(path: "routing.json")), browser: browser, runtime: runtime)
-        extensions = ExtensionService(store: ExtensionStore(stateDirectory: store.directory), browser: browser)
+        extensions = ExtensionService(store: ExtensionStore(stateDirectory: store.directory), browser: browser, keepsOrphans: keepsOrphans)
         knownProfiles = Dictionary(loaded.state.profiles.map { ($0.id, $0.dataStoreID) }, uniquingKeysWith: { a, _ in a })
         extensions.runtime = runtime
         extensions.dataStore = { [weak runtime] id in runtime?.dataStoreForExtensions(id) ?? .nonPersistent() }
@@ -97,6 +97,7 @@ final class AppSession {
         switch event {
         case .changed:
             runtime.applyInspectable()
+            extensions.applyInspectable()
             applyContentBlockerSetting()
             // プロファイルが増えた：「すべてのプロファイル」の拡張機能を入れる（拡張機能の設計書 7.5）
             let profiles = Dictionary(browser.state.profiles.map { ($0.id, $0.dataStoreID) }, uniquingKeysWith: { a, _ in a })
@@ -109,13 +110,17 @@ final class AppSession {
         case .preload(let id): runtime.preload(id)
         case .load(let id, let url): runtime.load(url, in: id)
         case .discard(let ids, let remove): runtime.discard(ids, removeSavedState: remove)
-        case .removeDataStore(let id): runtime.removeDataStore(id)
+        case .removeDataStore(let id):
+            // 拡張機能のコントローラが使っていると消せないので、先に手放す
+            if let profileID = knownProfiles.first(where: { $0.value == id })?.key { extensions.detach(profileID) }
+            runtime.removeDataStore(id)
         case .profileRemoved(let id):
             history.clear(profileID: id, source: .profileRemoved)
             runtime.passkeys.store.deleteAll(profileID: id)
             runtime.passwords.store.deleteAll(profileID: id)
             let dataStoreID = knownProfiles.removeValue(forKey: id)
-            Task { [extensions] in await extensions.profileRemoved(id, dataStoreID: dataStoreID) }
+            let installed = extensions.store.records.filter { $0.isInstalled(in: id) }.map(\.id)
+            Task { [extensions] in await extensions.profileRemoved(id, dataStoreID: dataStoreID, installed: installed) }
         case .blockerExceptionsChanged: runtime.refreshBlocker()
         case .zoomChanged(let profileID, let host): runtime.applyZoom(profileID: profileID, host: host)
         }

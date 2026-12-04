@@ -117,9 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windows = WindowManager(session: session, favicons: favicons)
         windows.onChanged = { [weak self] in
             self?.settings?.model.refresh()
-            self?.extensionsManager?.model.refresh()
+            self?.refreshExtensionsManager()
         }
-        windows.onExtensionsChanged = { [weak self] in self?.extensionsManager?.model.refresh() }
+        windows.onExtensionsChanged = { [weak self] in self?.refreshExtensionsManager() }
         // 拡張機能（F-27）：入れたものを読み、プロファイルごとに動かす。UI テストでは読まない
         session.extensions.promptWindow = { [weak windows] in NSApp.keyWindow ?? windows?.frontNormalController?.window }
         if !StateStore.isUITest { Task { await session.extensions.start() } }
@@ -265,6 +265,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings?.model.refresh()
         settings?.showWindow(nil)
+    }
+
+    /// 管理の画面を出しているときだけ描き直す（閉じているときに毎回アイコンを作らない）
+    private func refreshExtensionsManager() {
+        guard let manager = extensionsManager, manager.window?.isVisible == true else { return }
+        manager.model.refresh()
     }
 
     /// 「拡張機能を管理…」（拡張機能の設計書 3.3）。今のタブのプロファイルで開く
@@ -460,14 +466,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Chrome のフォルダから、プロファイルごとの `Bookmarks`・`Preferences` と履歴を読む（裏で）
     nonisolated static func readChrome(_ folder: URL, since: Date) -> (ChromeImport.Result, [String: [HistoryEntry]]) {
-        let localState = try? Data(contentsOf: folder.appending(path: "Local State"))
+        let localState = ChromeImport.read(folder.appending(path: "Local State"))
         var directories = Set(ArcImport.profileNames(localState ?? Data()).keys)
         directories.insert("Default")
         var files: [String: (bookmarks: Data?, preferences: Data?)] = [:]
         for directory in directories where !directory.contains("/") && !directory.hasPrefix(".") {
             let base = folder.appending(path: directory, directoryHint: .isDirectory)
-            let bookmarks = try? Data(contentsOf: base.appending(path: "Bookmarks"))
-            let preferences = try? Data(contentsOf: base.appending(path: "Preferences"))
+            let bookmarks = ChromeImport.read(base.appending(path: "Bookmarks"))
+            let preferences = ChromeImport.read(base.appending(path: "Preferences"))
             if bookmarks != nil || preferences != nil { files[directory] = (bookmarks, preferences) }
         }
         let result = ChromeImport.parse(localState: localState, files: files)
@@ -506,8 +512,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: String(localized: "キャンセル"))
         present(alert) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            browser.importChrome(subset)
-            for profile in fresh {
+            // 確認を出している間に別の取り込みが済んだプロファイルは、履歴も足さない（2 重にしない）
+            let still = fresh.filter { !browser.alreadyImported($0) }
+            guard !still.isEmpty else { return }
+            browser.importChrome(ChromeImport.Result(profiles: still))
+            for profile in still {
                 guard let entries = histories[profile.directory] else { continue }
                 self.history?.merge(profileID: browser.chromeProfileID(profile), entries: entries)
             }

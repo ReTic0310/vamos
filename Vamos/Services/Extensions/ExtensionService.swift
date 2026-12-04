@@ -23,6 +23,7 @@ final class ExtensionService: NSObject {
     private var tabAdapters: [UUID: ExtensionTab] = [:]
     private var windowAdapters: [UUID: ExtensionWindow] = [:]
     private var pageWindows: [String: NSWindow] = [:]
+    private var pageNavigations: [String: ExtensionPageNavigation] = [:]
     /// 拡張機能ごとの、利用者の最後の操作（ボタン・一覧の行・ポップアップの中のクリック）。あとからの権限の依頼はこの直後だけ尋ねる（6.5）
     private var lastUserAction: [ObjectIdentifier: Date] = [:]
     /// 権限を尋ねている拡張機能（1 つの拡張機能で 1 度に 1 つ）
@@ -32,6 +33,8 @@ final class ExtensionService: NSObject {
     weak var popupAnchor: NSView?
     /// 出しているポップアップ（出している間は hover の URL バーを隠さない）
     private weak var shownPopover: NSPopover?
+    private weak var shownPopoverContext: WKWebExtensionContext?
+    private var popoverCloseObserver: (any NSObjectProtocol)?
     var isPopupShown: Bool { shownPopover?.isShown == true }
     /// 拡張機能の一覧・ボタン・管理の画面を描き直す
     var onChange: (() -> Void)?
@@ -41,11 +44,21 @@ final class ExtensionService: NSObject {
     static let gestureWindow: TimeInterval = 5
     private let logger = Logger(subsystem: "Vamos", category: "Extensions")
 
-    init(store: ExtensionStore, browser: Browser) {
+    /// 控えや空の状態から始めた：今ないプロファイルの拡張機能を消さない（AppSession の keepsOrphans）
+    let keepsOrphans: Bool
+    /// 拡張機能のページのウインドウの、閉じたときの知らせの登録
+    private var pageObservers: [String: any NSObjectProtocol] = [:]
+    /// 拡張機能に開いたと知らせたタブ（同じタブを 2 度知らせない）
+    private var openedTabs: Set<UUID> = []
+    /// 動作のアイコンの写し（描くたびに作り直さない）。動作が変わったら捨てる
+    private var iconCache: [ObjectIdentifier: (owner: AnyObject, image: NSImage?)] = [:]
+
+    init(store: ExtensionStore, browser: Browser, keepsOrphans: Bool = false) {
         self.store = store
         self.browser = browser
+        self.keepsOrphans = keepsOrphans
         super.init()
-        store.reconcile(profiles: browser.state.profiles.map(\.id))
+        store.reconcile(profiles: browser.state.profiles.map(\.id), dropsMissing: !keepsOrphans)
     }
 
     var browserState: BrowserState { browser.state }
@@ -56,6 +69,19 @@ final class ExtensionService: NSObject {
     func start() async {
         for record in store.records { await loadExtension(record.id) }
         syncAll()
+        reloadPagesStartedBeforeExtensions()
+    }
+
+    /// 起動のときに拡張機能より先に読み込み始めたページ：差し込むものがあれば、読み直して効かせる（広告ブロックの拡張機能など）
+    private func reloadPagesStartedBeforeExtensions() {
+        guard let runtime else { return }
+        for (profileID, current) in contexts where !current.isEmpty {
+            for tab in runtime.loadedTabIDs where browser.state.profileID(ofTab: tab) == profileID {
+                guard let webView = runtime.webView(for: tab), let url = webView.url, URLSchemePolicy.kind(of: url) == .web,
+                      current.values.contains(where: { $0.hasInjectedContent(for: url) || $0.webExtension.hasContentModificationRules }) else { continue }
+                webView.reload()
+            }
+        }
     }
 
     @discardableResult
@@ -87,7 +113,7 @@ final class ExtensionService: NSObject {
     }
 
     func syncAll() {
-        store.reconcile(profiles: browser.state.profiles.map(\.id))
+        store.reconcile(profiles: browser.state.profiles.map(\.id), dropsMissing: !keepsOrphans)
         for profileID in Array(controllers.keys) {
             if browser.state.profile(profileID) == nil { dropController(profileID) } else { sync(profileID) }
         }
@@ -99,7 +125,7 @@ final class ExtensionService: NSObject {
         guard let controller = controllers[profileID] else { return }
         var current = contexts[profileID] ?? [:]
         for (id, context) in current where store.record(id)?.isEnabled(in: profileID) != true || loaded[id] == nil {
-            try? controller.unload(context)
+            unload(context, from: controller)
             current[id] = nil
         }
         for record in store.records where record.isEnabled(in: profileID) {
@@ -107,7 +133,7 @@ final class ExtensionService: NSObject {
             if let context = current[record.id] {
                 if context.webExtension !== ext {
                     // 読み込み直した（7.4）：入れ替える
-                    try? controller.unload(context)
+                    unload(context, from: controller)
                     current[record.id] = nil
                 } else {
                     applyGrants(context, record: record, profileID: profileID)
@@ -156,7 +182,33 @@ final class ExtensionService: NSObject {
 
     private func dropController(_ profileID: UUID) {
         guard let controller = controllers.removeValue(forKey: profileID) else { return }
-        for context in (contexts.removeValue(forKey: profileID) ?? [:]).values { try? controller.unload(context) }
+        for context in (contexts.removeValue(forKey: profileID) ?? [:]).values { unload(context, from: controller) }
+    }
+
+    /// 文脈を外す。その文脈のページのウインドウとポップアップも閉じ、操作の記録を捨てる
+    private func unload(_ context: WKWebExtensionContext, from controller: WKWebExtensionController) {
+        let prefix = Self.pageKeyPrefix(context)
+        for (key, window) in pageWindows where key.hasPrefix(prefix) { window.close() }
+        if let popover = shownPopover, shownPopoverContext === context { popover.close() }
+        lastUserAction[ObjectIdentifier(context)] = nil
+        iconCache = iconCache.filter { $0.value.owner !== context }
+        try? controller.unload(context)
+    }
+
+    /// プロファイルを消す直前（データストアを消す前）：そのプロファイルのコントローラを手放す（データストアを使っていると消せない）
+    func detach(_ profileID: UUID) {
+        dropController(profileID)
+    }
+
+    /// 文脈の持ち主のプロファイル
+    func profileID(of context: WKWebExtensionContext) -> UUID? {
+        controllers.first { $0.value === context.webExtensionController }?.key
+    }
+
+    /// そのタブが、その文脈のプロファイルのものか（ほかのプロファイルのタブは見せない・触らせない）
+    func belongs(_ tab: UUID, to context: WKWebExtensionContext) -> Bool {
+        guard let profileID = profileID(of: context) else { return false }
+        return browser.state.profileID(ofTab: tab) == profileID
     }
 
     /// そのプロファイルで読み込んでいる文脈（ボタンと一覧に使う）
@@ -272,13 +324,14 @@ final class ExtensionService: NSObject {
 
     /// そのプロファイルから外す。そのプロファイルでの保存したデータも消す
     func remove(_ id: UUID, from profileID: UUID) async {
+        // 先に記録から外して文脈を外す（データを消している間に読み込み直さない）
+        store.remove(id, from: profileID)
+        if store.record(id) == nil { loaded[id] = nil; loadErrors[id] = nil }
         if let controller = controllers[profileID], let context = contexts[profileID]?[id] {
-            try? controller.unload(context)
+            unload(context, from: controller)
             contexts[profileID]?[id] = nil
         }
         await removeData(id, profileID: profileID)
-        store.remove(id, from: profileID)
-        if store.record(id) == nil { loaded[id] = nil; loadErrors[id] = nil }
         onChange?()
     }
 
@@ -286,7 +339,7 @@ final class ExtensionService: NSObject {
         let removed = store.setProfiles(id, scope: scope, selected: selected, allProfiles: browser.state.profiles.map(\.id))
         for profileID in removed {
             if let controller = controllers[profileID], let context = contexts[profileID]?[id] {
-                try? controller.unload(context)
+                unload(context, from: controller)
                 contexts[profileID]?[id] = nil
             }
             await removeData(id, profileID: profileID)
@@ -296,20 +349,27 @@ final class ExtensionService: NSObject {
     }
 
     /// プロファイルを消した：そのコントローラを外してデータを消す（7.5）
-    func profileRemoved(_ profileID: UUID, dataStoreID: UUID?) async {
-        let ids = store.records.filter { $0.isInstalled(in: profileID) }.map(\.id)
-        // プロファイルはもう状態にないので、コントローラがなければデータストアの ID から作って消す
-        let controller = controllers[profileID] ?? dataStoreID.map { WKWebExtensionController(configuration: .init(identifier: $0)) }
-        if let controller {
+    /// プロファイルを消した：そのコントローラを外し、記録から外して、データを消す（7.5）。
+    /// 入れていた拡張機能は呼ぶ側が先に（同期で）求めておく（待っている間に記録が変わっても、消し漏らさない）
+    func profileRemoved(_ profileID: UUID, dataStoreID: UUID?, installed ids: [UUID]) async {
+        dropController(profileID)
+        for id in ids {
+            store.remove(id, from: profileID)
+            if store.record(id) == nil { loaded[id] = nil; loadErrors[id] = nil }
+        }
+        // プロファイルはもう状態にないので、データストアの ID から作ったコントローラで消す（読み込みはしない）
+        if let dataStoreID {
+            let controller = WKWebExtensionController(configuration: .init(identifier: dataStoreID))
             for id in ids { await removeData(id, controller: controller) }
         }
-        dropController(profileID)
         syncAll()
     }
 
-    /// そのプロファイルでの、その拡張機能の保存したデータを消す
+    /// そのプロファイルでの、その拡張機能の保存したデータを消す。読み込んでいるコントローラがなければ、読み込まない写しで消す
     private func removeData(_ id: UUID, profileID: UUID) async {
-        guard let controller = controllers[profileID] ?? self.controller(for: profileID) else { return }
+        let controller = controllers[profileID]
+            ?? browser.state.profile(profileID).map { WKWebExtensionController(configuration: .init(identifier: $0.dataStoreID)) }
+        guard let controller else { return }
         await removeData(id, controller: controller)
     }
 
@@ -319,6 +379,24 @@ final class ExtensionService: NSObject {
         let mine = records.filter { $0.uniqueIdentifier == id.uuidString }
         guard !mine.isEmpty else { return }
         await withCheckedContinuation { c in controller.removeData(ofTypes: types, from: mine) { c.resume() } }
+    }
+
+    /// Web インスペクタの設定を、読み込んでいる文脈にも当てる
+    func applyInspectable() {
+        let on = browser.state.settings.webInspector
+        for current in contexts.values { for context in current.values where context.isInspectable != on { context.isInspectable = on } }
+    }
+
+    /// 動作のアイコン（16pt）。描くたびに作らないよう写しておく
+    func icon(_ action: WKWebExtension.Action?, context: WKWebExtensionContext) -> NSImage? {
+        let size = CGSize(width: 16, height: 16)
+        let owner: AnyObject = action ?? context
+        let key = ObjectIdentifier(owner)
+        if let cached = iconCache[key], cached.owner === owner { return cached.image }
+        let image = action?.icon(for: size) ?? context.webExtension.icon(for: size)
+        if iconCache.count > 500 { iconCache.removeAll() }
+        iconCache[key] = (owner, image)
+        return image
     }
 
     // MARK: - 動作（ボタン・一覧。9.1）
@@ -385,6 +463,12 @@ final class ExtensionService: NSObject {
         return space.pinned.flatMap(\.allTabs).map(\.id) + space.tabs.map(\.id)
     }
 
+    /// その文脈に見せるウインドウのタブ：表示中の Space がその文脈のプロファイルのものでなければ空
+    func tabIDs(inWindow id: UUID, for context: WKWebExtensionContext) -> [UUID] {
+        guard let profileID = profileID(of: context), windowController(id)?.model.activeSpace.profileID == profileID else { return [] }
+        return tabIDs(inWindow: id)
+    }
+
     func selectedTab(inWindow id: UUID) -> UUID? { windowController(id)?.model.selectedTabID }
 
     func window(containing tab: UUID) -> ExtensionWindow? {
@@ -427,9 +511,14 @@ final class ExtensionService: NSObject {
         browser.state.profileID(ofTab: id).flatMap { controllers[$0] }
     }
 
-    func tabOpened(_ id: UUID) { controller(ofTab: id)?.didOpenTab(tab(id)) }
+    /// Web 表示を作ったとき。アンロードから戻ったタブは、もう開いたと知らせてあるので知らせない
+    func tabOpened(_ id: UUID) {
+        guard let controller = controller(ofTab: id), openedTabs.insert(id).inserted else { return }
+        controller.didOpenTab(tab(id))
+    }
 
     func tabClosed(_ id: UUID) {
+        openedTabs.remove(id)
         if let tab = tabAdapters.removeValue(forKey: id) {
             for controller in controllers.values { controller.didCloseTab(tab, windowIsClosing: false) }
         }
@@ -444,9 +533,11 @@ final class ExtensionService: NSObject {
         controller(ofTab: id)?.didChangeTabProperties(properties, for: tab(id))
     }
 
+    /// 前に来たウインドウは、そのとき表示しているプロファイルのコントローラにだけ知らせる（ほかには「前のウインドウはない」）
     func windowFocused(_ id: UUID?) {
+        let profileID = id.flatMap { windowController($0)?.model.activeSpace.profileID }
         let adapter = id.map(windowAdapter)
-        for controller in controllers.values { controller.didFocusWindow(adapter) }
+        for (owner, controller) in controllers { controller.didFocusWindow(owner == profileID ? adapter : nil) }
     }
 
     func windowClosed(_ id: UUID) {
@@ -456,8 +547,14 @@ final class ExtensionService: NSObject {
 
     // MARK: - 拡張機能のページ（8.4）
 
+    /// ページのウインドウの鍵の頭：プロファイル（コントローラ）と拡張機能ごと
+    private static func pageKeyPrefix(_ context: WKWebExtensionContext) -> String {
+        let controller = context.webExtensionController.map { "\(ObjectIdentifier($0).hashValue)" } ?? "-"
+        return controller + "|" + context.uniqueIdentifier + "|"
+    }
+
     private func showExtensionPage(_ url: URL, context: WKWebExtensionContext) {
-        let key = context.uniqueIdentifier + "|" + url.absoluteString
+        let key = Self.pageKeyPrefix(context) + url.absoluteString
         if let window = pageWindows[key] {
             window.makeKeyAndOrderFront(nil)
             return
@@ -465,6 +562,13 @@ final class ExtensionService: NSObject {
         guard let configuration = context.webViewConfiguration else { return }
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 720, height: 560), configuration: configuration)
         webView.isInspectable = browser.state.settings.webInspector
+        // 拡張機能のページから外のページへは、この窓では移らない（ふつうのタブで開く。守りと広告ブロックの効く所で）
+        let guardian = ExtensionPageNavigation(context: context) { [weak self] url in
+            guard let self, let opener = self.windows(for: context).first.flatMap({ self.selectedTab(inWindow: $0.id) }) else { return }
+            _ = self.browser.openTab(url: url, origin: .page(opener: opener), select: true)
+        }
+        webView.navigationDelegate = guardian
+        pageNavigations[key] = guardian
         let window = NSWindow(contentRect: webView.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = context.webExtension.displayName ?? String(localized: "拡張機能")
         window.contentView = webView
@@ -472,10 +576,13 @@ final class ExtensionService: NSObject {
         window.center()
         webView.load(URLRequest(url: url))
         pageWindows[key] = window
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+        pageObservers[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated {
-                self?.pageWindows[key] = nil
-                window.contentView = nil
+                guard let self else { return }
+                self.pageWindows[key] = nil
+                self.pageNavigations[key] = nil
+                if let token = self.pageObservers.removeValue(forKey: key) { NotificationCenter.default.removeObserver(token) }
+                window?.contentView = nil
             }
         }
         window.makeKeyAndOrderFront(nil)
@@ -484,11 +591,24 @@ final class ExtensionService: NSObject {
     // MARK: - ポップアップ
 
     private func present(_ popover: NSPopover, context: WKWebExtensionContext) {
-        let anchor = (popupAnchor?.window != nil ? popupAnchor : nil) ?? windows?.frontNormalController?.extensionsAnchor
-        guard let view = anchor, view.window != nil else { return }
-        popover.behavior = .transient
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        func visible(_ view: NSView?) -> NSView? {
+            guard let view, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor else { return nil }
+            return view
+        }
+        let front = windows?.frontNormalController
+        if let view = visible(popupAnchor) ?? visible(front?.extensionsAnchor) {
+            popover.behavior = .transient
+            popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        } else if let content = front?.window?.contentView {
+            // URL バーを隠しているとき：ウインドウの右上から出す
+            popover.behavior = .transient
+            let y = content.isFlipped ? 8 : content.bounds.maxY - 8
+            popover.show(relativeTo: NSRect(x: content.bounds.maxX - 60, y: y, width: 1, height: 1), of: content, preferredEdge: content.isFlipped ? .maxY : .minY)
+        } else {
+            return
+        }
         shownPopover = popover
+        shownPopoverContext = context
         // ポップアップの中のクリック・キーを、その拡張機能の操作として覚える（6.5）
         if let monitor = popupMonitor { NSEvent.removeMonitor(monitor) }
         let key = ObjectIdentifier(context)
@@ -497,6 +617,16 @@ final class ExtensionService: NSObject {
                 if let window = popover?.contentViewController?.view.window, event.window === window { self?.lastUserAction[key] = self?.now() }
             }
             return event
+        }
+        if let token = popoverCloseObserver { NotificationCenter.default.removeObserver(token) }
+        popoverCloseObserver = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: popover, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let monitor = self.popupMonitor { NSEvent.removeMonitor(monitor) }
+                self.popupMonitor = nil
+                if let token = self.popoverCloseObserver { NotificationCenter.default.removeObserver(token) }
+                self.popoverCloseObserver = nil
+            }
         }
     }
 
@@ -512,7 +642,7 @@ final class ExtensionService: NSObject {
         let key = ObjectIdentifier(context)
         pendingPrompts.insert(key)
         let alert = NSAlert()
-        alert.messageText = String(localized: "「\(context.webExtension.displayName ?? "")」が次を求めています")
+        alert.messageText = String(localized: "拡張機能「\(Self.safeName(context.webExtension.displayName))」が次を求めています")
         alert.informativeText = lines.map { String(localized: "・\($0)") }.joined(separator: "\n")
         alert.addButton(withTitle: String(localized: "許可しない"))
         alert.addButton(withTitle: String(localized: "許可"))
@@ -537,6 +667,13 @@ final class ExtensionService: NSObject {
     }
 
     // MARK: - 表示
+
+    /// 拡張機能が決めた名前を、確認の画面に出せる形にする（改行・制御文字を除き、40 文字まで）
+    static func safeName(_ name: String?) -> String {
+        let flat = (name ?? "").unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : String($0) }.joined()
+        let trimmed = flat.trimmingCharacters(in: .whitespaces)
+        return trimmed.count > 40 ? String(trimmed.prefix(40)) + "…" : (trimmed.isEmpty ? "?" : trimmed)
+    }
 
     /// 権限の言い方（6.4）。サイトは先頭に
     static func describe(permissions: [String], hosts: [String]) -> [String] {
@@ -577,8 +714,11 @@ final class ExtensionService: NSObject {
         }
     }
 
+    /// すべてのサイトに当たるか。文字の比べではなく WebKit の解釈で決める（`*://*/` や `https://*/foo*` も当たる）
     static func isAllSites(_ pattern: String) -> Bool {
-        ["<all_urls>", "*://*/*", "http://*/*", "https://*/*"].contains(pattern)
+        if ["<all_urls>", "*://*/*", "http://*/*", "https://*/*"].contains(pattern) { return true }
+        guard let match = try? WKWebExtension.MatchPattern(string: pattern) else { return false }
+        return match.matchesAllURLs || match.matchesAllHosts
     }
 
     private static func hostName(_ pattern: String) -> String {
@@ -611,7 +751,7 @@ final class ExtensionService: NSObject {
                     .filter { !$0.hasPrefix(".") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 guard let version = versions.last else { continue }
                 let folder = base.appending(path: chromeID).appending(path: version, directoryHint: .isDirectory)
-                guard let data = try? Data(contentsOf: folder.appending(path: "manifest.json")), data.count <= ExtensionStore.maxManifestBytes,
+                guard let data = ChromeImport.read(folder.appending(path: "manifest.json"), limit: ExtensionStore.maxManifestBytes),
                       let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       manifest["theme"] == nil, manifest["app"] == nil,
                       let ext = try? await WKWebExtension(resourceBaseURL: folder) else { continue }
@@ -697,6 +837,7 @@ extension ExtensionService: WKWebExtensionControllerDelegate {
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, didUpdate action: WKWebExtension.Action, forExtensionContext context: WKWebExtensionContext) {
+        iconCache[ObjectIdentifier(action)] = nil
         onChange?()
     }
 

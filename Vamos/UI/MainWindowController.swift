@@ -761,10 +761,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let tabID = browser.selectedTabID
         return service.contexts(for: profileID).map { record, context in
             let action = tabID.flatMap { service.action(record.id, tab: $0) } ?? context.action(for: nil)
-            let size = CGSize(width: 16, height: 16)
             return ExtensionItem(
                 id: record.id, name: context.webExtension.displayShortName ?? context.webExtension.displayName ?? record.name,
-                icon: action?.icon(for: size) ?? context.webExtension.icon(for: size),
+                icon: service.icon(action, context: context),
                 badge: action?.badgeText ?? "", enabled: action?.isEnabled ?? true,
                 pinned: record.settings(for: profileID)?.pinned ?? false,
                 active: service.isActive(record.id, tab: tabID), hasOptions: context.optionsPageURL != nil,

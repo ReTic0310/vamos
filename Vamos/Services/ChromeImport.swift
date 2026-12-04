@@ -134,11 +134,24 @@ enum ChromeImport {
 
     /// `partition.per_host_zoom_levels`（区切り → ホスト → 段 か `{ zoom_level: 段 }`）。倍率 = 1.2 の段乗。
     /// Vamos で持てる範囲の倍率で、1 でないものだけ。ホスト名として正しくないキーは捨てる
+    /// Chrome のファイルの上限（ふつうは数 MB まで。読む前に大きさを見て、巨大なファイルでメモリを使い切らない）
+    static let fileLimit = 64 << 20
+
+    nonisolated static func read(_ url: URL, limit: Int = fileLimit) -> Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes[.size] as? NSNumber)?.intValue, size <= limit else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     static func zoom(_ preferences: [String: Any]) -> [String: Double] {
         let partitions = ((preferences["partition"] as? [String: Any])?["per_host_zoom_levels"] as? [String: Any]) ?? [:]
         var result: [String: Double] = [:]
-        for case let hosts as [String: Any] in partitions.values {
-            for (host, value) in hosts where result.count < zoomLimit {
+        // ふつうの区画（"x"）を先に読み、ほかの区画（アプリなど）は足りない分だけ足す（辞書の順で値が変わらないように）
+        let order = partitions.keys.sorted { ($0 == "x" ? 0 : 1, $0) < ($1 == "x" ? 0 : 1, $1) }
+        for name in order {
+            guard let hosts = partitions[name] as? [String: Any] else { continue }
+            for (host, value) in hosts.sorted(by: { $0.key < $1.key }) where result.count < zoomLimit && result[host.lowercased()] == nil {
                 let level = (value as? NSNumber)?.doubleValue ?? ((value as? [String: Any])?["zoom_level"] as? NSNumber)?.doubleValue
                 guard let level, level.isFinite, abs(level) < 50,
                       let key = SiteZoom.key(for: URL(string: "https://" + host)), key == host.lowercased() else { continue }

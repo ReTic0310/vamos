@@ -13,69 +13,75 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         self.service = service
     }
 
+    /// その文脈のプロファイルのタブのときだけ、サービスを渡す（ほかのプロファイルのタブは見せない・触らせない）
+    private func service(_ context: WKWebExtensionContext) -> ExtensionService? {
+        guard let service, service.belongs(id, to: context) else { return nil }
+        return service
+    }
+
     private var unsupported: NSError {
         NSError(domain: WKWebExtensionContext.errorDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "Not supported in Vamos"])
     }
 
     func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
-        service?.window(containing: id)
+        service(context)?.window(containing: id)
     }
 
     func indexInWindow(for context: WKWebExtensionContext) -> Int {
-        service?.window(containing: id).flatMap { $0.tabIDs.firstIndex(of: id) } ?? NSNotFound
+        service(context)?.window(containing: id).flatMap { $0.tabIDs.firstIndex(of: id) } ?? NSNotFound
     }
 
     func webView(for context: WKWebExtensionContext) -> WKWebView? {
         // そのコントローラ（プロファイル）の Web 表示だけを渡す
-        guard let webView = service?.webView(of: id), webView.configuration.webExtensionController === context.webExtensionController else { return nil }
+        guard let webView = service(context)?.webView(of: id), webView.configuration.webExtensionController === context.webExtensionController else { return nil }
         return webView
     }
 
     func title(for context: WKWebExtensionContext) -> String? {
-        service?.browserState.tab(id).map { $0.customTitle ?? $0.title }
+        service(context)?.browserState.tab(id).map { $0.customTitle ?? $0.title }
     }
 
     func isPinned(for context: WKWebExtensionContext) -> Bool {
-        if case .pinned = service?.browserState.place(of: id) { return true }
+        if case .pinned = service(context)?.browserState.place(of: id) { return true }
         return false
     }
 
     func isSelected(for context: WKWebExtensionContext) -> Bool {
-        service?.isSelected(id) ?? false
+        service(context)?.isSelected(id) ?? false
     }
 
     func url(for context: WKWebExtensionContext) -> URL? {
-        service?.webView(of: id)?.url ?? service?.browserState.tab(id)?.url
+        service(context)?.webView(of: id)?.url ?? service(context)?.browserState.tab(id)?.url
     }
 
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool {
-        !(service?.webView(of: id)?.isLoading ?? false)
+        !(service(context)?.webView(of: id)?.isLoading ?? false)
     }
 
     func isPlayingAudio(for context: WKWebExtensionContext) -> Bool {
-        service?.audioState(of: id) == .playing
+        service(context)?.audioState(of: id) == .playing
     }
 
     func isMuted(for context: WKWebExtensionContext) -> Bool {
-        service?.audioState(of: id) == .muted
+        service(context)?.audioState(of: id) == .muted
     }
 
     func setMuted(_ muted: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        service?.setMuted(muted, tab: id)
+        service(context)?.setMuted(muted, tab: id)
         completionHandler(nil)
     }
 
     func zoomFactor(for context: WKWebExtensionContext) -> Double {
-        Double(service?.webView(of: id)?.pageZoom ?? 1)
+        Double(service(context)?.webView(of: id)?.pageZoom ?? 1)
     }
 
     func size(for context: WKWebExtensionContext) -> CGSize {
-        service?.webView(of: id)?.bounds.size ?? .zero
+        service(context)?.webView(of: id)?.bounds.size ?? .zero
     }
 
     /// http・https だけ。ブラウザが始めた移動の印は付けない（拡張機能の移動は、ページの移動と同じく守る。8.3）
     func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        guard URLSchemePolicy.kind(of: url) == .web, let service, service.loadFromExtension(url, in: id) else {
+        guard URLSchemePolicy.kind(of: url) == .web, let service = service(context), service.loadFromExtension(url, in: id) else {
             completionHandler(unsupported)
             return
         }
@@ -83,30 +89,30 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     }
 
     func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        guard let webView = service?.webView(of: id) else { return completionHandler(unsupported) }
+        guard let webView = service(context)?.webView(of: id) else { return completionHandler(unsupported) }
         if fromOrigin { webView.reloadFromOrigin() } else { webView.reload() }
         completionHandler(nil)
     }
 
     func goBack(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        guard let webView = service?.webView(of: id), webView.canGoBack else { return completionHandler(unsupported) }
+        guard let webView = service(context)?.webView(of: id), webView.canGoBack else { return completionHandler(unsupported) }
         webView.goBack()
         completionHandler(nil)
     }
 
     func goForward(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        guard let webView = service?.webView(of: id), webView.canGoForward else { return completionHandler(unsupported) }
+        guard let webView = service(context)?.webView(of: id), webView.canGoForward else { return completionHandler(unsupported) }
         webView.goForward()
         completionHandler(nil)
     }
 
     func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        service?.activate(id)
+        service(context)?.activate(id)
         completionHandler(nil)
     }
 
     func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        service?.close(id)
+        service(context)?.close(id)
         completionHandler(nil)
     }
 
@@ -129,11 +135,11 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
 
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
         guard let service else { return [] }
-        return tabIDs.map(service.tab)
+        return service.tabIDs(inWindow: id, for: context).map(service.tab)
     }
 
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
-        guard let service, let selected = service.selectedTab(inWindow: id) else { return nil }
+        guard let service, let selected = service.selectedTab(inWindow: id), service.belongs(selected, to: context) else { return nil }
         return service.tab(selected)
     }
 
@@ -159,5 +165,36 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
     func focus(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
         service?.nsWindow(id)?.makeKeyAndOrderFront(nil)
         completionHandler(nil)
+    }
+}
+
+/// 拡張機能のページ（オプションなど）のウインドウの移動の決まり：その拡張機能自身のページだけをこの窓で開き、
+/// http・https はふつうのタブで開く。それ以外は開かない（8.4）
+@MainActor
+final class ExtensionPageNavigation: NSObject, WKNavigationDelegate {
+    private weak var context: WKWebExtensionContext?
+    private let openInTab: (URL) -> Void
+
+    init(context: WKWebExtensionContext, openInTab: @escaping (URL) -> Void) {
+        self.context = context
+        self.openInTab = openInTab
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
+        let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+        if url.scheme?.lowercased() == "webkit-extension" {
+            // 自分のページだけ
+            let own = context.map { $0.webExtensionController?.extensionContext(for: url) === $0 } ?? false
+            return decisionHandler(own ? .allow : .cancel)
+        }
+        if !isMain, ["about", "blob", "data"].contains(url.scheme?.lowercased() ?? "") || URLSchemePolicy.kind(of: url) == .web {
+            // 枠の中の Web のページ（埋め込み）は通す
+            return decisionHandler(.allow)
+        }
+        if isMain, URLSchemePolicy.kind(of: url) == .web, navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil {
+            openInTab(url)
+        }
+        decisionHandler(.cancel)
     }
 }
