@@ -44,12 +44,13 @@ Chrome で使っている拡張機能（まず YouTube の視聴を抑える Unh
 | Unhook：MV3、背景あり、ページへの差し込みあり、ポップアップあり。求める権限は `storage`・`webRequest`、サイトは `https://www.youtube.com/*`・`https://m.youtube.com/*` だけ | 同上 |
 | 拡張機能のページの URL は `webkit-extension://<文脈の ID>/…`。Vamos の今の移動の判定は、このスキームを「外のアプリ」として扱い、確認を出してから断る | `TabRuntime` の decidePolicy を読んだ |
 
-【未検証】（実装の最初に試験で確かめる。だめなら設計を改める）
+実装の最初に試験で確かめたこと（`ExtensionWebKitTests`、2026-12-04。3 回続けて通った）：
 
-- E-1 Unhook の差し込みのスクリプトとポップアップが、Vamos のサンドボックスの中で期待どおり動く（YouTube のおすすめ・Shorts が消える）
-- E-2 `chrome.storage` の中身が、アプリを終えて開き直しても残る（文脈の `uniqueIdentifier` と `baseURL` を固定すれば残る、と読める）
-- E-3 Chrome のフォルダの `_metadata/`（Chrome の署名の検証用）があっても害がない
-- E-4 拡張機能の差し込みのスクリプトが、Vamos の隔離した世界（パスワード・未送信の入力・翻訳）の受け口を呼べない（WebKit の世界の分離で守られるはず）
+- E-1 ✅ 自作の拡張機能の差し込みのスクリプトが、許したサイトのページにだけ入る。許していないサイト・コントローラを付けない Web 表示には入らない（Unhook そのものの動きは実機で確かめる）
+- E-2 ✅ コントローラと文脈を同じ識別子（コントローラの `identifier`、文脈の `uniqueIdentifier`・`baseURL`）で作り直すと、`chrome.storage` の中身が残る
+- E-3 ✅ Chrome のフォルダ（`_metadata/` を含む）のまま読めた（2 章の上の表）
+- E-4 ✅ 差し込みのスクリプトから、Vamos の隔離した世界の受け口（`vamosInput`・`vamosPassword`・翻訳）は見えない
+- **わかったこと**：WebKit は、データを残さない（`nonPersistent`）データストアの Web 表示には、`hasAccessToPrivateData` が偽の拡張機能を**差し込まない**。Vamos のプライベートウインドウはこのデータストアなので、コントローラを付けないこと（6.6）に加えて、WebKit 自身も守る（二重）。試験の Web 表示は、ふだんのタブと同じく残すデータストアで作り、終わったら消す
 
 ## 3. 利用者から見た動き
 
