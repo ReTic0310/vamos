@@ -268,9 +268,15 @@ final class URLBar: NSView {
         zoomBadge.text = SiteZoom.percent(value)
     }
 
+    /// 右の列の並び（試験用）
+    var trailingItems: [NSView] { right.arrangedSubviews }
+    var translateButton: NSView { translate }
+    var zoomBadgeView: NSView { zoomBadge }
+
     /// 拡張機能の並び。`hasAny` が偽ならパズルのアイコンも隠す
     func showExtensions(pinned: [ExtensionItem], hasAny: Bool) {
         extensionsButton.isHidden = !hasAny
+        pinnedExtensions.isHidden = pinned.isEmpty
         let current = pinnedExtensions.arrangedSubviews.compactMap { $0 as? ExtensionIconButton }
         if current.map(\.itemID) == pinned.map(\.id) {
             for (button, item) in zip(current, pinned) { button.update(item) }
@@ -331,8 +337,8 @@ final class URLBar: NSView {
             self.onExtensionsMenu?(self.extensionsButton)
         }
         right.addArrangedSubview(extensionsButton)
-        // 長い URL のときは真ん中を縮める（右の列は縮めない。9.1）
-        right.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 固定したものがないときは隠す（空の列でも間隔が入り、翻訳・拡大率の位置が 5:17 以前とずれるため）
+        pinnedExtensions.isHidden = true
         addSubview(right)
         controls.attach(to: self, group: left)
         leftLeading = left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)

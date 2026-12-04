@@ -747,6 +747,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private let extensionsMenu = ExtensionsMenuModel()
     private var lastExtensionTab: UUID?
 
+    /// パズルのアイコンを出しているか（URL バーを隠しているかは問わない。試験用）
+    var showsExtensionsButton: Bool { !urlBar.extensionsButton.isHidden }
+
     /// ポップアップを出す位置の既定（パズルのアイコン）
     var extensionsAnchor: NSView? { urlBar.extensionsButton.isHidden || urlBar.isHidden ? nil : urlBar.extensionsButton }
 
@@ -759,6 +762,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard !isPrivate, let service = runtime.extensions else { return [] }
         let profileID = extensionProfileID
         let tabID = browser.selectedTabID
+        // タブをまだ開いていないプロファイルでも、入れたものを出す（コントローラを作って読み込む）
+        _ = service.controller(for: profileID)
         return service.contexts(for: profileID).map { record, context in
             let action = tabID.flatMap { service.action(record.id, tab: $0) } ?? context.action(for: nil)
             return ExtensionItem(

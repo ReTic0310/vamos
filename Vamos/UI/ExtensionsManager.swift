@@ -90,6 +90,12 @@ final class ExtensionsManagerModel: ObservableObject {
 
     var profiles: [Profile] { browser.state.profiles }
 
+    /// Chrome が入っている（拡張機能の置き場がある）
+    var hasChrome: Bool {
+        guard let chrome = AppDelegate.chromeDirectory else { return false }
+        return FileManager.default.fileExists(atPath: chrome.appending(path: "Default").path(percentEncoded: false))
+    }
+
     var visibleCards: [Card] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return q.isEmpty ? cards : cards.filter { $0.name.lowercased().contains(q) || $0.summary.lowercased().contains(q) }
@@ -330,7 +336,9 @@ struct ExtensionsManagerView: View {
             .frame(maxWidth: 220)
             .onChange(of: model.profileID) { model.refresh() }
             Button(String(localized: "Chrome から取り込む…")) { model.openChrome() }
+                .disabled(!model.hasChrome || model.busy)
             Button(String(localized: "フォルダから読み込む…")) { model.chooseFolder() }
+                .disabled(model.busy)
             Spacer()
             TextField(String(localized: "絞り込み"), text: $model.query).textFieldStyle(.roundedBorder).frame(width: 180)
         }
