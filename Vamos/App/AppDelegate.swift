@@ -290,6 +290,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func importFromArc(_ sender: Any?) {
         guard let browser, let store else { return }
+        // Arc の置き場は読み取り専用の権限で読める（エンタイトルメント）。読めればフォルダを選ばせず、すぐ確認を出す
+        if let arc = Self.arcDirectory, FileManager.default.isReadableFile(atPath: arc.appending(path: "StorableSidebar.json").path(percentEncoded: false)) {
+            Task { await confirmArcImport(ArcSource(arc), browser: browser, directory: store.directory) }
+            return
+        }
         let panel = NSOpenPanel()
         panel.message = String(localized: "Arc のフォルダ（Arc）を選んでください。プロファイルの名前と履歴も読めます")
         panel.prompt = String(localized: "選ぶ")
@@ -310,6 +315,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await self?.confirmArcImport(ArcSource(url), browser: browser, directory: store.directory) }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// 利用者の本当のホームの `Library/Application Support/Arc`（サンドボックスの中でもコンテナではなく本物のホームを指す）
+    nonisolated static var arcDirectory: URL? {
+        guard let home = getpwuid(getuid())?.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: home)).appending(path: "Library/Application Support/Arc", directoryHint: .isDirectory)
     }
 
     /// 選んだ場所から読むファイル。フォルダなら中の 3 種類、JSON ならそれだけ
