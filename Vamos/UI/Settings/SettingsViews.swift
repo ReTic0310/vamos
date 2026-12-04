@@ -588,6 +588,12 @@ struct AdvancedSettingsView: View {
             }
             BoxHead(text: String(localized: "広告ブロック"))
             Panel {
+                SettingRow(title: String(localized: "広告ブロックを使う"), note: String(localized: "切ると、どのサイトでも広告を止めません。拡張機能の広告ブロックだけを使うときに"),
+                           tile: ("hand.raised.fill", Color(red: 0.184, green: 0.482, blue: 0.965))) {
+                    SmallToggle(isOn: Binding(get: { model.contentBlocker }, set: { model.contentBlocker = $0 }))
+                }
+            }
+            Panel {
                 if model.state.blockerExceptions.isEmpty {
                     SettingRow(title: String(localized: "広告ブロックを切ったサイトはありません"), note: model.blockerFooter, tile: ("hand.raised.fill", Color(red: 0.184, green: 0.482, blue: 0.965))) { EmptyView() }
                 }

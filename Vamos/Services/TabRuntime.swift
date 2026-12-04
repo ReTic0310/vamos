@@ -204,6 +204,10 @@ final class TabRuntime: NSObject {
     }
 
     private func connectServices() {
+        // 広告ブロックの設定の入・切（ふだんとプライベートで共有。9.10）。表示中のタブは読み込み直す
+        blockerSwitchObserver = NotificationCenter.default.addObserver(forName: ContentBlocker.enabledChanged, object: blocker, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshBlocker() }
+        }
         passwords.promptHost = { [weak self] id in self?.views[id] }
         passkeys.promptHost = { [weak self] id in self?.views[id] }
         notifications.promptHost = { [weak self] id in self?.views[id] }
@@ -214,9 +218,11 @@ final class TabRuntime: NSObject {
 
     /// スクロールバーの型の見張り（プライベートの実行環境は、ウィンドウを閉じたら外す）
     private var scrollerObserver: NSObjectProtocol?
+    private var blockerSwitchObserver: NSObjectProtocol?
 
     isolated deinit {
         if let scrollerObserver { NotificationCenter.default.removeObserver(scrollerObserver) }
+        if let blockerSwitchObserver { NotificationCenter.default.removeObserver(blockerSwitchObserver) }
     }
 
     private func observeScrollerStyle() {
@@ -283,7 +289,7 @@ final class TabRuntime: NSObject {
     /// 一番上のページのサイトが例外なら外し、そうでなければ付ける
     private func applyBlocker(to webView: WKWebView, url: URL?) {
         guard let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
-        let enabled = !ContentBlocker.isException(url?.host(), in: browser.state.blockerExceptions)
+        let enabled = blocker.isEnabled && !ContentBlocker.isException(url?.host(), in: browser.state.blockerExceptions)
         blocker.apply(to: webView.configuration.userContentController, enabled: enabled, host: url?.host())
     }
 

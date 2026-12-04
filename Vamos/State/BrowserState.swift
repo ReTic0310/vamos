@@ -201,6 +201,8 @@ struct Settings: Codable, Equatable, Sendable {
     var webInspector = false
     /// はじめの案内を見終えた
     var welcomed = false
+    /// 広告ブロックを使う（設定の詳細。既定は入。9.10）
+    var contentBlocker = true
 
     static let `default` = Settings(
         searchEngine: .google,
@@ -212,7 +214,7 @@ struct Settings: Codable, Equatable, Sendable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar, webInspector, welcomed
+        case searchEngine, suggestions, archiveAfterHours, sidebarWidth, sidebarPinned, urlBar, webInspector, welcomed, contentBlocker
     }
 
     init(searchEngine: SearchEngine, suggestions: Bool, archiveAfterHours: Int?, sidebarWidth: Double, sidebarPinned: Bool, urlBar: URLBarMode) {
@@ -236,6 +238,7 @@ struct Settings: Codable, Equatable, Sendable {
         urlBar = (try? c.decodeIfPresent(URLBarMode.self, forKey: .urlBar)) ?? d.urlBar
         webInspector = try c.decodeIfPresent(Bool.self, forKey: .webInspector) ?? false
         welcomed = try c.decodeIfPresent(Bool.self, forKey: .welcomed) ?? false
+        contentBlocker = (try? c.decodeIfPresent(Bool.self, forKey: .contentBlocker)) ?? true
     }
 }
 

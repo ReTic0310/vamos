@@ -116,6 +116,12 @@ final class SettingsModel {
         set { browser.updateSettings { $0.searchEngine = newValue } }
     }
 
+    /// 広告ブロックを使う（9.10）
+    var contentBlocker: Bool {
+        get { state.settings.contentBlocker }
+        set { browser.updateSettings { $0.contentBlocker = newValue } }
+    }
+
     var webInspector: Bool {
         get { state.settings.webInspector }
         set { browser.updateSettings { $0.webInspector = newValue } }

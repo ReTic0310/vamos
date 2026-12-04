@@ -76,10 +76,19 @@ final class AppSession {
         browser.state.pendingStoreRemovals.forEach(runtime.removeDataStore)
     }
 
+    /// 設定の「広告ブロックを使う」を当てる（9.10）。入れ直したらリストの自動更新も始め直す
+    func applyContentBlockerSetting() {
+        let on = browser.state.settings.contentBlocker
+        guard runtime.blocker.isEnabled != on else { return }
+        runtime.blocker.isEnabled = on
+        if on, !StateStore.isUITest { runtime.blocker.startAutoUpdate(delay: 5) }
+    }
+
     func handle(_ event: Browser.Event) {
         switch event {
         case .changed:
             runtime.applyInspectable()
+            applyContentBlockerSetting()
             routing.stateChanged()
             onChanged?()
         case .preload(let id): runtime.preload(id)

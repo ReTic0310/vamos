@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.passwords.onManage = { [weak self] in self?.showPasswords(nil) }
         // 広告ブロック（F-18）：一式が変わったときだけコンパイルする。WebKit が裏で行うので、起動は待たせない。
         // リストの取り直しは起動の少しあとに裏で始め、1 日に 1 回まで（9.10）
+        runtime.blocker.isEnabled = session.browser.state.settings.contentBlocker
         Task {
             await runtime.blocker.load()
             if !StateStore.isUITest { runtime.blocker.startAutoUpdate() }

@@ -36,6 +36,16 @@ final class ContentBlocker {
     private(set) var generation = 0
     /// コンパイルが終わった・一式を入れ替えた（開いているタブにも当てる）
     var onReady: (() -> Void)?
+    /// 広告ブロックを使うか（設定。9.10）。切ると、どのタブにも付けず、リストの自動更新も止める。
+    /// ふだんとプライベートの実行環境で 1 つを共有するので、変わったら知らせ（`enabledChanged`）で両方に付け外しさせる
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            if !isEnabled { stopAutoUpdate() }
+            NotificationCenter.default.post(name: Self.enabledChanged, object: self)
+        }
+    }
+    static let enabledChanged = Notification.Name("VamosContentBlockerEnabledChanged")
     /// 自動更新。置き場所を渡さないとき（テスト）は使わない
     let updater: BlockerUpdater?
     private var store: WKContentRuleListStore?
@@ -175,17 +185,23 @@ final class ContentBlocker {
 
     /// 起動の少しあとに 1 回、以後は数時間ごとに「1 日たったか」を確かめる（たっていなければ何もしない）
     func startAutoUpdate(delay: TimeInterval = 30) {
-        guard updater != nil, timer == nil else { return }
+        guard isEnabled, updater != nil, timer == nil else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            guard self?.isEnabled == true else { return }
             await self?.updateLists(force: false)
         }
         let timer = Timer(timeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { _ = Task { await self?.updateLists(force: false) } }
+            MainActor.assumeIsolated { _ = Task { if self?.isEnabled == true { await self?.updateLists(force: false) } } }
         }
         timer.tolerance = 60 * 60
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    func stopAutoUpdate() {
+        timer?.invalidate()
+        timer = nil
     }
 
     /// リストを取り直し、変わっていれば作り直して入れ替える。「今すぐ更新」は `force`
