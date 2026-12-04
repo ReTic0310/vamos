@@ -158,12 +158,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // 前回のウィンドウを、それぞれの Space・選択・位置で戻す（9.16）
-        windows.restoreWindows()
+        // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）。窓は透明にして出し、
+        // 案内の一つ目の画面を描き終えてから見せる（空の枠が先に出て、あとから案内がかぶさるのを避ける）
+        let welcomes = StateStore.isUITest ? ProcessInfo.processInfo.arguments.contains("-VamosShowWelcome") : !browser.state.settings.welcomed
+        windows.restoreWindows(transparent: welcomes)
+        if welcomes {
+            if let controller = windows.frontNormalController {
+                controller.showWelcome(atOnce: true) { [weak windows] in windows?.reveal() }
+            } else {
+                windows.reveal()
+            }
+        }
         NSApp.activate()
         // 通知を許可したサイトのお気に入りとピン留めを、表示中のタブのあとに 1 つずつ裏で読み込む（9.4、9.8）
         notificationPreload = Task { await runtime.preloadNotifyingTabs() }
-        // 初めての起動なら、はじめの案内を重ねる（UI テストでは出さない）
-        if !browser.state.settings.welcomed, !StateStore.isUITest { windows.frontNormalController?.showWelcome() }
         // 起動のきっかけになった URL を開く（F-19）
         if !pendingURLs.isEmpty {
             openExternal(pendingURLs, source: pendingSource)

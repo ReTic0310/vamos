@@ -16,6 +16,11 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     var onArcImport: ((ArcImportFlow.Choice) -> Void)?
     /// 終わったとき（「Vamos をはじめる」）
     var onFinish: (() -> Void)?
+    /// 一つ目の画面を描き終えたとき（描けなかったときも、少し待って呼ぶ）。一度だけ
+    var onReady: (() -> Void)?
+    /// 描き終えたら、溶け込ませずにそのまま出す（初めての起動で、窓ごと出すとき）
+    var appearsAtOnce = false
+    private var isReady = false
 
     private var webView: WKWebView!
 
@@ -55,6 +60,23 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         // 読み終わるまでは透明にしておき、白く光らないようにする
         alphaValue = 0
         webView.loadHTMLString(Self.localizedHTML, baseURL: nil)
+        // 描けたという知らせが来なくても、いつまでも隠したままにはしない
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.ready() }
+    }
+
+    /// 一つ目の画面を描き終えた：見せる
+    private func ready() {
+        guard !isReady else { return }
+        isReady = true
+        focus()
+        if appearsAtOnce || Theme.reduceMotion {
+            alphaValue = 1
+        } else {
+            Theme.animate(0.35) { self.animator().alphaValue = 1 }
+        }
+        let handler = onReady
+        onReady = nil
+        handler?()
     }
 
     @available(*, unavailable)
@@ -119,12 +141,6 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        focus()
-        guard !Theme.reduceMotion else { alphaValue = 1; return }
-        Theme.animate(0.35) { self.animator().alphaValue = 1 }
-    }
-
     /// ページの中から外へは出さない（リンクは置いていないが、念のため）
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         navigationAction.navigationType == .other ? .allow : .cancel
@@ -144,6 +160,7 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         case "makeDefault":
             DefaultBrowser.make { [weak self] isDefault in self?.setDefaultBrowser(isDefault) }
         case "finish": onFinish?()
+        case "ready": ready()
         default: break
         }
     }
@@ -675,7 +692,11 @@ section[data-step="done"] h2 { font-size: 40px; }
     const parts = lead.textContent.split(/(?<=[。．.!！?？])\s*/).filter(Boolean);
     lead.replaceChildren(...parts.map((t) => Object.assign(document.createElement('span'), { textContent: t })));
   }
-  requestAnimationFrame(() => setTimeout(() => document.body.classList.add('opened'), 150));
+  // 一つ目の画面を描き終えたら知らせる（窓はそれまで出さない）。背景がにじみ出るのはそのあと
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    post({ type: 'ready' });
+    setTimeout(() => document.body.classList.add('opened'), 150);
+  }));
 })();
 </script>
 </body>

@@ -102,13 +102,21 @@ final class WindowManager {
     // MARK: - 開く
 
     /// 前回のウィンドウを、それぞれの Space・選択・位置で戻す。最後に使ったウィンドウを前にする
-    func restoreWindows() {
+    /// `transparent` なら、窓を透明にして出す（初めての起動で、案内を描き終えてから `reveal()` で見せる）
+    func restoreWindows(transparent: Bool = false) {
         let focused = browser.focusedWindowID
-        for window in browser.state.windows where window.id != focused {
-            show(makeController(windowID: window.id))
+        let ids = browser.state.windows.map(\.id).filter { $0 != focused } + (focused.map { [$0] } ?? [])
+        for id in ids {
+            let controller = makeController(windowID: id)
+            if transparent { controller.window?.alphaValue = 0 }
+            show(controller)
         }
-        if let focused { show(makeController(windowID: focused)) }
         if let focused { browser.focusWindow(focused) }
+    }
+
+    /// 透明にして出した窓を見せる
+    func reveal() {
+        for controller in controllers { controller.window?.alphaValue = 1 }
     }
 
     /// ⌘N：新しいウィンドウ。最後に使った Space を表示し、ほかのウィンドウのタブは選ばない（9.16）

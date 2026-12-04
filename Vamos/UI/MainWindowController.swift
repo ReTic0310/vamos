@@ -1026,8 +1026,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     // MARK: - はじめの案内
 
     /// 窓いっぱいに重ねる。終わったら印を付け、ページへ戻す
-    func showWelcome() {
-        guard welcome == nil else { welcome?.focus(); return }
+    /// `atOnce`：描き終えたら溶け込ませずに出し、`onReady` を呼ぶ（初めての起動で、窓ごと見せるとき）
+    func showWelcome(atOnce: Bool = false, onReady: (() -> Void)? = nil) {
+        guard welcome == nil else { welcome?.focus(); onReady?(); return }
         commandBar?.removeFromSuperview()
         spaceCard?.close()
         let space = browser.activeSpace
@@ -1061,6 +1062,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 if let webView = self.currentWebView { self.window?.makeFirstResponder(webView) }
             }
         }
+        view.appearsAtOnce = atOnce
+        view.onReady = onReady
         view.frame = root.bounds
         view.autoresizingMask = [.width, .height]
         root.addSubview(view)
