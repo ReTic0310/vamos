@@ -44,6 +44,8 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     var onHorizontalScroll: ((NSEvent) -> Bool)?
     var audioState: ((UUID) -> PageAudio.State)?
     var onToggleMute: ((UUID) -> Void)?
+    /// ポインタが閉じたフォルダの行に載った（id と行）・離れた（nil）。中身の一覧を出すため（FolderPeek）
+    var onFolderHover: ((UUID?, NSView?) -> Void)?
 
     private static let dividerID = UUID(), newTabID = UUID()
 
@@ -343,8 +345,28 @@ final class SidebarOutline: NSScrollView, NSOutlineViewDataSource, NSOutlineView
     // MARK: - NSOutlineViewDelegate
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        RowView()
+        let view = RowView()
+        view.onHover = { [weak self] rowView, hovered in self?.rowHovered(rowView, hovered) }
+        return view
     }
+
+    private func rowHovered(_ rowView: NSTableRowView, _ hovered: Bool) {
+        let index = outline.row(for: rowView)
+        let row = index >= 0 ? outline.item(atRow: index) as? Row : nil
+        if hovered {
+            if let row, row.kind == .folder, !row.isOpen {
+                hoveredFolderRow = rowView
+                onFolderHover?(row.id, rowView)
+            } else {
+                hoveredFolderRow = nil
+                onFolderHover?(nil, nil)
+            }
+        } else if hoveredFolderRow === rowView {
+            hoveredFolderRow = nil
+            onFolderHover?(nil, nil)
+        }
+    }
+    private weak var hoveredFolderRow: NSTableRowView?
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         switch (item as? Row)?.kind {
@@ -424,8 +446,10 @@ private final class Outline: NSOutlineView {
 /// 選択は白く浮かせ、ホバーは淡く塗る。角は丸める
 @MainActor
 private final class RowView: NSTableRowView {
+    var onHover: ((RowView, Bool) -> Void)?
     private var hovered = false {
         didSet {
+            if oldValue != hovered { onHover?(self, hovered) }
             needsDisplay = true
             (view(atColumn: 0) as? Cell)?.isHovered = hovered
         }

@@ -1691,6 +1691,16 @@
         }
       }
     },
+    "「%@」の中身" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contents of %@"
+          }
+        }
+      }
+    },
     "「%@」の履歴を消しますか？" : {
       "localizations" : {
         "en" : {
@@ -1727,6 +1737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add “%@”?"
+          }
+        }
+      }
+    },
+    "「%@」を検索…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search %@…"
           }
         }
       }
@@ -3529,6 +3549,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Load from Folder…"
+          }
+        }
+      }
+    },
+    "フォルダの中を検索" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search in folder"
           }
         }
       }

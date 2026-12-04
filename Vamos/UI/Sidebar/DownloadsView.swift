@@ -22,6 +22,12 @@ final class DownloadsButton: HoverView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// 出た・隠れた（Space の切り替え欄が場所を空け直す）
+    var onShownChange: (() -> Void)?
+    override var isHidden: Bool {
+        didSet { if oldValue != isHidden { onShownChange?() } }
+    }
+
     func render() {
         isHidden = downloads?.items.isEmpty ?? true
         needsDisplay = true

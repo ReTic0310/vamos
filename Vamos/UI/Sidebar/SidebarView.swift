@@ -32,6 +32,10 @@ final class SidebarView: NSView {
     var onResize: ((CGFloat, _ done: Bool) -> Void)?
     /// 切り替え欄の左のライブラリのボタン
     var onLibrary: (() -> Void)?
+    /// ポインタが閉じたフォルダの行に載った・離れた（FolderPeek）
+    var onFolderHover: ((UUID?, NSView?) -> Void)? {
+        didSet { outline.onFolderHover = onFolderHover }
+    }
     /// 上の段の下を差し替えて出すもの（ライブラリ）。出している間は、お気に入り・一覧・切り替え欄を隠す
     private var accessory: NSView?
 

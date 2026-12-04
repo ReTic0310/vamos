@@ -61,13 +61,19 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         alphaValue = 0
         webView.loadHTMLString(Self.localizedHTML, baseURL: nil)
         // 描けたという知らせが来なくても、いつまでも隠したままにはしない
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.ready() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackDelay) { [weak self] in self?.ready(fromPage: false) }
     }
 
+    /// 描き終えた知らせを待つ長さ（試験では延ばす）
+    static var fallbackDelay: TimeInterval = 2
+    /// 試験用：ページの知らせで見せたか（待ちきりではなく）
+    private(set) var readyFromPage = false
+
     /// 一つ目の画面を描き終えた：見せる
-    private func ready() {
+    private func ready(fromPage: Bool) {
         guard !isReady else { return }
         isReady = true
+        readyFromPage = fromPage
         focus()
         if appearsAtOnce || Theme.reduceMotion {
             alphaValue = 1
@@ -160,7 +166,7 @@ final class WelcomeView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         case "makeDefault":
             DefaultBrowser.make { [weak self] isDefault in self?.setDefaultBrowser(isDefault) }
         case "finish": onFinish?()
-        case "ready": ready()
+        case "ready": ready(fromPage: true)
         default: break
         }
     }

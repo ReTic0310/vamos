@@ -31,6 +31,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private var library: LibraryView?
     /// はじめの案内（出ているあいだは、サイドバーや URL バーを端から出さない）
     private var welcome: WelcomeView?
+    /// 閉じたフォルダに少し載せると、サイドバーの右に出す中身の一覧
+    private(set) lazy var folderPeek: FolderPeekController = {
+        let peek = FolderPeekController(root: root, browser: browser, favicons: favicons)
+        peek.sidebarFrame = { [weak self] in self?.sidebar.frame ?? .zero }
+        peek.canShow = { [weak self] in
+            guard let self else { return false }
+            return self.welcome == nil && self.commandBar == nil && self.spaceCard == nil && self.library == nil
+                && (self.browser.state.settings.sidebarPinned || self.isFloatingShown)
+        }
+        peek.appearance = { [weak self] in self?.sidebar.effectiveAppearance ?? NSApp.effectiveAppearance }
+        // 重ねて出したサイドバーは、一覧を閉じたあとポインタが外にあれば隠す
+        peek.onClosed = { [weak self] in self?.scheduleSidebarHide() }
+        return peek
+    }()
 
     private var sidebarLeading: NSLayoutConstraint!
     private var sidebarTop: NSLayoutConstraint!
@@ -182,6 +196,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.onEditSpace = { [weak self] id in self?.showSpaceCard(id) }
         sidebar.onLibrary = { [weak self] in self?.toggleLibrary(.archive) }
+        sidebar.onFolderHover = { [weak self] id, anchor in self?.folderPeek.folderHovered(id, anchor: anchor) }
         sidebar.audioState = { [weak self] id in self?.runtime.audioState(of: id) ?? .silent }
         sidebar.onToggleMute = { [weak self] id in self?.runtime.toggleMute(id) }
         // サイドバーのタブを Web 表示の左右の半分へ落とすと並べる（9.13）
@@ -283,6 +298,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.backgroundColor = Theme.colors.solid
         applyLayout(animated: layoutKey != nil)
         sidebar.render()
+        folderPeek.refresh()
         urlBar.render()
         // 選んでいたタブがほかのウィンドウで閉じられて空になったら、サイドバーを出す（Arc と同じ。【実測 2026-12-03】）
         let selected = browser.selectedTabID
@@ -567,6 +583,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func hideFloatingSidebar() {
         guard isFloatingShown else { return }
         isFloatingShown = false
+        folderPeek.close()
         applyLayout(animated: true)
     }
 
@@ -581,6 +598,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             // ポインタがまだサイドバーか左端にあれば隠さない
             let point = self.root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if self.sidebar.frame.union(self.edge.frame).contains(point) { return }
+            // フォルダの中身の一覧を出しているあいだは隠さない（閉じたときに決め直す）
+            if self.folderPeek.isShown { return }
             // メニューやポップオーバーを開いているあいだは隠さない
             if window.attachedSheet != nil || NSApp.windows.contains(where: { $0.isVisible && $0.className.contains("Popover") }) {
                 self.scheduleSidebarHideAfterPopover()
@@ -1247,6 +1266,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func windowDidResignKey(_ notification: Notification) {
         switcher.cancel()
+        folderPeek.close(restoresFocus: false)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
